@@ -19,7 +19,7 @@ describe("wide-char trailing overlay", () => {
           open("root", { layout: { width: grow(), height: grow() } }),
           text("你好"),
           open("ov", {
-            floating: { x: 1, y: 0, attachTo: 3 },
+            floating: { x: 1, y: 0, attachTo: "root" },
             layout: { width: fixed(1), height: fixed(1) },
           }),
           text("X"),
@@ -40,7 +40,7 @@ describe("wide-char trailing overlay", () => {
         open("root", { layout: { width: grow(), height: grow() } }),
         text("你好"),
         open("ov", {
-          floating: { x: 1, y: 0, attachTo: 3 },
+          floating: { x: 1, y: 0, attachTo: "root" },
           layout: { width: fixed(1), height: fixed(1) },
         }),
         text("X"),
