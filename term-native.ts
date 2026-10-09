@@ -53,10 +53,13 @@ function themeWord(rgb: RenderRgb | undefined): number {
 export interface RenderCapabilities {
   syncOutput: boolean;
   pointerShape: boolean;
+  colors: number;
+  trueColor: boolean;
 }
 
 const RENDER_CAP_SYNC_OUTPUT = 1 << 0;
 const RENDER_CAP_POINTER_SHAPE = 1 << 1;
+const RENDER_CAP_TRUE_COLOR = 1 << 2;
 
 /** Pointer passed to reduce(): absent, up, or down. */
 export const POINTER_ABSENT = 0;
@@ -164,7 +167,7 @@ export async function createTermNative(
     ): number;
     output(ct: number): number;
     length(ct: number): number;
-    set_capabilities(ct: number, caps: number): void;
+    set_capabilities(ct: number, caps: number, colors: number): void;
     set_theme(ct: number, fg: number, bg: number): void;
     pointer_over_count(ct: number): number;
     pointer_over_id_string_length(ct: number, index: number): number;
@@ -192,8 +195,9 @@ export async function createTermNative(
   let opsBuf = 0;
   function setCaps(next: RenderCapabilities): void {
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
-      (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0);
-    ct.set_capabilities(statePtr!, flags);
+      (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0) |
+      (next.trueColor ? RENDER_CAP_TRUE_COLOR : 0);
+    ct.set_capabilities(statePtr!, flags, next.colors);
   }
 
   // Native storage keeps both frames' runlists and metadata before the cells,

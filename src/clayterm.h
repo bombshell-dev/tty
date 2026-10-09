@@ -12,6 +12,7 @@ struct Clayterm;
 /* Capability bits for set_capabilities(). */
 #define RENDER_CAP_SYNC_OUTPUT (1u << 0)
 #define RENDER_CAP_POINTER_SHAPE (1u << 1)
+#define RENDER_CAP_TRUE_COLOR (1u << 2)
 
 /* Packed directives and their property-group masks. */
 #define CLAYTERM_OP_OPEN_ELEMENT 0x02
@@ -50,7 +51,7 @@ struct Clayterm;
 int clayterm_size(int w, int h, int runlist_capacity);
 struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity);
 void clayterm_resize(struct Clayterm *ct, int w, int h);
-void set_capabilities(struct Clayterm *ct, uint32_t caps);
+void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);

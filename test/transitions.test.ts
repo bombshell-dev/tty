@@ -9,6 +9,7 @@ import {
   rgba,
   text,
 } from "../mod.ts";
+import { TRUECOLOR_INFO } from "./caps.ts";
 import { print } from "./print.ts";
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -121,7 +122,11 @@ describe("transitions", () => {
 
   describe("system colors", () => {
     it("switches between sRGB and a system color at half progress", async () => {
-      let term = await createTerm({ width: 4, height: 1 });
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
       let frame = (bg: number | string, deltaTime: number) =>
         new TextDecoder().decode(
           term.render([

@@ -474,9 +474,10 @@ capability, output, and invalidation rules in its own section of this
 specification. Synchronized output (§7.9) and pointer shape (§7.10) are
 specified so far.
 
-Color encoding, Kitty keyboard mode setup, and Kitty graphics emission are
-deferred to their respective follow-up PRs. The renderer continues to emit its
-existing hardcoded ANSI output until each is specified.
+Color encoding is specified in the
+[Color Encoding Specification](color-encoding-spec.md). Kitty keyboard mode
+setup and Kitty graphics emission are deferred to their respective follow-up
+PRs.
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -601,7 +602,9 @@ parameters specify the terminal dimensions in character cells.
 The optional `terminfo` value (from `detectTerminal()`; see
 [Terminfo Specification](terminfo-spec.md) §10.1) initializes the Term's private
 `RuntimeCapabilities` from the static `Capabilities` it carries. When omitted,
-the Term uses the §7.1 baseline.
+the Term uses the §7.1 baseline. The renderer resolves its color encoding from
+this capability snapshot; the derivation rule and downmapping behavior are
+specified in the [Color Encoding Specification](color-encoding-spec.md).
 
 ### 8.2 Render invocation
 
@@ -855,16 +858,17 @@ The renderer reads this from the OSC 10/11 theme probe, surfaced as
 `RuntimeCapabilities.theme.foreground` / `.background` (terminfo-spec §6.4),
 using the theme in effect when the frame renders. The result is an ordinary
 opaque sRGB color (alpha 255): it renders exactly like the equivalent `rgba()`
-value, as truecolor. When the theme has not yet reported that color, the keyword
-falls back to its field's own terminal default instead (the same-field behavior
-above). A theme report that `update()` folds in after a frame renders takes
-effect starting with the next render.
+value, encoded for the active color tier
+([Color Encoding Specification](color-encoding-spec.md) §6). When the theme has
+not yet reported that color, the keyword falls back to its field's own terminal
+default instead (the same-field behavior above). A theme report that `update()`
+folds in after a frame renders takes effect starting with the next render.
 
 For example, once the terminal has reported its default foreground color,
-`text({ bg: "CanvasText" })` paints that color as an opaque truecolor
-background. Until then it falls back to the default background: a terminal
-offers no way to paint its default foreground color as a cell background without
-knowing its RGB value, and the renderer never guesses one.
+`text({ bg: "CanvasText" })` paints that color as an opaque background. Until
+then it falls back to the default background: a terminal offers no way to paint
+its default foreground color as a cell background without knowing its RGB value,
+and the renderer never guesses one.
 
 A terminal-themed color (a same-field default, or a palette entry) is opaque. A
 palette color in a foreground field is emitted as SGR `30`–`37` for palette 0–7
