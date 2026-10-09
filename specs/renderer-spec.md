@@ -417,10 +417,10 @@ This responsibility is limited to the hardware cursor's position and visibility.
 Cursor shape and blink rate remain caller-managed.
 
 Frames containing image elements at a graphics tier MAY additionally include
-cursor-positioning bytes required by the graphics protocol ([Graphics
-Specification](graphics-spec.md) §10.6), provided the post-frame cursor state
-defined here is unchanged and caret-declaring frames still end with the
-caret's cell.
+cursor-positioning bytes required by the graphics protocol
+([Graphics Specification](graphics-spec.md) §10.6), provided the post-frame
+cursor state defined here is unchanged and caret-declaring frames still end with
+the caret's cell.
 
 ### 7.7 Update transaction
 
@@ -761,12 +761,12 @@ img(id: string, props: ImgProps): Img
 ```
 
 Creates an image directive: a void, self-closing element that participates in
-layout as a leaf and does not participate in open/close balance — it MUST NOT
-be paired with `close()` and has no children. The `id` provides element
-identity as for `open()`. Its properties (`ImgProps`), the tier ladder, and
-the Term-level pixel-surface registry it references are specified normatively
-in the [Graphics Specification](graphics-spec.md); this section defines only
-its existence, its plain-object form, and its void semantics.
+layout as a leaf and does not participate in open/close balance — it MUST NOT be
+paired with `close()` and has no children. The `id` provides element identity as
+for `open()`. Its properties (`ImgProps`), the tier ladder, and the Term-level
+pixel-surface registry it references are specified normatively in the
+[Graphics Specification](graphics-spec.md); this section defines only its
+existence, its plain-object form, and its void semantics.
 
 ### 8.4 Sizing helpers
 
