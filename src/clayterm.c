@@ -99,7 +99,7 @@ static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
   Cell *c = cell_at(ct, frame->cells, x, y);
   c->ch = ch;
   c->fg = fg;
-  if (!(bg & ATTR_DEFAULT)) {
+  if (!(bg & BG_KEEP)) {
     c->bg = bg;
   }
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
@@ -146,6 +146,12 @@ static void append_combining(struct Clayterm *ct, int x, int y, uint32_t cp) {
 
 /* ── Escape sequence generation ───────────────────────────────────── */
 
+static void emit_palette(Buffer *out, int index, int base, int bright) {
+  buf_str(out, "\x1b[");
+  buf_num(out, index < 8 ? base + index : bright + index - 8);
+  buf_put(out, "m", 1);
+}
+
 static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
@@ -171,8 +177,11 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   if (fg & ATTR_STRIKEOUT)
     buf_str(out, "\x1b[9m");
 
-  /* foreground truecolor */
-  if (!(fg & ATTR_DEFAULT)) {
+  /* foreground: palette, truecolor, or default (left by the reset) */
+  if (fg & ATTR_DEFAULT) {
+    if (fg & ATTR_PALETTE)
+      emit_palette(out, (int)(fg & 0xff), 30, 90);
+  } else {
     buf_str(out, "\x1b[38;2;");
     buf_num(out, (fg >> 16) & 0xff);
     buf_put(out, ";", 1);
@@ -182,8 +191,11 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
     buf_put(out, "m", 1);
   }
 
-  /* background truecolor */
-  if (!(bg & ATTR_DEFAULT)) {
+  /* background: same */
+  if (bg & ATTR_DEFAULT) {
+    if (bg & ATTR_PALETTE)
+      emit_palette(out, (int)(bg & 0xff), 40, 100);
+  } else {
     buf_str(out, "\x1b[48;2;");
     buf_num(out, (bg >> 16) & 0xff);
     buf_put(out, ";", 1);
@@ -381,6 +393,8 @@ static void present_lines(struct Clayterm *ct) {
 /* ── Color conversion ─────────────────────────────────────────────── */
 
 static uint32_t color(Clay_Color c) {
+  if (ct_color_is_terminal(c))
+    return c.g < 0 ? ATTR_DEFAULT : ATTR_DEFAULT | ATTR_PALETTE | (uint8_t)c.g;
   uint8_t r = (uint8_t)c.r;
   uint8_t g = (uint8_t)c.g;
   uint8_t b = (uint8_t)c.b;
@@ -592,6 +606,15 @@ static float rdf(uint32_t *buf, uint32_t len, uint32_t *i) {
   float f;
   memcpy(&f, &v, 4);
   return f;
+}
+
+static Clay_Color unpack_terminal_color(uint32_t c) {
+  return (Clay_Color){
+      .r = -1,
+      .g = (c & ATTR_PALETTE) ? (float)(c & 0xff) : -1,
+      .b = 0,
+      .a = 255,
+  };
 }
 
 static Clay_Color unpack_color(uint32_t c) {
@@ -824,7 +847,7 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
         return CLAYTERM_REDUCE_INVALID;
       i += words;
       uint32_t mask = buf[i++];
-      if (mask & ~0xffu)
+      if (mask & ~(0xffu | CLAYTERM_PROP_BG_TERMINAL))
         return CLAYTERM_REDUCE_INVALID;
       uint32_t props = ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
                        ((mask & CLAYTERM_PROP_BG_COLOR) ? 1 : 0) +
@@ -1008,7 +1031,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       }
 
       if (mask & CLAYTERM_PROP_BG_COLOR) {
-        decl.backgroundColor = unpack_color(rd(buf, len, &i));
+        uint32_t bg = rd(buf, len, &i);
+        decl.backgroundColor = (mask & CLAYTERM_PROP_BG_TERMINAL)
+                                   ? unpack_terminal_color(bg)
+                                   : unpack_color(bg);
       }
 
       if (mask & CLAYTERM_PROP_CORNER_RADIUS) {
