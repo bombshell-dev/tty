@@ -210,6 +210,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         memory.buffer,
         native.opsBuf,
         native.opsBuf + native.opsCapacity,
+        currentCaps.theme,
       );
       let mode = options?.mode === "line" ? 1 : 0;
       let row = options?.row ?? 1;
