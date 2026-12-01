@@ -225,3 +225,16 @@ Quick local validation:
 make
 deno task test
 ```
+
+## Sponsors
+
+Performance benchmarking for this project is generously sponsored by
+[CodSpeed](https://codspeed.io/?utm_source=oss-sponsorship&utm_medium=bombshell-dev).
+
+<a href="https://codspeed.io/?utm_source=oss-sponsorship&utm_medium=bombshell-dev">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://codspeed.io/codspeed-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://codspeed.io/codspeed-logo-light.svg">
+    <img alt="CodSpeed logo" src="https://codspeed.io/codspeed-logo-light.svg" width="400">
+  </picture>
+</a>
