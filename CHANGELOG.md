@@ -1,5 +1,103 @@
 # @bomb.sh/tty
 
+## 0.11.0
+
+### Minor Changes
+
+- [#146](https://github.com/bombshell-dev/tty/pull/146) [`3a7eab2`](https://github.com/bombshell-dev/tty/commit/3a7eab2bc004dcd9f4bc8c49e9c64adbf48b26a3) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds CSS color string support to every color field in `@bomb.sh/tty`.
+  
+  `open(id, { bg })`, `border.color`, `border.bg`, per-side `color`/`bg`, and
+  `text(content, { color, bg })` now accept CSS Color 4 strings in addition to
+  packed ARGB numbers from `rgba()`.
+  
+  #### Accepted forms
+  
+  - **Hex** — `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
+  - **Named colors** — `rebeccapurple`, `transparent`, all CSS named color
+    keywords
+  - **Functions** — `rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, `lab()`,
+    `lch()`, `oklab()`, `oklch()`
+  
+  Colors are resolved to packed sRGB ARGB values when directives are encoded for
+  the renderer. Out-of-gamut colors (common with `lab()`/`oklch()`) clip per
+  channel. Invalid strings are rejected by `validate()` and cause `render()` to
+  throw a `TypeError` before returning output.
+  
+  String literals assigned to color fields are also checked at compile time in
+  TypeScript: invalid hex digit counts, misspelled named colors, and unsupported
+  function names are type errors.
+  
+  #### Migration
+  
+  Color fields were previously typed `number`; they are now typed
+  `number | string`. Existing `rgba()` calls and numeric color values are
+  unaffected.
+  
+  ```diff
+  -open("box", { bg: rgba(255, 136, 0) });
+  +open("box", { bg: "#ff8800" });          // CSS string — new
+  +open("box", { bg: rgba(255, 136, 0) }); // packed number — still valid
+  ```
+
+- [#171](https://github.com/bombshell-dev/tty/pull/171) [`869521b`](https://github.com/bombshell-dev/tty/commit/869521bfe6988c40aef35c296c821ce45bed24bb) Thanks [@cowboyd](https://github.com/cowboyd)! - Adds `result.info.get(id).replay` to reuse an entire rendered element, including
+  its descendants, in the next `render()` call without rebuilding or repacking its
+  directives. Layout, pointer handling, caret placement, and transitions use the
+  new render's context and options.
+  
+  **Breaking:** removes `snapshot()`. Give the reusable subtree a named root,
+  render its directives once, then obtain its replay from the result:
+  
+  ```ts
+  let result = term.render([
+    open("sidebar"),
+    text("Navigation"),
+    close(),
+  ]);
+  
+  result = term.render([result.info.get("sidebar")!.replay]);
+  ```
+  
+  Each completed render expires previous replays, even if it emits no output.
+  Obtain a fresh replay from each new result. `update()` calls, including resizes
+  and capability changes, and renders that throw preserve existing replays. An
+  older result's `info.get()` returns `undefined` after another render completes.
+  
+  `validate()` and `assert()` now reject unbalanced `open()`/`close()` directives.
+  The optional `validated(term)` wrapper also rejects expired replays obtained
+  through the wrapper.
+
+- [#166](https://github.com/bombshell-dev/tty/pull/166) [`5c61c14`](https://github.com/bombshell-dev/tty/commit/5c61c14a4bb82075c467ea4c63a96dc5416a496f) Thanks [@cowboyd](https://github.com/cowboyd)! - **Breaking:** `term.update(events)` returns `void` instead of a `Uint8Array`.
+  Dimension and capability changes apply synchronously; call `term.render()` and
+  write its `output` to display them. Multiple updates accumulate in call order
+  for the next render.
+  
+  Replace writes of the return value from `update()` with a render in your
+  application's render loop:
+  
+  ```diff
+  -let output = term.update(events);
+  -if (output.length) stdout.write(output);
+  +term.update(events);
+  +let { output } = term.render(ops);
+  +stdout.write(output);
+  ```
+  
+  Disabling pointer shape support no longer resets the terminal's pointer shape.
+  While support is disabled, renders emit no pointer shape changes and retain the
+  last emitted shape for comparison when support is re-enabled. To reset the
+  pointer to default, render without a `pointer` option while support is enabled
+  and write the result's `output`.
+
+### Patch Changes
+
+- [#161](https://github.com/bombshell-dev/tty/pull/161) [`cc738ed`](https://github.com/bombshell-dev/tty/commit/cc738ed11ea5842a71bf30c909819b58bd55f5ca) Thanks [@dreyfus92](https://github.com/dreyfus92)! - Fixes pointer events and pointer shape on a cell where two elements meet. The pointer at that cell is now over only the element that draws it, so clicking a row in a list no longer also clicks the row above it.
+
+- [#169](https://github.com/bombshell-dev/tty/pull/169) [`326f86e`](https://github.com/bombshell-dev/tty/commit/326f86e7d025fcc87de4c732f26c649e7e9529b6) Thanks [@cowboyd](https://github.com/cowboyd)! - Fixes `result.info.get(id)` returning stale bounds for elements omitted from the
+  latest render, including an empty render. These lookups return `undefined`.
+  
+  Fixes a visible caret remaining on screen after a resize when the next render in
+  the default mode has no `text()` directive declaring a `caret`.
+
 ## 0.10.0
 
 ### Minor Changes
