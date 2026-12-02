@@ -684,11 +684,11 @@ describe("system colors", () => {
   it("renders side colors from system colors with shared fallback", async () => {
     let parsed = await renderBox({
       border: {
-        color: "LinkText",
-        bg: "Mark",
-        top: { width: 1, color: "GrayText" },
+        color: "-ansi-blue",
+        bg: "-ansi-yellow",
+        top: { width: 1, color: "-ansi-bright-black" },
         right: 1,
-        bottom: { width: 1, bg: "HighlightText" },
+        bottom: { width: 1, bg: "-ansi-bright-white" },
         left: 1,
       },
     });

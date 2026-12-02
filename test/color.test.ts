@@ -344,24 +344,23 @@ describe("CSS color strings", () => {
 describe("system colors", () => {
   let palette: [string, number | "default"][] = [
     ["Canvas", "default"],
-    ["ButtonFace", "default"],
-    ["Field", "default"],
     ["CanvasText", "default"],
-    ["ButtonText", "default"],
-    ["FieldText", "default"],
-    ["ActiveText", 1],
-    ["Mark", 3],
-    ["LinkText", 4],
-    ["Highlight", 4],
-    ["SelectedItem", 4],
-    ["VisitedText", 5],
-    ["AccentColor", 6],
-    ["GrayText", 8],
-    ["ButtonBorder", 8],
-    ["HighlightText", 15],
-    ["SelectedItemText", 15],
-    ["MarkText", 0],
-    ["AccentColorText", 0],
+    ["-ansi-black", 0],
+    ["-ansi-red", 1],
+    ["-ansi-green", 2],
+    ["-ansi-yellow", 3],
+    ["-ansi-blue", 4],
+    ["-ansi-magenta", 5],
+    ["-ansi-cyan", 6],
+    ["-ansi-white", 7],
+    ["-ansi-bright-black", 8],
+    ["-ansi-bright-red", 9],
+    ["-ansi-bright-green", 10],
+    ["-ansi-bright-yellow", 11],
+    ["-ansi-bright-blue", 12],
+    ["-ansi-bright-magenta", 13],
+    ["-ansi-bright-cyan", 14],
+    ["-ansi-bright-white", 15],
   ];
 
   let sgr = (index: number, base: number, bright: number) =>
@@ -394,16 +393,15 @@ describe("system colors", () => {
   });
 
   it("matches keywords case-insensitively", async () => {
-    expect(await textFrame({ color: "linktext", bg: "MARK" })).toBe(
+    expect(await textFrame({ color: "-ANSI-Blue", bg: "-ansi-YELLOW" })).toBe(
       "\x1b[0m\x1b[34m\x1b[43mHi\x1b[0m      ",
     );
-    expect(await textFrame({ color: "LINKTEXT", bg: "graytext" })).toBe(
-      "\x1b[0m\x1b[34m\x1b[100mHi\x1b[0m      ",
-    );
+    expect(await textFrame({ color: "-Ansi-Blue", bg: "-ANSI-BRIGHT-BLACK" }))
+      .toBe("\x1b[0m\x1b[34m\x1b[100mHi\x1b[0m      ");
   });
 
   it("combines palette colors with text attributes", async () => {
-    expect(await textFrame({ color: "VisitedText", attrs: 0x01 })).toBe(
+    expect(await textFrame({ color: "-ansi-magenta", attrs: 0x01 })).toBe(
       "\x1b[0m\x1b[1m\x1b[35mHi\x1b[0m      ",
     );
   });
@@ -414,7 +412,7 @@ describe("system colors", () => {
       term.render([
         open("box", {
           layout: { width: fixed(4), height: fixed(1) },
-          bg: "Highlight",
+          bg: "-ansi-blue",
         }),
         close(),
       ], { mode: "line" }).output,
@@ -427,9 +425,9 @@ describe("system colors", () => {
     let box = [
       open("box", {
         layout: { width: fixed(4), height: fixed(1) },
-        bg: "Mark",
+        bg: "-ansi-yellow",
       }),
-      text("Hi", { color: "LinkText" }),
+      text("Hi", { color: "-ansi-blue" }),
       close(),
     ];
     let first = [
@@ -475,7 +473,7 @@ describe("system colors", () => {
         term.render([
           open("box", {
             layout: { width: fixed(4), height: fixed(1) },
-            bg: "Mark",
+            bg: "-ansi-yellow",
           }),
           text("Hi", bg === undefined ? {} : { bg }),
           close(),
@@ -493,14 +491,14 @@ describe("system colors", () => {
     let frame = (color: number | string) =>
       decode(term.render([text("Hi", { color })]).output);
 
-    expect(frame("LinkText")).toContain("\x1b[34m\x1b[1;1HHi");
-    expect(frame("LinkText")).not.toContain("Hi");
+    expect(frame("-ansi-blue")).toContain("\x1b[34m\x1b[1;1HHi");
+    expect(frame("-ansi-blue")).not.toContain("Hi");
     expect(frame(rgba(0, 1, 4))).toContain("\x1b[38;2;0;1;4m\x1b[1;1HHi");
-    expect(frame("LinkText")).toContain("\x1b[34m\x1b[1;1HHi");
-    expect(frame("Mark")).toContain("\x1b[33m\x1b[1;1HHi");
+    expect(frame("-ansi-blue")).toContain("\x1b[34m\x1b[1;1HHi");
+    expect(frame("-ansi-yellow")).toContain("\x1b[33m\x1b[1;1HHi");
     expect(frame("CanvasText")).toContain("\x1b[0m\x1b[1;1HHi");
     expect(frame("CanvasText")).not.toContain("Hi");
-    expect(frame("GrayText")).toContain("\x1b[90m\x1b[1;1HHi");
+    expect(frame("-ansi-bright-black")).toContain("\x1b[90m\x1b[1;1HHi");
   });
 
   it("re-emits cells whose bg changes between palette, default, and sRGB", async () => {
@@ -516,14 +514,14 @@ describe("system colors", () => {
         ]).output,
       );
 
-    expect(frame("Highlight")).toContain("\x1b[44m\x1b[1;1H    ");
-    expect(frame("Highlight")).not.toContain("    ");
+    expect(frame("-ansi-blue")).toContain("\x1b[44m\x1b[1;1H    ");
+    expect(frame("-ansi-blue")).not.toContain("    ");
     expect(frame(rgba(0, 0, 0, 128))).toContain(
       "\x1b[48;2;0;0;0m\x1b[1;1H    ",
     );
     expect(frame("Canvas")).toContain("\x1b[0m\x1b[1;1H    ");
     expect(frame("Canvas")).not.toContain("    ");
-    expect(frame("HighlightText")).toContain("\x1b[107m\x1b[1;1H    ");
+    expect(frame("-ansi-bright-white")).toContain("\x1b[107m\x1b[1;1H    ");
   });
 
   it("paints a probed default foreground as a truecolor text bg once the theme reports it", async () => {
@@ -590,14 +588,21 @@ describe("system colors", () => {
 
   it("checks system color literals at compile time", () => {
     let valid = [
-      text("a", { color: "LinkText", bg: "canvas" }),
+      text("a", { color: "-ansi-blue", bg: "canvas" }),
       open("a", {
-        bg: "HIGHLIGHT",
-        border: { color: "GrayText", top: { width: 1, bg: "Mark" } },
+        bg: "-ANSI-BLUE",
+        border: {
+          color: "-ansi-bright-black",
+          top: { width: 1, bg: "-ansi-yellow" },
+        },
       }),
     ];
     // @ts-expect-error misspelled system color
     text("a", { color: "Canvass" });
+    // @ts-expect-error unsupported CSS system color
+    text("a", { color: "LinkText" });
+    // @ts-expect-error palette keyword without its prefix
+    text("a", { color: "ansi-red" });
     expect(valid).toHaveLength(2);
   });
 });

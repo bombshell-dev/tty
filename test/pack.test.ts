@@ -233,16 +233,31 @@ describe("system colors", () => {
     close(),
   ];
 
-  it("packs keywords case-insensitively and aliases identically", () => {
-    expect(packed([text("Hi", { color: "linktext", bg: "MARK" })])).toEqual(
-      packed([text("Hi", { color: "LinkText", bg: "Mark" })]),
+  it("packs keywords case-insensitively", () => {
+    expect(packed([text("Hi", { color: "-ANSI-Blue", bg: "canvas" })]))
+      .toEqual(packed([text("Hi", { color: "-ansi-blue", bg: "Canvas" })]));
+    expect(packed(box("-Ansi-Bright-White"))).toEqual(
+      packed(box("-ansi-bright-white")),
     );
-    expect(packed(box("Highlight"))).toEqual(packed(box("SelectedItem")));
-    expect(packed(border("GrayText"))).toEqual(packed(border("ButtonBorder")));
+  });
+
+  it("packs a CSS named color as sRGB, not as the palette entry of that name", () => {
+    expect(packed([text("Hi", { color: "red" })])).toEqual(
+      packed([text("Hi", { color: rgba(255, 0, 0) })]),
+    );
+    expect(packed([text("Hi", { color: "red" })])).not.toEqual(
+      packed([text("Hi", { color: "-ansi-red" })]),
+    );
+  });
+
+  it("throws a TypeError on CSS system colors other than Canvas and CanvasText", () => {
+    for (let color of ["ButtonFace", "Field", "ButtonText", "LinkText"]) {
+      expect(() => packed([text("Hi", { color })])).toThrow(TypeError);
+    }
   });
 
   it("packs a default keyword in a text fg like an omitted color", () => {
-    for (let color of ["Canvas", "CanvasText", "Field"]) {
+    for (let color of ["Canvas", "CanvasText"]) {
       expect([color, packed([text("Hi", { color })])]).toEqual([
         color,
         packed([text("Hi")]),
@@ -260,14 +275,14 @@ describe("system colors", () => {
   });
 
   it("never collides with an sRGB color", () => {
-    expect(packed([text("Hi", { color: "LinkText" })])).not.toEqual(
+    expect(packed([text("Hi", { color: "-ansi-blue" })])).not.toEqual(
       packed([text("Hi", { color: rgba(0, 1, 4) })]),
     );
     expect(packed(box("Canvas"))).not.toEqual(packed(box(rgba(0, 0, 0, 128))));
-    expect(packed(box("LinkText"))).not.toEqual(
+    expect(packed(box("-ansi-blue"))).not.toEqual(
       packed(box(rgba(0, 1, 4, 128))),
     );
-    expect(packed(border("LinkText", "Mark"))).not.toEqual(
+    expect(packed(border("-ansi-blue", "-ansi-yellow"))).not.toEqual(
       packed(border(rgba(0, 1, 4), rgba(0, 1, 3))),
     );
   });
@@ -292,7 +307,7 @@ describe("cross-field default keywords with a theme", () => {
     expect(packed([text("Hi", { bg: "CanvasText" })], theme)).toEqual(
       packed([text("Hi", { bg: rgba(10, 20, 30) })]),
     );
-    expect(packed([open("box", { bg: "ButtonText" }), close()], theme))
+    expect(packed([open("box", { bg: "CanvasText" }), close()], theme))
       .toEqual(
         packed([open("box", { bg: rgba(10, 20, 30) }), close()]),
       );
@@ -304,7 +319,7 @@ describe("cross-field default keywords with a theme", () => {
     );
     expect(
       packed(
-        [open("box", { border: { color: "Field", top: 1 } }), close()],
+        [open("box", { border: { color: "Canvas", top: 1 } }), close()],
         theme,
       ),
     ).toEqual(

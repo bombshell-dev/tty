@@ -579,44 +579,58 @@ describe("CSS color fields", () => {
 });
 
 describe("system color fields", () => {
+  it("rejects CSS system colors other than Canvas and CanvasText", () => {
+    for (
+      let keyword of ["ButtonFace", "Field", "ButtonText", "LinkText", "Mark"]
+    ) {
+      expect([keyword, validate([text("hi", { color: keyword })])]).toEqual([
+        keyword,
+        false,
+      ]);
+    }
+  });
+
   it("accepts system color keywords at every color field", () => {
     expect(validate([
       open("x", {
         bg: "Canvas",
         border: {
-          color: "LinkText",
-          bg: "Mark",
-          top: { width: 1, color: "GrayText", bg: "HighlightText" },
+          color: "-ansi-blue",
+          bg: "-ansi-yellow",
+          top: {
+            width: 1,
+            color: "-ansi-bright-black",
+            bg: "-ansi-bright-white",
+          },
           right: 1,
         },
       }),
-      text("hi", { color: "CanvasText", bg: "SelectedItem" }),
+      text("hi", { color: "CanvasText", bg: "-ansi-blue" }),
       close(),
     ])).toBe(true);
   });
 
-  it("accepts every CSS Color 4 system color case-insensitively", () => {
+  it("accepts every system color case-insensitively", () => {
     for (
       let keyword of [
-        "AccentColor",
-        "AccentColorText",
-        "ActiveText",
-        "ButtonBorder",
-        "ButtonFace",
-        "ButtonText",
         "Canvas",
         "CanvasText",
-        "Field",
-        "FieldText",
-        "GrayText",
-        "Highlight",
-        "HighlightText",
-        "LinkText",
-        "Mark",
-        "MarkText",
-        "SelectedItem",
-        "SelectedItemText",
-        "VisitedText",
+        "-ansi-black",
+        "-ansi-red",
+        "-ansi-green",
+        "-ansi-yellow",
+        "-ansi-blue",
+        "-ansi-magenta",
+        "-ansi-cyan",
+        "-ansi-white",
+        "-ansi-bright-black",
+        "-ansi-bright-red",
+        "-ansi-bright-green",
+        "-ansi-bright-yellow",
+        "-ansi-bright-blue",
+        "-ansi-bright-magenta",
+        "-ansi-bright-cyan",
+        "-ansi-bright-white",
       ]
     ) {
       for (

@@ -142,7 +142,7 @@ describe("transitions", () => {
       expect(frame(rgba(255, 0, 0), 0)).toBe(
         "\x1b[0m\x1b[48;2;255;0;0m\x1b[1;1H    ",
       );
-      expect(steps.map((dt) => frame("Highlight", dt))).toEqual([
+      expect(steps.map((dt) => frame("-ansi-blue", dt))).toEqual([
         "",
         "",
         "",
