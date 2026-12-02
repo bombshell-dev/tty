@@ -785,8 +785,8 @@ or trailing whitespace is not permitted.
   pair (or digit, doubled).
 - **Named colors.** The CSS named color keywords (`red`, `rebeccapurple`, ...),
   and `transparent`, which is black with alpha 0.
-- **System colors.** The CSS Color 4 system color keywords listed under **System
-  colors** below.
+- **System colors.** `Canvas`, `CanvasText`, and the `-ansi-` palette keywords
+  listed under **System colors** below.
 - **`rgb()` / `rgba()`.** Modern space-separated syntax with optional `/ alpha`,
   and the legacy comma-separated syntax.
 - **`hsl()` / `hsla()`.** Modern and legacy syntax.
@@ -796,52 +796,59 @@ Channel and alpha arguments follow CSS Color 4: numbers, percentages where the
 channel permits them, angles (`deg`, `rad`, `grad`, `turn`) for hues, and the
 `none` keyword, which resolves to 0. The `color()` function, `color-mix()`,
 relative color syntax, and `device-cmyk()` are not supported and are invalid
-color strings.
+color strings, as are the CSS Color 4 system color keywords other than `Canvas`
+and `CanvasText` (`ButtonFace`, `LinkText`, `Highlight`, ...).
 
 `currentcolor` is reserved. It is an invalid color string in this version and
 will be specified separately.
 
-**System colors.** The CSS Color 4 system color keywords resolve to colors the
-terminal's theme controls rather than to sRGB values: either the terminal's
-default foreground or background color, or an entry of the terminal's ANSI
-16-color palette. The renderer never learns the RGB value of a terminal-themed
-color; the terminal applies its own theme when it draws the cell.
+**System colors.** System colors resolve to colors the terminal's theme controls
+rather than to sRGB values: either the terminal's default foreground or
+background color, or an entry of the terminal's ANSI 16-color palette. The
+renderer never learns the RGB value of a terminal-themed color; the terminal
+applies its own theme when it draws the cell.
 
-| Keyword                                 | Resolves to                 |
-| --------------------------------------- | --------------------------- |
-| `Canvas`, `ButtonFace`, `Field`         | terminal default background |
-| `CanvasText`, `ButtonText`, `FieldText` | terminal default foreground |
-| `ActiveText`                            | palette 1 (red)             |
-| `Mark`                                  | palette 3 (yellow)          |
-| `LinkText`, `Highlight`, `SelectedItem` | palette 4 (blue)            |
-| `VisitedText`                           | palette 5 (magenta)         |
-| `AccentColor`                           | palette 6 (cyan)            |
-| `GrayText`, `ButtonBorder`              | palette 8 (bright black)    |
-| `HighlightText`, `SelectedItemText`     | palette 15 (bright white)   |
-| `MarkText`, `AccentColorText`           | palette 0 (black)           |
+Two system colors are CSS Color 4 keywords: `Canvas` resolves to the terminal
+default background and `CanvasText` to the terminal default foreground. The
+sixteen palette keywords are extensions to CSS. They carry an `-ansi-` prefix,
+following the CSS convention for non-standard keywords, so that none can collide
+with a standard keyword. A CSS named color is unaffected: `red` resolves to sRGB
+`#ff0000`, while `-ansi-red` resolves to the terminal's palette 1.
 
-Each default keyword names the terminal default color of one specific attribute:
-`Canvas`, `ButtonFace`, and `Field` name the default background; `CanvasText`,
-`ButtonText`, and `FieldText` name the default foreground. **Used in its own
-field** — a background-default keyword in a background field (`open({ bg })`,
-`text({ bg })`, `border.bg`, a border side's `bg`), or a foreground-default
-keyword in a foreground field (`text({ color })`, `border.color`, a border
-side's `color`) — it resolves to that field's terminal default, unchanged from
-the table above.
+| Color   | Palette 0–7         | Palette 8–15                |
+| ------- | ------------------- | --------------------------- |
+| black   | `-ansi-black` (0)   | `-ansi-bright-black` (8)    |
+| red     | `-ansi-red` (1)     | `-ansi-bright-red` (9)      |
+| green   | `-ansi-green` (2)   | `-ansi-bright-green` (10)   |
+| yellow  | `-ansi-yellow` (3)  | `-ansi-bright-yellow` (11)  |
+| blue    | `-ansi-blue` (4)    | `-ansi-bright-blue` (12)    |
+| magenta | `-ansi-magenta` (5) | `-ansi-bright-magenta` (13) |
+| cyan    | `-ansi-cyan` (6)    | `-ansi-bright-cyan` (14)    |
+| white   | `-ansi-white` (7)   | `-ansi-bright-white` (15)   |
 
-**Used in the other field** — a foreground-default keyword in a background
-field, or a background-default keyword in a foreground field, including a border
-side's `color` — it resolves to the terminal's probed color for the attribute it
-names, not to that field's default. The renderer reads this from the OSC 10/11
-theme probe, surfaced as `RuntimeCapabilities.theme.foreground` / `.background`
-(terminfo-spec §6.4) and passed into `pack()` as the theme snapshot
-`term.render()` holds at render time (§12.5). The result is an ordinary opaque
-sRGB color (alpha 255): it packs exactly like the equivalent `rgba()` value,
-renders as truecolor, and transitions interpolate it like any other RGB color —
-unlike the terminal-themed colors described below. When the theme has not yet
-reported that color, the keyword falls back to its field's own terminal default
-instead (the same-field behavior above). A theme report that arrives after a
-frame renders takes effect starting with the next render.
+The color names follow the conventional ANSI names for each palette index; the
+terminal's theme decides what each entry actually looks like.
+
+`Canvas` and `CanvasText` each name the terminal default color of one specific
+attribute: `Canvas` the default background, `CanvasText` the default foreground.
+**Used in its own field** — `Canvas` in a background field (`open({ bg })`,
+`text({ bg })`, `border.bg`, a border side's `bg`), or `CanvasText` in a
+foreground field (`text({ color })`, `border.color`, a border side's `color`) —
+it resolves to that field's terminal default.
+
+**Used in the other field** — `CanvasText` in a background field, or `Canvas` in
+a foreground field, including a border side's `color` — it resolves to the
+terminal's probed color for the attribute it names, not to that field's default.
+The renderer reads this from the OSC 10/11 theme probe, surfaced as
+`RuntimeCapabilities.theme.foreground` / `.background` (terminfo-spec §6.4) and
+passed into `pack()` as the theme snapshot `term.render()` holds at render time
+(§12.5). The result is an ordinary opaque sRGB color (alpha 255): it packs
+exactly like the equivalent `rgba()` value, renders as truecolor, and
+transitions interpolate it like any other RGB color — unlike the terminal-themed
+colors described below. When the theme has not yet reported that color, the
+keyword falls back to its field's own terminal default instead (the same-field
+behavior above). A theme report that arrives after a frame renders takes effect
+starting with the next render.
 
 For example, once the terminal has reported its default foreground color,
 `text({ bg: "CanvasText" })` paints that color as an opaque truecolor
@@ -857,8 +864,7 @@ and `90`–`97` for palette 8–15; in a background field, as SGR `40`–`47` an
 reset, which leaves the same default in effect.
 
 A terminal default background is a color, not the absence of one. An explicit
-`Canvas` background (or `ButtonFace`, `Field`, or any default keyword in a
-background field) MUST overwrite cells with the terminal default background,
+`Canvas` background MUST overwrite cells with the terminal default background,
 including cells an enclosing element painted. This is distinct from an omitted
 `bg`, which keeps the background already present in each cell (§12.2).
 
@@ -872,9 +878,10 @@ A transition (see the Transitions Specification) cannot interpolate between a
 terminal-themed color and any other color. When either endpoint of an
 interpolated color is terminal-themed, the color changes discretely: it holds
 the initial value while eased progress is below 0.5 and takes the target value
-from 0.5 on. A cross-field default keyword resolved to a probed theme color is
-not terminal-themed — it is an ordinary opaque sRGB color — so it interpolates
-normally; only the unprobed fallback and same-field defaults are discrete.
+from 0.5 on. A cross-field `Canvas` or `CanvasText` resolved to a probed theme
+color is not terminal-themed — it is an ordinary opaque sRGB color — so it
+interpolates normally; only the unprobed fallback and same-field defaults are
+discrete.
 
 **Resolution.** A color string resolves to sRGB, then to a packed ARGB value:
 each of R, G, B is clamped to [0, 255] and rounded to the nearest integer; alpha
@@ -1388,10 +1395,10 @@ serializes a directive array into the transfer encoding described in Section
 12.1. Currently exported but not public API; its exposure is incidental to the
 module structure. The optional trailing `theme` carries the probed default
 foreground/background colors (`RuntimeCapabilities.theme`, terminfo-spec §6.4),
-used to resolve a cross-field default keyword (§8.5) to the terminal's actual
-default color. `term.render()` passes its current capability snapshot's `theme`;
-a caller that omits it gets the field-default fallback for every cross-field
-keyword.
+used to resolve a cross-field `Canvas` or `CanvasText` (§8.5) to the terminal's
+actual default color. `term.render()` passes its current capability snapshot's
+`theme`; a caller that omits it gets the field-default fallback for every
+cross-field keyword.
 
 ---
 
