@@ -40,6 +40,10 @@ struct Clayterm {
   /* RENDER_CAP_* bits pushed by the host via set_capabilities(), retained
    * across resize updates. */
   uint32_t caps;
+  /* Probed default foreground/background pushed by set_theme(): each is
+   * CLAYTERM_THEME_KNOWN | 0xRRGGBB, or 0 until reported. Retained across
+   * resize updates. */
+  uint32_t theme_fg, theme_bg;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -535,11 +539,11 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
                           Clay_RenderCommand *cmd) {
   Clay_BorderRenderData *b = &cmd->renderData.border;
   /* Must match border packing in ops.ts.
-   * userData points at eight required words in the command buffer: resolved
-   * fg/bg pairs in top, right, bottom, left order. Fallback resolution
-   * (shared color/bg vs side overrides) happens on the TypeScript side; this
-   * renderer consumes explicit values only. The command buffer outlives the
-   * render pass within reduce(). Missing userData is a wire-format violation.
+   * userData points at eight cell words in FrameContext.border_colors: fg/bg
+   * pairs in top, right, bottom, left order, resolved by the runlist walk.
+   * Fallback between shared and side values happens on the TypeScript side.
+   * The scratch outlives the render pass within reduce(). Missing userData is
+   * a wire-format violation.
    */
   const uint32_t *s = (const uint32_t *)cmd->userData;
   if (s == NULL) {
@@ -624,6 +628,55 @@ static Clay_Color unpack_color(uint32_t c) {
       .b = (float)(c & 0xff),
       .a = (float)((c >> 24) & 0xff),
   };
+}
+
+/* ── Color resolution (renderer-spec 8.5) ─────────────────────────── */
+
+static const ColorValue ROOT_COLOR = {
+    .word = CLAYTERM_COLOR_SYMBOLIC | CLAYTERM_COLOR_FG_DEFAULT,
+    .symbolic = true,
+};
+
+/* A packed color word as written, with currentcolor replaced by `current`,
+ * the directive's own color. */
+static ColorValue wire_color(uint32_t word, bool symbolic, ColorValue current) {
+  if (symbolic && (word & CLAYTERM_COLOR_CURRENT))
+    return current;
+  return (ColorValue){.word = word, .symbolic = symbolic};
+}
+
+/* Resolve a color for a foreground (bg == 0) or background (bg != 0) field.
+ * Palette entries and same-field default keywords stay terminal-themed; a
+ * cross-field default keyword takes the probed theme color, or the field's
+ * own default until the theme reports it. sRGB passes through. */
+static ColorValue resolve_field(struct Clayterm *ct, ColorValue c, int bg) {
+  if (!c.symbolic)
+    return c;
+  if (c.word & CLAYTERM_COLOR_PALETTE)
+    return (ColorValue){.word = ATTR_DEFAULT | ATTR_PALETTE | (c.word & 0xff),
+                        .symbolic = true};
+  int names_bg = (c.word & CLAYTERM_COLOR_BG_DEFAULT) != 0;
+  uint32_t probed = names_bg ? ct->theme_bg : ct->theme_fg;
+  if (names_bg != (bg != 0) && (probed & CLAYTERM_THEME_KNOWN))
+    return (ColorValue){.word = 0xff000000u | (probed & COLOR_MASK),
+                        .symbolic = false};
+  return (ColorValue){.word = ATTR_DEFAULT, .symbolic = true};
+}
+
+/* The cell word for a resolved color; alpha does not reach cells. */
+static uint32_t cell_color(ColorValue c) {
+  return c.symbolic ? c.word : c.word & COLOR_MASK;
+}
+
+/* Resolve a text or border attribute word to its cell word. Bit 31 marks a
+ * symbolic word; an omitted background keeps BG_KEEP for setcell(). */
+static uint32_t resolve_attr(struct Clayterm *ct, uint32_t word, int bg,
+                             ColorValue current) {
+  if (bg && word == BG_KEEP)
+    return BG_KEEP;
+  ColorValue c = wire_color(word & COLOR_MASK,
+                            (word & CLAYTERM_COLOR_SYMBOLIC) != 0, current);
+  return cell_color(resolve_field(ct, c, bg));
 }
 
 static Clay_SizingAxis decode_axis(uint32_t *buf, uint32_t len, uint32_t *i) {
@@ -815,6 +868,11 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
 
 void set_capabilities(struct Clayterm *ct, uint32_t caps) { ct->caps = caps; }
 
+void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
+  ct->theme_fg = fg;
+  ct->theme_bg = bg;
+}
+
 /* Assemble the current runlist in one walk of the transfer buffer. Fresh
  * directives stay in contiguous spans; each replay flushes the preceding span
  * and copies its element from the previous frame. Only the reusable runlist is
@@ -847,9 +905,10 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
         return CLAYTERM_REDUCE_INVALID;
       i += words;
       uint32_t mask = buf[i++];
-      if (mask & ~(0xffu | CLAYTERM_PROP_BG_TERMINAL))
+      if (mask & ~CLAYTERM_PROP_MASK)
         return CLAYTERM_REDUCE_INVALID;
-      uint32_t props = ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
+      uint32_t props = ((mask & CLAYTERM_PROP_COLOR) ? 1 : 0) +
+                       ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
                        ((mask & CLAYTERM_PROP_BG_COLOR) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_CORNER_RADIUS) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_BORDER) ? 9 : 0) +
@@ -981,6 +1040,16 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t i = 0;
   Clay_SetCurrentContext(ct->clay);
 
+  /* Foreground inheritance follows directive nesting in this runlist, so
+   * replayed elements inherit from where they appear (renderer-spec 8.5).
+   * Nesting beyond the stack inherits from the deepest tracked color; Clay's
+   * element limit is no higher and reports that overflow. */
+  FrameContext *context = ct->frames.current->context;
+  ColorValue *colors = context->open_colors;
+  uint32_t color_depth = 0;
+  uint32_t color_overflow = 0;
+  uint32_t border_count = 0;
+
   Clay_BeginLayout();
 
   while (i < len) {
@@ -1011,6 +1080,16 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       uint32_t mask = rd(buf, len, &i);
       Clay_ElementDeclaration decl = {0};
 
+      ColorValue parent = color_depth ? colors[color_depth - 1] : ROOT_COLOR;
+      ColorValue own = parent;
+      if (mask & CLAYTERM_PROP_COLOR)
+        own = wire_color(rd(buf, len, &i),
+                         (mask & CLAYTERM_PROP_COLOR_SYMBOLIC) != 0, parent);
+      if (color_depth < FRAME_ELEMENT_CAPACITY)
+        colors[color_depth++] = own;
+      else
+        color_overflow++;
+
       if (mask & CLAYTERM_PROP_LAYOUT) {
         decl.layout.sizing.width = decode_axis(buf, len, &i);
         decl.layout.sizing.height = decode_axis(buf, len, &i);
@@ -1031,10 +1110,12 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       }
 
       if (mask & CLAYTERM_PROP_BG_COLOR) {
-        uint32_t bg = rd(buf, len, &i);
-        decl.backgroundColor = (mask & CLAYTERM_PROP_BG_TERMINAL)
-                                   ? unpack_terminal_color(bg)
-                                   : unpack_color(bg);
+        uint32_t word = rd(buf, len, &i);
+        ColorValue bg = resolve_field(
+            ct, wire_color(word, (mask & CLAYTERM_PROP_BG_SYMBOLIC) != 0, own),
+            1);
+        decl.backgroundColor = bg.symbolic ? unpack_terminal_color(bg.word)
+                                           : unpack_color(bg.word);
       }
 
       if (mask & CLAYTERM_PROP_CORNER_RADIUS) {
@@ -1059,12 +1140,19 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         decl.layout.padding.top += decl.border.width.top;
         decl.layout.padding.bottom += decl.border.width.bottom;
 
-        /* Resolved per-side fg/bg attribute words (top, right, bottom,
-         * left). Routed to render_border via userData; the command buffer
-         * remains valid for the whole render pass. */
-        if (i + 8 <= len)
-          decl.userData = (void *)&buf[i];
-        i += 8;
+        /* Per-side fg/bg attribute words (top, right, bottom, left),
+         * resolved into context scratch and routed to render_border via
+         * userData. The runlist keeps them unresolved for replay. */
+        if (border_count < FRAME_ELEMENT_CAPACITY) {
+          uint32_t *sides = context->border_colors[border_count++];
+          for (int k = 0; k < 8; k++)
+            sides[k] = resolve_attr(ct, rd(buf, len, &i), k & 1, own);
+          decl.userData = sides;
+        } else {
+          i += 8;
+          decl.border.width = (Clay_BorderWidth){0};
+          report_element_capacity_exceeded(ct);
+        }
       }
 
       if (mask & CLAYTERM_PROP_CLIP) {
@@ -1156,14 +1244,23 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         caret->declared = true;
       }
 
+      /* The fg word's bit 31 travels in the attrs byte. An omitted color
+       * packs as currentcolor, which inherits. */
+      uint32_t attrs = (cfg >> 24) & 0xff;
+      ColorValue parent = color_depth ? colors[color_depth - 1] : ROOT_COLOR;
+      ColorValue own =
+          wire_color(col & COLOR_MASK, (attrs & 0x80) != 0, parent);
+      ColorValue fg = resolve_field(ct, own, 0);
+
       Clay_TextElementConfig config = {0};
-      config.userData = (void *)(uintptr_t)bg;
-      config.textColor = unpack_color(col);
+      config.userData = (void *)(uintptr_t)resolve_attr(ct, bg, 1, own);
+      config.textColor = unpack_color(cell_color(fg));
       config.fontSize = cfg & 0xff;
       config.fontId = (cfg >> 8) & 0xff;
       config.wrapMode = (cfg >> 16) & 0xff;
-      /* attrs byte -> alpha channel for render_text to extract */
-      config.textColor.a = (float)((cfg >> 24) & 0xff);
+      /* attrs byte -> alpha channel for render_text to extract; its top bit
+       * is ATTR_DEFAULT for a terminal-themed resolved fg. */
+      config.textColor.a = (float)((attrs & 0x7f) | (fg.symbolic ? 0x80 : 0));
 
       Clay__OpenTextElement(text, config);
       break;
@@ -1172,6 +1269,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     case CLAYTERM_OP_CLOSE_ELEMENT:
       Clay__CloseElement();
       record_close(ct, i * 4);
+      if (color_overflow)
+        color_overflow--;
+      else if (color_depth)
+        color_depth--;
       break;
 
     default:

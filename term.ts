@@ -210,7 +210,6 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         memory.buffer,
         native.opsBuf,
         native.opsBuf + native.opsCapacity,
-        currentCaps.theme,
       );
       let mode = options?.mode === "line" ? 1 : 0;
       let row = options?.row ?? 1;
@@ -339,6 +338,12 @@ export async function createTerm(options: TermOptions): Promise<Term> {
             syncOutput: next.syncOutput,
             pointerShape: next.pointerShape,
           });
+        }
+        if (
+          next.theme.foreground !== currentCaps.theme.foreground ||
+          next.theme.background !== currentCaps.theme.background
+        ) {
+          native.setTheme(next.theme);
         }
         currentCaps = next;
       }

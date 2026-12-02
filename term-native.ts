@@ -24,7 +24,30 @@ const CLAY_DEFAULT_MAX_ELEMENT_COUNT = 8192;
 // Conservative fixed wire-format budget per element. This covers the largest
 // non-text open/close element encoding we currently support; text and element
 // id bytes live in TEXT_TRANSFER_BUFFER_BYTES.
-const MAX_FIXED_ELEMENT_WIRE_BYTES = 120;
+const MAX_FIXED_ELEMENT_WIRE_BYTES = 124;
+
+/** An 8-bit RGB color reported by the terminal's theme probe. */
+export interface RenderRgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/** Probed theme colors the renderer resolves system colors against. */
+export interface RenderTheme {
+  foreground?: RenderRgb;
+  background?: RenderRgb;
+}
+
+/* THEME_KNOWN | 0xRRGGBB, or 0 while the color is unprobed (clayterm.h). */
+const THEME_KNOWN = 0x01000000;
+
+function themeWord(rgb: RenderRgb | undefined): number {
+  return rgb === undefined
+    ? 0
+    : THEME_KNOWN | ((rgb.r & 0xff) << 16) | ((rgb.g & 0xff) << 8) |
+      (rgb.b & 0xff);
+}
 
 /** Capability evidence the renderer consumes for emission. */
 export interface RenderCapabilities {
@@ -56,6 +79,12 @@ export interface Native {
    * frames and resize updates.
    */
   setCapabilities(caps: RenderCapabilities): void;
+  /**
+   * Push the probed default foreground/background colors into the renderer,
+   * which resolves cross-field default keywords against them while rendering
+   * (renderer-spec 8.5). Held across frames and resize updates.
+   */
+  setTheme(theme: RenderTheme): void;
   reduce(
     ct: number,
     buf: number,
@@ -136,6 +165,7 @@ export async function createTermNative(
     output(ct: number): number;
     length(ct: number): number;
     set_capabilities(ct: number, caps: number): void;
+    set_theme(ct: number, fg: number, bg: number): void;
     pointer_over_count(ct: number): number;
     pointer_over_id_string_length(ct: number, index: number): number;
     pointer_over_id_string_ptr(ct: number, index: number): number;
@@ -207,6 +237,13 @@ export async function createTermNative(
     },
     setCapabilities(next: RenderCapabilities): void {
       setCaps(next);
+    },
+    setTheme(theme: RenderTheme): void {
+      ct.set_theme(
+        statePtr!,
+        themeWord(theme.foreground),
+        themeWord(theme.background),
+      );
     },
     reduce(ptr, buf, len, mode, row, deltaTime, px, py, pointer): void {
       let status = ct.reduce(

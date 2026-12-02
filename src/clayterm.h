@@ -26,7 +26,21 @@ struct Clayterm;
 #define CLAYTERM_PROP_FLOATING 0x20
 #define CLAYTERM_PROP_TRANSITION 0x40
 #define CLAYTERM_PROP_CURSOR 0x80
-#define CLAYTERM_PROP_BG_TERMINAL 0x100
+#define CLAYTERM_PROP_BG_SYMBOLIC 0x100
+#define CLAYTERM_PROP_COLOR 0x200
+#define CLAYTERM_PROP_COLOR_SYMBOLIC 0x400
+#define CLAYTERM_PROP_MASK 0x7ffu
+
+/* Symbolic color words, resolved while rendering the frame (renderer-spec
+ * 8.5, 12.1). Bit 31 marks the word symbolic; the low bits name what. */
+#define CLAYTERM_COLOR_SYMBOLIC 0x80000000u
+#define CLAYTERM_COLOR_PALETTE 0x100u /* low byte is the palette index */
+#define CLAYTERM_COLOR_FG_DEFAULT 0x200u
+#define CLAYTERM_COLOR_BG_DEFAULT 0x400u
+#define CLAYTERM_COLOR_CURRENT 0x800u
+
+/* Theme words for set_theme(): THEME_KNOWN | 0xRRGGBB, or 0 when unprobed. */
+#define CLAYTERM_THEME_KNOWN 0x01000000u
 
 #define CLAYTERM_REDUCE_OK 0
 #define CLAYTERM_REDUCE_CAPACITY 1
@@ -37,6 +51,7 @@ int clayterm_size(int w, int h, int runlist_capacity);
 struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity);
 void clayterm_resize(struct Clayterm *ct, int w, int h);
 void set_capabilities(struct Clayterm *ct, uint32_t caps);
+void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
 char *output(struct Clayterm *ct);

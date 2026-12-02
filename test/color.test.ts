@@ -1,4 +1,4 @@
-import { close, fixed, grow, open, rgba, text } from "../ops.ts";
+import { close, fixed, grow, type Op, open, rgba, text } from "../ops.ts";
 import { createTerm } from "../term.ts";
 import { describe, expect, it } from "./suite.ts";
 
@@ -589,6 +589,64 @@ describe("system colors", () => {
     expect(ansi).toContain("38;2;200;210;220");
   });
 
+  it("renders a default keyword in a text fg like an omitted color without a theme", async () => {
+    let omitted = await textFrame(undefined);
+    for (let color of ["CanvasText", "Canvas"]) {
+      expect([color, await textFrame({ color })]).toEqual([color, omitted]);
+    }
+  });
+
+  it("falls back to the field's own default when the theme omits that color", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    term.update([
+      {
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      },
+    ]);
+    let ansi = decode(
+      term.render([text("Hi", { color: "Canvas" })], { mode: "line" }).output,
+    );
+    expect(ansi).not.toContain("38;2;");
+  });
+
+  it("keeps the probed theme across a resize", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    term.update([
+      {
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      },
+      { type: "resize", width: 6, height: 2 },
+    ]);
+    let ansi = decode(
+      term.render([text("Hi", { bg: "CanvasText" })]).output,
+    );
+    expect(ansi).toContain("48;2;10;20;30");
+  });
+
+  it("resolves a replayed cross-field keyword against a theme reported after its source render", async () => {
+    let term = await createTerm({ width: 8, height: 1 });
+    let result = term.render([
+      open("wrap", { layout: { padding: { left: 2 } } }),
+      open("box"),
+      text("Hi", { bg: "CanvasText" }),
+      close(),
+      close(),
+    ]);
+    term.update([
+      {
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      },
+    ]);
+    let ansi = decode(term.render([result.info.get("box")!.replay]).output);
+    expect(ansi).toContain("48;2;10;20;30");
+  });
+
   it("checks system color literals at compile time", () => {
     let valid = [
       text("a", { color: "-ansi-blue", bg: "canvas" }),
@@ -771,5 +829,33 @@ describe("foreground inheritance and currentcolor", () => {
     );
 
     expect(ansi).toContain("\x1b[43m");
+  });
+
+  it("replays an element in the color inherited at its new position", async () => {
+    let child = [
+      open("child"),
+      text("Hi", { bg: "currentcolor" }),
+      close(),
+    ];
+    let frame = (color: string, ...children: Op[]) => [
+      open("root", { color, layout: { width: grow(), height: grow() } }),
+      ...children,
+      close(),
+    ];
+    let replayed = await createTerm({ width: 10, height: 1 });
+    let direct = await createTerm({ width: 10, height: 1 });
+    let result = replayed.render(frame("#ff0000", ...child));
+    direct.render(frame("#ff0000", ...child));
+
+    let expected = decode(direct.render(frame("#0000ff", ...child)).output);
+    expect(expected).toContain("\x1b[38;2;0;0;255m");
+    expect(expected).toContain("\x1b[48;2;0;0;255m");
+    expect(
+      decode(
+        replayed.render(
+          frame("#0000ff", result.info.get("child")!.replay),
+        ).output,
+      ),
+    ).toEqual(expected);
   });
 });

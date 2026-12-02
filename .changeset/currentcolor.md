@@ -14,3 +14,8 @@ transitions normally when that resolved color is an sRGB value. `border.color`
 is now optional and defaults to `currentcolor`, matching CSS; a border with no
 `color` set anywhere picks up the element's own foreground, same as before
 this feature existed.
+
+Inheritance, `currentcolor`, and system colors resolve where the element sits
+in the frame being rendered, so a replayed element inherits from wherever its
+replay appears, and system colors in it pick up a theme report on the next
+render.

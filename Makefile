@@ -16,6 +16,7 @@ EXPORTS = \
   -Wl,--export=clayterm_init \
   -Wl,--export=clayterm_resize \
   -Wl,--export=set_capabilities \
+  -Wl,--export=set_theme \
   -Wl,--export=reduce \
   -Wl,--export=output \
   -Wl,--export=length \
