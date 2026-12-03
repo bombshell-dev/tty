@@ -471,13 +471,9 @@ is valid until the next `render()` **or** `update()` call).
 The renderer consumes the read-only capability snapshot maintained by
 `Term.update()`. A protocol that changes emitted bytes MUST define its gating
 capability, output, and invalidation rules in its own section of this
-specification. Synchronized output (§7.9) and pointer shape (§7.10) are
-specified so far.
-
-Color encoding is specified in the
-[Color Encoding Specification](color-encoding-spec.md). Kitty keyboard mode
-setup and Kitty graphics emission are deferred to their respective follow-up
-PRs.
+specification or a companion specification: synchronized output (§7.9), pointer
+shape (§7.10), and color encoding
+([Color Encoding Specification](color-encoding-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -859,7 +855,7 @@ The renderer reads this from the OSC 10/11 theme probe, surfaced as
 using the theme in effect when the frame renders. The result is an ordinary
 opaque sRGB color (alpha 255): it renders exactly like the equivalent `rgba()`
 value, encoded for the active color tier
-([Color Encoding Specification](color-encoding-spec.md) §6). When the theme has
+([Color Encoding Specification](color-encoding-spec.md) §5). When the theme has
 not yet reported that color, the keyword falls back to its field's own terminal
 default instead (the same-field behavior above). A theme report that `update()`
 folds in after a frame renders takes effect starting with the next render.
