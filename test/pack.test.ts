@@ -201,7 +201,7 @@ describe("CSS color strings", () => {
         "color-mix(in srgb, red, blue)",
         "rgb(from red r g b)",
         "device-cmyk(0 0 0 1)",
-        "currentcolor",
+        "currentcolour",
         " red",
         "red ",
         "rgb(1 2)",
@@ -256,15 +256,6 @@ describe("system colors", () => {
     }
   });
 
-  it("packs a default keyword in a text fg like an omitted color", () => {
-    for (let color of ["Canvas", "CanvasText"]) {
-      expect([color, packed([text("Hi", { color })])]).toEqual([
-        color,
-        packed([text("Hi")]),
-      ]);
-    }
-  });
-
   it("packs a default keyword in a bg differently from an omitted bg", () => {
     expect(packed([text("Hi", { bg: "Canvas" })])).not.toEqual(
       packed([text("Hi")]),
@@ -288,60 +279,69 @@ describe("system colors", () => {
   });
 });
 
-describe("cross-field default keywords with a theme", () => {
-  function packed(
-    ops: Parameters<typeof pack>[0],
-    theme?: Parameters<typeof pack>[4],
-  ): Uint8Array {
+describe("render-time colors", () => {
+  function packed(ops: Parameters<typeof pack>[0]): Uint8Array {
     let memory = new ArrayBuffer(512);
-    let n = pack(ops, memory, 0, memory.byteLength, theme);
+    let n = pack(ops, memory, 0);
     return new Uint8Array(memory, 0, n * 4);
   }
 
-  let theme = {
-    foreground: { r: 10, g: 20, b: 30 },
-    background: { r: 200, g: 210, b: 220 },
-  };
+  let parent = (...children: Parameters<typeof pack>[0]) => [
+    open("a", { color: rgba(10, 20, 30) }),
+    ...children,
+    close(),
+  ];
 
-  it("packs a fg-default keyword in a bg field as the probed foreground", () => {
-    expect(packed([text("Hi", { bg: "CanvasText" })], theme)).toEqual(
-      packed([text("Hi", { bg: rgba(10, 20, 30) })]),
+  it("packs a directive to the same words wherever it appears", () => {
+    let child = [
+      open("b", { bg: "currentcolor", border: { top: 1 } }),
+      text("Hi", { bg: "currentcolor" }),
+      close(),
+    ];
+    let alone = packed(child);
+    let nested = packed(parent(...child));
+    let prefix = packed([open("a", { color: rgba(10, 20, 30) })]).length;
+
+    expect(nested.slice(prefix, prefix + alone.length)).toEqual(alone);
+  });
+
+  it("packs currentcolor symbolically rather than as the inherited color", () => {
+    expect(packed(parent(text("Hi", { bg: "currentcolor" })))).not.toEqual(
+      packed(parent(text("Hi", { bg: rgba(10, 20, 30) }))),
     );
-    expect(packed([open("box", { bg: "CanvasText" }), close()], theme))
-      .toEqual(
-        packed([open("box", { bg: rgba(10, 20, 30) }), close()]),
+    expect(packed(parent(open("b", { border: { top: 1 } }), close())))
+      .not.toEqual(
+        packed(parent(
+          open("b", { border: { color: rgba(10, 20, 30), top: 1 } }),
+          close(),
+        )),
       );
   });
 
-  it("packs a bg-default keyword in a fg field as the probed background", () => {
-    expect(packed([text("Hi", { color: "Canvas" })], theme)).toEqual(
-      packed([text("Hi", { color: rgba(200, 210, 220) })]),
+  it("packs color: currentcolor identically to omitting color", () => {
+    expect(packed([open("a", { color: "currentcolor" }), close()])).toEqual(
+      packed([open("a"), close()]),
     );
-    expect(
-      packed(
-        [open("box", { border: { color: "Canvas", top: 1 } }), close()],
-        theme,
-      ),
-    ).toEqual(
+    expect(packed([text("Hi", { color: "currentcolor" })])).toEqual(
+      packed([text("Hi")]),
+    );
+  });
+
+  it("packs border.color as currentcolor when omitted", () => {
+    expect(packed([open("b", { border: { top: 1 } }), close()])).toEqual(
       packed([
-        open("box", { border: { color: rgba(200, 210, 220), top: 1 } }),
+        open("b", { border: { color: "currentcolor", top: 1 } }),
         close(),
       ]),
     );
   });
 
-  it("falls back to the field's own default without a theme", () => {
-    expect(packed([text("Hi", { bg: "CanvasText" })])).toEqual(
+  it("packs the foreground and background default keywords distinctly", () => {
+    expect(packed([text("Hi", { bg: "CanvasText" })])).not.toEqual(
       packed([text("Hi", { bg: "Canvas" })]),
     );
-    expect(packed([text("Hi", { color: "Canvas" })])).toEqual(
+    expect(packed([text("Hi", { color: "Canvas" })])).not.toEqual(
       packed([text("Hi", { color: "CanvasText" })]),
-    );
-  });
-
-  it("falls back to the field's own default when the theme omits that color", () => {
-    expect(packed([text("Hi", { bg: "CanvasText" })], {})).toEqual(
-      packed([text("Hi", { bg: "Canvas" })]),
     );
   });
 });

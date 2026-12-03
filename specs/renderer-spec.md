@@ -768,12 +768,14 @@ wherever the directive model expects a color.
 `rgba()`, or a CSS color `string`. Every directive field described as a color —
 `open({ bg })`, `border.color`, `border.bg`, the `color` and `bg` fields of
 structured border sides, and `text({ color, bg })` — accepts both forms. Each
-color string is resolved to a packed ARGB value at the transfer-encoding
-boundary (§9.2), so color strings MUST NOT appear in the transfer encoding.
-Every color string except a system color resolves to packed sRGB ARGB, and its
-wire, retained directive, and cell encoding is bit-identical to the equivalent
-`rgba()` value. System colors resolve to terminal-themed colors instead (see
-**System colors** below).
+color string is parsed at the transfer-encoding boundary (§9.2), so color
+strings MUST NOT appear in the transfer encoding. Every color string except a
+system color or `currentcolor` resolves to packed sRGB ARGB, and its wire,
+retained directive, and cell encoding is bit-identical to the equivalent
+`rgba()` value. System colors and `currentcolor` depend on where the directive
+sits in the rendered frame and on the terminal's theme, so the renderer resolves
+them when the frame renders, not when the directive is packed (see **Render-time
+resolution** below).
 
 **Color string grammar.** A color string is one of the following CSS Color
 Module Level 4 forms. Function names and keywords are case-insensitive. Leading
@@ -799,8 +801,10 @@ relative color syntax, and `device-cmyk()` are not supported and are invalid
 color strings, as are the CSS Color 4 system color keywords other than `Canvas`
 and `CanvasText` (`ButtonFace`, `LinkText`, `Highlight`, ...).
 
-`currentcolor` is reserved. It is an invalid color string in this version and
-will be specified separately.
+**`currentcolor`.** The keyword `currentcolor` means "the directive's own
+resolved foreground color" (see **Foreground inheritance and `currentcolor`**
+below). It is accepted at every color field, including `open({ color })` and
+`text({ color })`, where it means "inherit" — the same as omitting the field.
 
 **System colors.** System colors resolve to colors the terminal's theme controls
 rather than to sRGB values: either the terminal's default foreground or
@@ -840,13 +844,13 @@ it resolves to that field's terminal default.
 a foreground field, including a border side's `color` — it resolves to the
 terminal's probed color for the attribute it names, not to that field's default.
 The renderer reads this from the OSC 10/11 theme probe, surfaced as
-`RuntimeCapabilities.theme.foreground` / `.background` (terminfo-spec §6.4) and
-passed into `pack()` as the theme snapshot `term.render()` holds at render time
-(§12.5). The result is an ordinary opaque sRGB color (alpha 255): it packs
-exactly like the equivalent `rgba()` value and renders as truecolor. When the
-theme has not yet reported that color, the keyword falls back to its field's own
-terminal default instead (the same-field behavior above). A theme report that
-arrives after a frame renders takes effect starting with the next render.
+`RuntimeCapabilities.theme.foreground` / `.background` (terminfo-spec §6.4),
+using the theme in effect when the frame renders. The result is an ordinary
+opaque sRGB color (alpha 255): it renders exactly like the equivalent `rgba()`
+value, as truecolor. When the theme has not yet reported that color, the keyword
+falls back to its field's own terminal default instead (the same-field behavior
+above). A theme report that `update()` folds in after a frame renders takes
+effect starting with the next render.
 
 For example, once the terminal has reported its default foreground color,
 `text({ bg: "CanvasText" })` paints that color as an opaque truecolor
@@ -883,6 +887,52 @@ clipped per channel; no perceptual gamut mapping is performed. Alpha defaults to
 255 when a form does not supply it. A hex string and the equivalent `rgba()`
 call produce bit-identical packed values.
 
+**Foreground inheritance and `currentcolor`.** `open()` accepts a `color` field:
+the element's own foreground color. `color` is inherited: an element with no
+explicit `color` (or with `color: "currentcolor"`) uses the nearest ancestor
+`open()`'s resolved color; an explicit `color` other than `currentcolor`
+overrides it for that element and, by the same inheritance rule, every
+descendant that does not itself override it. `text()` resolves its own `color`
+field (and, when absent, inherits) the same way; a `text()` has no descendants,
+so its resolved color only affects itself. With no `color` anywhere in the
+enclosing chain, the inherited color is the terminal default foreground.
+
+`currentcolor` used in any field other than `color` — `open({ bg })`,
+`text({ bg })`, `border.color`, `border.bg`, or a structured border side's
+`color` or `bg` — resolves to that directive's own resolved color (its explicit
+`color`, or the color it inherits). That resolved color is then subject to the
+same field resolution as any other color value: a same-field default keyword or
+palette entry stays terminal-themed, a cross-field default keyword resolves
+against the probed theme (falling back to the field's own default when
+unprobed), and an sRGB color passes through unchanged. For example, an element
+with no `color` set anywhere above it has an inherited color of the terminal
+default foreground; `bg: "currentcolor"` on that element resolves exactly like
+`bg: "CanvasText"` — the probed foreground when available, the default
+background otherwise — while `border.color` left at its default resolves like
+`border.color: "CanvasText"` used in a foreground field, which stays
+terminal-themed (SGR `39`).
+
+`border.color` is optional and defaults to `currentcolor`, matching CSS. A
+structured border side without its own `color` falls back to the shared
+`border.color` as before, and so, transitively, to the inherited color when
+`border.color` is omitted.
+
+**Render-time resolution.** Foreground inheritance, `currentcolor`, and the
+field resolution of system colors follow the element tree of the frame being
+rendered. An element's inherited color comes from its ancestors in that frame —
+a sibling that follows a closed element does not see that element's color — and
+a cross-field default keyword resolves against the theme in effect for that
+render. No inheritance state carries across frames (§6, §10.4).
+
+A replayed element (§8.3.4) resolves by the same rule. Its directives inherit
+from the ancestors at the position where the replay appears in the frame, and
+resolve against the theme of the render that contains it, exactly as if its
+directives were spliced there (§9.1). The inherited color and theme of the
+render that produced the replay have no effect. For example, an element
+`open("label")` holding `text("hi")`, first rendered at the root in the terminal
+default foreground, renders in red when its replay appears inside
+`open("a", { color: "red" })`.
+
 **Invalid color strings.** A string that does not match the color string grammar
 is invalid directive input (§9.1). `validate()` reports it as an invalid field
 value. The packer MUST reject a directive array containing an invalid color
@@ -894,10 +944,10 @@ The directive constructors check string literals at compile time: a literal
 beginning with `#` must match the hex form (the type-level equivalent of
 `#${string{3,4,6,8}}`); a literal containing `(` must begin with a supported
 function name; any other literal must be a named color keyword, `transparent`,
-or a system color keyword. Function arguments are not checked statically.
-Strings whose value is only known at runtime (colors read from a theme or
-configuration, for example) pass the type check as `string` and are checked by
-`validate()` and the packer at render time.
+`currentcolor`, or a system color keyword. Function arguments are not checked
+statically. Strings whose value is only known at runtime (colors read from a
+theme or configuration, for example) pass the type check as `string` and are
+checked by `validate()` and the packer at render time.
 
 ### 8.6 Term update
 
@@ -1118,32 +1168,45 @@ opcode values, mask definitions, and field layouts are implementation details
 and are not locked down by this specification.
 
 **Color words.** Text colors and border side colors travel as one 32-bit
-attribute word each, in the same encoding the renderer stores in its cells. When
-bit 31 is clear, the low 24 bits are an sRGB color (`0x00RRGGBB`). When bit 31
-is set, the color is terminal-themed: `0x80000000` is the terminal default, and
-`0x80000100 | n` is ANSI palette entry `n` (0–15). Text foreground carries bit
-31 in the text attribute byte rather than in the color word. A background word
-of `0x40000000` means "keep the existing cell background" and is used for an
-omitted `bg`; it never appears in a cell. Element backgrounds keep their full
-packed ARGB word, because alpha 0 suppresses the fill; a terminal-themed element
-background sets an additional property-mask bit that marks its background word
-as a color word.
+attribute word each. When bit 31 is clear, the low 24 bits are an sRGB color
+(`0x00RRGGBB`). When bit 31 is set, the word is symbolic and the renderer
+resolves it while rendering the frame (§8.5): `0x80000100 | n` is ANSI palette
+entry `n` (0–15), `0x80000200` and `0x80000400` are the foreground- and
+background-default keywords, and `0x80000800` is `currentcolor`. Text foreground
+carries bit 31 in the text attribute byte rather than in the color word; an
+omitted text `color` packs as `currentcolor`. A background word of `0x40000000`
+means "keep the existing cell background" and is used for an omitted `bg`.
+Element backgrounds and an element's own `color` keep their full packed ARGB
+word, because alpha 0 suppresses the fill; a symbolic one sets an additional
+property-mask bit that marks the word as a color word.
+
+Packing depends on neither the enclosing directives nor the theme, so a
+directive packs to the same words wherever it appears; that is what lets a
+replayed element resolve at its new position (§8.5). Cells hold only resolved
+colors: sRGB, `0x80000000` for the terminal default of the cell's foreground or
+background, or `0x80000100 | n` for a palette entry. The keyword,
+`currentcolor`, and keep-background words never appear in a cell.
 
 ### 12.2 Directive property groups
 
 The `open()` constructor currently accepts the following property groups in its
 `props` parameter:
 
+- **`color`** — the element's own foreground color, inherited by descendants
+  that do not override it (see **Foreground inheritance and `currentcolor`**,
+  §8.5). Accepts the color values of §8.5, including `currentcolor` (meaning
+  "inherit", same as omitting the field).
 - **`layout`** — sizing (width and height, specified via sizing helpers),
   padding (per-side), alignment (`alignX`: `"left"` | `"center"` | `"right"`;
   `alignY`: `"top"` | `"center"` | `"bottom"`, defaulting to left/top when
   omitted), direction (top-to-bottom or left-to-right), and gap
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
-  `{ width, color?, bg? }`. The shared `color` field is required and is the
-  fallback foreground for every side; the optional shared `bg` field is the
-  fallback border-cell background for every side. Color fields accept the color
-  values of §8.5 (packed ARGB number or CSS color string)
+  `{ width, color?, bg? }`. The shared `color` field is optional, defaulting to
+  `currentcolor` (§8.5), and is the fallback foreground for every side; the
+  optional shared `bg` field is the fallback border-cell background for every
+  side. Color fields accept the color values of §8.5 (packed ARGB number or CSS
+  color string)
 - **`cornerRadius`** — per-corner radius values, producing rounded box-drawing
   characters
 - **`clip`** — Declares the element as a clip region (see §7.5). Currently
@@ -1224,7 +1287,8 @@ CSS-like shorthand/longhand fashion before rendering:
 
 - A structured side with `color` MUST render with that foreground color. A
   scalar side, or a structured side that omits `color`, MUST fall back to the
-  shared `border.color`. The shared `color` remains required.
+  shared `border.color`, which itself defaults to `currentcolor` (§8.5) when
+  omitted.
 - A structured side with `bg` MUST render border cells of that side with that
   background color. A scalar side, or a structured side that omits `bg`, MUST
   fall back to the shared `border.bg` when it is provided.
@@ -1382,15 +1446,15 @@ Exported and used in tests.
 rendering, including rejecting expired replay directives. These diagnostics are
 not required when calling the unwrapped Term.
 
-**`pack(ops, mem, offset, limit?, theme?)`** — An internal function that
-serializes a directive array into the transfer encoding described in Section
-12.1. Currently exported but not public API; its exposure is incidental to the
-module structure. The optional trailing `theme` carries the probed default
-foreground/background colors (`RuntimeCapabilities.theme`, terminfo-spec §6.4),
-used to resolve a cross-field `Canvas` or `CanvasText` (§8.5) to the terminal's
-actual default color. `term.render()` passes its current capability snapshot's
-`theme`; a caller that omits it gets the field-default fallback for every
-cross-field keyword.
+**`pack(ops, mem, offset, limit?)`** — An internal function that serializes a
+directive array into the transfer encoding described in Section 12.1. Currently
+exported but not public API; its exposure is incidental to the module structure.
+`pack()` parses color strings but resolves neither `color` inheritance,
+`currentcolor`, nor system color fields (§8.5); those stay symbolic in the
+transfer encoding. The renderer holds the probed theme colors
+(`RuntimeCapabilities.theme`, terminfo-spec §6.4) in native state: `update()`
+passes them across when a theme report changes them, and `render()` does not
+transfer them.
 
 ---
 

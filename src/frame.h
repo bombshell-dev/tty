@@ -22,6 +22,15 @@ typedef struct {
 
 typedef struct FrameContext FrameContext;
 
+/* A color before or after field resolution (renderer-spec 8.5). Unresolved,
+ * a symbolic word is a palette entry or a default keyword; resolved, it is a
+ * cell word (ATTR_DEFAULT, optionally with ATTR_PALETTE). Otherwise word is
+ * packed ARGB. */
+typedef struct {
+  uint32_t word;
+  bool symbolic;
+} ColorValue;
+
 /* A named element's identity and packed subtree range within its frame.
  * Duplicate IDs keep the first declaration's entry, matching Clay's lookup.
  */
@@ -218,6 +227,13 @@ struct FrameContext {
   /* Metadata entry for each open element; -1 when there is no entry.
    * Reused by current; contents are not retained for previous. */
   int open_elements[FRAME_ELEMENT_CAPACITY];
+  /* Own color of each open element in directive nesting order, before field
+   * resolution. Reused by current while walking its runlist. */
+  ColorValue open_colors[FRAME_ELEMENT_CAPACITY];
+  /* Resolved fg/bg cell words for each bordered element's sides (top, right,
+   * bottom, left), referenced by Clay border commands during one render. The
+   * runlist keeps the unresolved words so replays resolve afresh. */
+  uint32_t border_colors[FRAME_ELEMENT_CAPACITY][8];
 
   /* Shared terminal bytes from the latest render; replaced by the next render.
    * Resize rebinds this buffer to the dimension-dependent storage. */

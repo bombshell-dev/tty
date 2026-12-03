@@ -1,11 +1,5 @@
 import type { names } from "hueful";
-import {
-  resolveColor,
-  resolveForField,
-  type systemColors,
-  type TerminalColor,
-  type ThemeColors,
-} from "./color.ts";
+import { isCurrentColor, resolveColor, type systemColors } from "./color.ts";
 import { type PointerShape, pointerShapeIndex } from "./pointer-shape.ts";
 
 export type { PointerShape };
@@ -47,12 +41,17 @@ const PROP_CLIP = 0x10;
 const PROP_FLOATING = 0x20;
 const PROP_TRANSITION = 0x40;
 const PROP_CURSOR = 0x80;
-const PROP_BG_TERMINAL = 0x100;
+const PROP_BG_SYMBOLIC = 0x100;
+const PROP_COLOR = 0x200;
+const PROP_COLOR_SYMBOLIC = 0x400;
 
-/* Color words (§12.1): bit 31 marks a terminal-themed color, either the
- * default (no low bits) or a palette entry (PALETTE | index). */
-const TERMINAL = 0x80000000;
+/* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
+ * while rendering the frame, named by the low bits. */
+const SYMBOLIC = 0x80000000;
 const PALETTE = 0x100;
+const FG_DEFAULT = 0x200;
+const BG_DEFAULT = 0x400;
+const CURRENT = 0x800;
 const BG_KEEP = 0x40000000;
 
 const encoder = new TextEncoder();
@@ -100,24 +99,19 @@ function sideWidth(side: BorderSide | undefined): number {
   return typeof side === "number" ? side : side?.width ?? 0;
 }
 
-function sideFg(
-  side: BorderSide | undefined,
-  shared: Color,
-  theme: ThemeColors | undefined,
-): number {
+function sideFg(side: BorderSide | undefined, shared: Color): number {
   let color = typeof side === "object" && side.color !== undefined
     ? side.color
     : shared;
-  return colorWord(color, "fg", theme);
+  return attrWord(color);
 }
 
 function sideBg(
   side: BorderSide | undefined,
   shared: Color | undefined,
-  theme: ThemeColors | undefined,
 ): number {
   let bg = typeof side === "object" && side.bg !== undefined ? side.bg : shared;
-  return bg === undefined ? BG_KEEP : colorWord(bg, "bg", theme);
+  return bg === undefined ? BG_KEEP : attrWord(bg);
 }
 
 function packString(
@@ -149,7 +143,6 @@ export function pack(
   mem: ArrayBufferLike,
   offset: number,
   limit?: number,
-  theme?: ThemeColors,
 ): number {
   let view = new DataView(mem);
   let end = limit ?? mem.byteLength;
@@ -169,13 +162,19 @@ export function pack(
         let bytes = encoder.encode(op.id);
         o = packString(view, bytes, o, end, "element id");
 
-        let bg = op.bg === undefined
-          ? undefined
-          : colorValue(op.bg, "bg", theme);
+        // §8.5: currentcolor as an element's own color inherits, exactly
+        // like omitting it, so neither writes a color group.
+        let color = op.color === undefined ? undefined : colorWord(op.color);
+        if (color !== undefined && color.word === (SYMBOLIC | CURRENT)) {
+          color = undefined;
+        }
+        let bg = op.bg === undefined ? undefined : colorWord(op.bg);
         let mask = 0;
+        if (color !== undefined) mask |= PROP_COLOR;
+        if (color?.symbolic) mask |= PROP_COLOR_SYMBOLIC;
         if (op.layout) mask |= PROP_LAYOUT;
-        if (typeof bg === "number") mask |= PROP_BG_COLOR;
-        if (typeof bg === "object") mask |= PROP_BG_COLOR | PROP_BG_TERMINAL;
+        if (bg !== undefined) mask |= PROP_BG_COLOR;
+        if (bg?.symbolic) mask |= PROP_BG_SYMBOLIC;
         if (op.cornerRadius) mask |= PROP_CORNER_RADIUS;
         if (op.border) mask |= PROP_BORDER;
         if (op.clip) mask |= PROP_CLIP;
@@ -185,6 +184,11 @@ export function pack(
         if (cursor !== undefined) mask |= PROP_CURSOR;
         view.setUint32(o, mask, true);
         o += 4;
+
+        if (color !== undefined) {
+          view.setUint32(o, color.word, true);
+          o += 4;
+        }
 
         if (op.layout) {
           let l = op.layout;
@@ -220,11 +224,7 @@ export function pack(
         }
 
         if (bg !== undefined) {
-          view.setUint32(
-            o,
-            typeof bg === "number" ? bg : terminalWord(bg),
-            true,
-          );
+          view.setUint32(o, bg.word, true);
           o += 4;
         }
 
@@ -254,10 +254,11 @@ export function pack(
           // attribute words: fg/bg pairs in top, right, bottom, left order.
           // C treats the presence and order of these words as a wire-format
           // invariant and only consumes the explicit values.
+          let sharedColor: Color = b.color ?? "currentcolor";
           for (let side of [b.top, b.right, b.bottom, b.left]) {
-            view.setUint32(o, sideFg(side, b.color, theme), true);
+            view.setUint32(o, sideFg(side, sharedColor), true);
             o += 4;
-            view.setUint32(o, sideBg(side, b.bg, theme), true);
+            view.setUint32(o, sideBg(side, b.bg), true);
             o += 4;
           }
         }
@@ -333,23 +334,18 @@ export function pack(
       case OP_TEXT: {
         view.setUint32(o, OP_TEXT, true);
         o += 4;
-        // The fg word's bit 31 travels in the attrs byte (0x80); the C path
-        // ORs the attrs byte back over the high byte. No color is the
-        // terminal default.
+        // The fg word's bit 31 travels in the attrs byte (0x80). An omitted
+        // color packs as currentcolor, which inherits (§8.5).
         let color = op.color === undefined
-          ? { ansi: "fg-default" as const }
-          : colorValue(op.color, "fg", theme);
-        let terminal = typeof color === "object";
-        view.setUint32(
-          o,
-          typeof color === "number" ? color : terminalWord(color) & 0x00FFFFFF,
-          true,
-        );
+          ? { word: SYMBOLIC | CURRENT, symbolic: true }
+          : colorWord(op.color);
+        let symbolic = color.symbolic;
+        view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
         view.setUint32(
           o,
-          op.bg === undefined ? BG_KEEP : colorWord(op.bg, "bg", theme),
+          op.bg === undefined ? BG_KEEP : attrWord(op.bg),
           true,
         );
         o += 4;
@@ -359,7 +355,7 @@ export function pack(
           (op.fontSize ?? 1) |
             ((op.fontId ?? 0) << 8) |
             ((op.wrap ?? 0) << 16) |
-            (((op.attrs ?? 0) | (terminal ? 0x80 : 0)) << 24),
+            (((op.attrs ?? 0) | (symbolic ? 0x80 : 0)) << 24),
           true,
         );
         o += 4;
@@ -392,45 +388,45 @@ export function rgba(r: number, g: number, b: number, a = 255): number {
 
 /**
  * A color value: a packed ARGB `number` as produced by `rgba()`, or a CSS
- * color `string` (§8.5). Strings are resolved to the packed value at the
- * transfer-encoding boundary; only numbers reach the wire.
+ * color `string` (§8.5). Strings are parsed at the transfer-encoding
+ * boundary; system colors and `currentcolor` reach the wire as symbolic
+ * color words the renderer resolves while rendering the frame.
  */
 export type Color = number | string;
 
-/**
- * Resolves a color value to a packed ARGB number or a terminal-themed color
- * (§8.5), for the field it's packed into. Numbers pass through; strings
- * resolve through the CSS color grammar. A cross-field default keyword
- * resolves against `theme` to a packed ARGB number, falling back to the
- * field's own terminal default when `theme` lacks that color. Invalid
- * strings throw rather than decoding to a garbage color.
- */
-function colorValue(
-  color: Color,
-  field: "fg" | "bg",
-  theme: ThemeColors | undefined,
-): number | TerminalColor {
-  if (typeof color === "number") return color;
-  let value = resolveColor(color);
-  if (value === undefined) throw new TypeError(`invalid color: "${color}"`);
-  if (typeof value === "number") return value;
-  return resolveForField(value, field, theme);
+interface ColorWord {
+  word: number;
+  symbolic: boolean;
 }
 
-function terminalWord(color: TerminalColor): number {
-  return typeof color.ansi === "number"
-    ? TERMINAL | PALETTE | color.ansi
-    : TERMINAL;
+/**
+ * Encodes a color value as its §12.1 color word, independent of where the
+ * directive sits and of the terminal theme. Numbers pass through as packed
+ * ARGB; strings resolve through the CSS color grammar, with system colors
+ * and `currentcolor` packed symbolically. Invalid strings throw rather than
+ * decoding to a garbage color.
+ */
+function colorWord(color: Color): ColorWord {
+  if (typeof color === "number") return { word: color, symbolic: false };
+  let value = resolveColor(color);
+  if (value === undefined) throw new TypeError(`invalid color: "${color}"`);
+  if (typeof value === "number") return { word: value, symbolic: false };
+  if (isCurrentColor(value)) {
+    return { word: SYMBOLIC | CURRENT, symbolic: true };
+  }
+  let { ansi } = value;
+  let tag = typeof ansi === "number"
+    ? PALETTE | ansi
+    : ansi === "fg-default"
+    ? FG_DEFAULT
+    : BG_DEFAULT;
+  return { word: SYMBOLIC | tag, symbolic: true };
 }
 
 /* The color word text bg and border attributes carry; alpha is dropped. */
-function colorWord(
-  color: Color,
-  field: "fg" | "bg",
-  theme: ThemeColors | undefined,
-): number {
-  let value = colorValue(color, field, theme);
-  return typeof value === "number" ? value & 0x00FFFFFF : terminalWord(value);
+function attrWord(color: Color): number {
+  let { word, symbolic } = colorWord(color);
+  return symbolic ? word : word & 0x00FFFFFF;
 }
 
 export type SizingAxis =
@@ -470,6 +466,10 @@ export type BorderSide =
 export interface OpenElement {
   directive: typeof OP_OPEN_ELEMENT;
   id: string;
+  /** The element's own foreground color (§8.5). Inherited by descendants
+   * that do not override it; `currentcolor` means "inherit," same as
+   * omitting this field. */
+  color?: Color;
   layout?: {
     width?: SizingAxis;
     height?: SizingAxis;
@@ -482,7 +482,8 @@ export interface OpenElement {
   bg?: Color;
   cornerRadius?: { tl?: number; tr?: number; bl?: number; br?: number };
   border?: {
-    color: Color;
+    /** Defaults to `currentcolor` (§8.5): the element's own resolved color. */
+    color?: Color;
     bg?: Color;
     left?: BorderSide;
     right?: BorderSide;
@@ -643,7 +644,8 @@ type ColorFunction =
 type NamedColor =
   | keyof typeof names
   | keyof typeof systemColors
-  | "transparent";
+  | "transparent"
+  | "currentcolor";
 
 type CheckedColor<T> = T extends number ? T
   : T extends string ? string extends T ? T
