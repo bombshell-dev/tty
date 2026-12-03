@@ -54,7 +54,10 @@ jobs:
           registry-url: "https://registry.npmjs.org"
 
       - name: build wasm
-        run: make
+        run: |
+          make
+          git -C clay checkout -- .
+          git -C clay clean -fdq
 
       - name: install changesets
         run: npm ci
