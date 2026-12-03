@@ -86,22 +86,24 @@ describe("color encoding modes", () => {
   });
 
   describe("256-color tier", () => {
-    it("downgrades standard red foreground to its palette index", async () => {
+    it("maps sRGB red foreground to the fixed cube red", async () => {
       let term = await createTerm({ width: 4, height: 1, terminfo: info(256) });
       let ansi = decode(term.render(coloredText(rgba(255, 0, 0))).output);
 
-      // pins: standard-palette red maps to index 1
-      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;1m");
+      // pins: cube (5,0,0), not the theme-controlled palette index 1
+      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;196m");
+      expect(beforeGlyph(ansi)).not.toContain("\x1b[38;5;1m");
       expect(beforeGlyph(ansi)).not.toContain("\x1b[38;2;255;0;0");
     });
 
-    it("downgrades standard red background to its palette index", async () => {
+    it("maps sRGB red background to the fixed cube red", async () => {
       let term = await createTerm({ width: 4, height: 1, terminfo: info(256) });
       let ansi = decode(
         term.render(coloredText(undefined, rgba(255, 0, 0))).output,
       );
 
-      expect(beforeGlyph(ansi)).toContain("\x1b[48;5;1m");
+      expect(beforeGlyph(ansi)).toContain("\x1b[48;5;196m");
+      expect(beforeGlyph(ansi)).not.toContain("\x1b[48;5;1m");
       expect(beforeGlyph(ansi)).not.toContain("\x1b[48;2;255;0;0");
     });
 
@@ -153,7 +155,7 @@ describe("color encoding modes", () => {
       let term = await createTerm({ width: 4, height: 1 });
       let ansi = decode(term.render(coloredText(rgba(255, 0, 0))).output);
 
-      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;1m");
+      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;196m");
     });
 
     it("resolves the 16-color tier at and below 16 colors", async () => {
@@ -172,7 +174,7 @@ describe("color encoding modes", () => {
       let term = await createTerm({ width: 4, height: 1, terminfo: info(17) });
       let ansi = decode(term.render(coloredText(rgba(255, 0, 0))).output);
 
-      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;1m");
+      expect(beforeGlyph(ansi)).toContain("\x1b[38;5;196m");
     });
 
     it("resolves the truecolor tier on a granted truecolor flag", async () => {
@@ -192,7 +194,7 @@ describe("color encoding modes", () => {
       let term = await createTerm({ width: 4, height: 1 });
       let ops = coloredText(rgba(255, 0, 0));
 
-      expect(decode(term.render(ops).output)).toContain("\x1b[38;5;1m");
+      expect(decode(term.render(ops).output)).toContain("\x1b[38;5;196m");
 
       term.update([
         { type: "capability", key: "colordepth", value: "truecolor" },
@@ -233,7 +235,7 @@ describe("color encoding modes", () => {
       expect(decode(term.render(ops).output)).toContain("\x1b[38;2;255;0;0m");
 
       term.update([{ type: "capability", key: "colordepth", value: "256" }]);
-      expect(decode(term.render(ops).output)).toContain("\x1b[38;5;1m");
+      expect(decode(term.render(ops).output)).toContain("\x1b[38;5;196m");
     });
   });
 
@@ -285,7 +287,7 @@ describe("color encoding modes", () => {
       );
 
       let before = beforeGlyph(ansi);
-      expect(before).toContain("\x1b[48;5;1m");
+      expect(before).toContain("\x1b[48;5;196m");
       expect(before).not.toContain("\x1b[48;2;");
     });
   });
@@ -313,7 +315,7 @@ describe("color encoding modes", () => {
   });
 
   describe("palette round-trip", () => {
-    it("maps every 256-palette entry to an index of the same color", async () => {
+    it("never emits themed indices and round-trips cube and ramp colors", async () => {
       let NOMINAL = [
         0x000000,
         0xff0000,
@@ -374,8 +376,10 @@ describe("color encoding modes", () => {
       );
       expect(indices.length).toBe(256);
       for (let k = 0; k < 256; k++) {
-        // The emitted index must represent the identical color (CI-4).
-        expect(rgbOf(indices[k])).toBe(rgbOf(k));
+        // Nominal colors stay off the themed 0-15; cube and ramp colors
+        // round-trip to their own index (CI-4).
+        if (k < 16) expect(indices[k]).toBeGreaterThanOrEqual(16);
+        else expect(indices[k]).toBe(k);
       }
     });
   });

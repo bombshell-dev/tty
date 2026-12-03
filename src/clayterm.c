@@ -157,10 +157,9 @@ static void append_combining(struct Clayterm *ct, int x, int y, uint32_t cp) {
 #define TIER_256 1
 #define TIER_16 2
 
-/* Nominal 16-color palette (color-encoding-spec §7.1): the renderer's
- * canonical model of what each 4-bit index means for downmapping. Pure
- * primaries for 0-7, pastel brights for 8-15. Not a claim about any
- * terminal's actual palette. */
+/* Nominal 16-color palette (color-encoding-spec §7.1): the "16" tier's
+ * model of what each 4-bit index means when choosing the nearest one.
+ * Not a claim about any terminal's actual palette. */
 static const uint32_t NOMINAL_PALETTE[16] = {
     0x000000, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff,
     0x00ffff, 0xc0c0c0, 0x808080, 0xff5555, 0x55ff55, 0xffff55,
@@ -230,29 +229,22 @@ static int cube_step(int v) {
   return best;
 }
 
-/* Downmap a 24-bit RGB value to a 256-palette index. Ordered rules;
- * the first match wins (color-encoding-spec §7.3). Rules 1-3 make
- * every 256-palette entry resolve to an index of the identical color
- * (CI-4; the nominal index wins where the palettes overlap). */
+/* Downmap a 24-bit RGB value to a 256-palette index in 16-255, leaving
+ * the theme-controlled 0-15 alone. Ordered rules; the first match wins
+ * (color-encoding-spec §7.3). */
 static int map_256(uint32_t rgb) {
   int r = (rgb >> 16) & 0xff;
   int g = (rgb >> 8) & 0xff;
   int b = rgb & 0xff;
 
-  /* 1. exact nominal match: standard colors keep their 4-bit indices */
-  for (int i = 0; i < 16; i++) {
-    if (NOMINAL_PALETTE[i] == rgb)
-      return i;
-  }
-
-  /* 2. exact cube match */
+  /* 1. exact cube match */
   int cr = cube_exact(r);
   int cg = cube_exact(g);
   int cb = cube_exact(b);
   if (cr >= 0 && cg >= 0 && cb >= 0)
     return 16 + 36 * cr + 6 * cg + cb;
 
-  /* 3. grayscale: nearest of the ramp extended by both endpoints.
+  /* 2. grayscale: nearest of the ramp extended by both endpoints.
    * Candidates run in ascending index order (16, 231, 232..255), so a
    * strict comparison resolves ties to the lowest index. */
   if (r == g && g == b) {
@@ -276,7 +268,7 @@ static int map_256(uint32_t rgb) {
     return best;
   }
 
-  /* 4. nearest cube value per channel */
+  /* 3. nearest cube value per channel */
   return 16 + 36 * cube_step(r) + 6 * cube_step(g) + cube_step(b);
 }
 
