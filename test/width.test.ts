@@ -141,6 +141,8 @@ describe("width", () => {
     let native = await createTermNative(10, 3, {
       syncOutput: false,
       pointerShape: false,
+      colors: 256,
+      trueColor: false,
     });
 
     // TextEncoder never produces surrogate bytes, so pack a placeholder

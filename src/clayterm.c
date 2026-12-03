@@ -44,6 +44,8 @@ struct Clayterm {
    * CLAYTERM_THEME_KNOWN | 0xRRGGBB, or 0 until reported. Retained across
    * resize updates. */
   uint32_t theme_fg, theme_bg;
+  /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
+  uint32_t colors;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -148,12 +150,167 @@ static void append_combining(struct Clayterm *ct, int x, int y, uint32_t cp) {
   report_combining_exceeded(ct);
 }
 
+/* ── Color tiers and downmapping ──────────────────────────────────── */
+
+/* Emission tiers (color-encoding-spec §5). */
+#define TIER_TRUECOLOR 0
+#define TIER_256 1
+#define TIER_16 2
+
+/* Nominal 16-color palette (color-encoding-spec §7.1): the "16" tier's
+ * model of what each 4-bit index means when choosing the nearest one.
+ * Not a claim about any terminal's actual palette. */
+static const uint32_t NOMINAL_PALETTE[16] = {
+    0x000000, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff,
+    0x00ffff, 0xc0c0c0, 0x808080, 0xff5555, 0x55ff55, 0xffff55,
+    0x5555ff, 0xff55ff, 0x55ffff, 0xffffff,
+};
+
+/* 6x6x6 color cube channel values (indices 16-231). */
+static const int CUBE_STEPS[6] = {0, 95, 135, 175, 215, 255};
+
+/* Resolve the emission tier from the capability evidence pushed by the
+ * host (color-encoding-spec §5). The colors <= 16 boundary matches the
+ * colordepth denial mapping in terminfo-spec §6.3. */
+static int resolve_tier(const struct Clayterm *ct) {
+  if (ct->caps & RENDER_CAP_TRUE_COLOR)
+    return TIER_TRUECOLOR;
+  if (ct->colors <= 16)
+    return TIER_16;
+  return TIER_256;
+}
+
+/* Nearest nominal palette entry by squared Euclidean distance; ties
+ * resolve to the lowest index (color-encoding-spec §7.2). */
+static int map_16(uint32_t rgb) {
+  int r = (rgb >> 16) & 0xff;
+  int g = (rgb >> 8) & 0xff;
+  int b = rgb & 0xff;
+  int best = 0;
+  int best_dist = -1;
+  for (int i = 0; i < 16; i++) {
+    uint32_t c = NOMINAL_PALETTE[i];
+    int dr = r - (int)((c >> 16) & 0xff);
+    int dg = g - (int)((c >> 8) & 0xff);
+    int db = b - (int)(c & 0xff);
+    int dist = dr * dr + dg * dg + db * db;
+    if (best_dist < 0 || dist < best_dist) {
+      best_dist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/* The cube step for an exact cube value, or -1 when the value is not a
+ * cube channel value. */
+static int cube_exact(int v) {
+  for (int i = 0; i < 6; i++) {
+    if (CUBE_STEPS[i] == v)
+      return i;
+  }
+  return -1;
+}
+
+/* Nearest cube step for an arbitrary channel value; ties resolve to the
+ * smaller value (color-encoding-spec §7.3 rule 4). */
+static int cube_step(int v) {
+  int best = 0;
+  int best_dist = -1;
+  for (int i = 0; i < 6; i++) {
+    int d = v - CUBE_STEPS[i];
+    if (d < 0)
+      d = -d;
+    if (best_dist < 0 || d < best_dist) {
+      best_dist = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/* Downmap a 24-bit RGB value to a 256-palette index in 16-255, leaving
+ * the theme-controlled 0-15 alone. Ordered rules; the first match wins
+ * (color-encoding-spec §7.3). */
+static int map_256(uint32_t rgb) {
+  int r = (rgb >> 16) & 0xff;
+  int g = (rgb >> 8) & 0xff;
+  int b = rgb & 0xff;
+
+  /* 1. exact cube match */
+  int cr = cube_exact(r);
+  int cg = cube_exact(g);
+  int cb = cube_exact(b);
+  if (cr >= 0 && cg >= 0 && cb >= 0)
+    return 16 + 36 * cr + 6 * cg + cb;
+
+  /* 2. grayscale: nearest of the ramp extended by both endpoints.
+   * Candidates run in ascending index order (16, 231, 232..255), so a
+   * strict comparison resolves ties to the lowest index. */
+  if (r == g && g == b) {
+    int best = 16;
+    int best_dist = r; /* value 0 at index 16 */
+    int d = 255 - r;   /* value 255 at index 231 */
+    if (d < best_dist) {
+      best = 231;
+      best_dist = d;
+    }
+    for (int i = 0; i < 24; i++) {
+      int val = 8 + 10 * i;
+      d = r - val;
+      if (d < 0)
+        d = -d;
+      if (d < best_dist) {
+        best = 232 + i;
+        best_dist = d;
+      }
+    }
+    return best;
+  }
+
+  /* 3. nearest cube value per channel */
+  return 16 + 36 * cube_step(r) + 6 * cube_step(g) + cube_step(b);
+}
+
 /* ── Escape sequence generation ───────────────────────────────────── */
 
 static void emit_palette(Buffer *out, int index, int base, int bright) {
   buf_str(out, "\x1b[");
   buf_num(out, index < 8 ? base + index : bright + index - 8);
   buf_put(out, "m", 1);
+}
+
+/* Emit the SGR color sequence for one packed RGB value under the active
+ * tier (color-encoding-spec §6). `is_fg` selects the foreground
+ * (38, 3x/9x) or background (48, 4x/10x) code family. */
+static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
+  Frame *frame = ct->frames.current;
+  Buffer *out = &frame->context->output;
+  switch (frame->color_tier) {
+  case TIER_16: {
+    int idx = map_16(rgb);
+    int base = is_fg ? 30 : 40;
+    if (idx >= 8)
+      base += 60; /* aixterm bright codes: 90-97 / 100-107 */
+    buf_str(out, "\x1b[");
+    buf_num(out, base + (idx & 7));
+    buf_put(out, "m", 1);
+    break;
+  }
+  case TIER_256:
+    buf_str(out, is_fg ? "\x1b[38;5;" : "\x1b[48;5;");
+    buf_num(out, map_256(rgb));
+    buf_put(out, "m", 1);
+    break;
+  default: /* TIER_TRUECOLOR */
+    buf_str(out, is_fg ? "\x1b[38;2;" : "\x1b[48;2;");
+    buf_num(out, (rgb >> 16) & 0xff);
+    buf_put(out, ";", 1);
+    buf_num(out, (rgb >> 8) & 0xff);
+    buf_put(out, ";", 1);
+    buf_num(out, rgb & 0xff);
+    buf_put(out, "m", 1);
+  }
 }
 
 static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
@@ -181,18 +338,12 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   if (fg & ATTR_STRIKEOUT)
     buf_str(out, "\x1b[9m");
 
-  /* foreground: palette, truecolor, or default (left by the reset) */
+  /* foreground: palette, tiered RGB, or default (left by the reset) */
   if (fg & ATTR_DEFAULT) {
     if (fg & ATTR_PALETTE)
       emit_palette(out, (int)(fg & 0xff), 30, 90);
   } else {
-    buf_str(out, "\x1b[38;2;");
-    buf_num(out, (fg >> 16) & 0xff);
-    buf_put(out, ";", 1);
-    buf_num(out, (fg >> 8) & 0xff);
-    buf_put(out, ";", 1);
-    buf_num(out, fg & 0xff);
-    buf_put(out, "m", 1);
+    emit_sgr_color(ct, fg & COLOR_MASK, 1);
   }
 
   /* background: same */
@@ -200,13 +351,7 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
     if (bg & ATTR_PALETTE)
       emit_palette(out, (int)(bg & 0xff), 40, 100);
   } else {
-    buf_str(out, "\x1b[48;2;");
-    buf_num(out, (bg >> 16) & 0xff);
-    buf_put(out, ";", 1);
-    buf_num(out, (bg >> 8) & 0xff);
-    buf_put(out, ";", 1);
-    buf_num(out, bg & 0xff);
-    buf_put(out, "m", 1);
+    emit_sgr_color(ct, bg & COLOR_MASK, 0);
   }
 
   frame->emission.lastfg = fg;
@@ -812,6 +957,7 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity) {
   struct Clayterm *ct = (struct Clayterm *)mem;
   *ct = (struct Clayterm){0};
   ct->runlist_capacity = (uint32_t)runlist_capacity;
+  ct->colors = 256; /* §7.1 baseline until the host pushes evidence */
   char *base = (char *)ct + align8(sizeof(struct Clayterm));
   frame_context_init(&ct->frames, base, ct->runlist_capacity);
   clayterm_resize(ct, w, h);
@@ -866,7 +1012,10 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
   cells_fill(ct->frames.previous->cells, w, h, 0, 0, 0);
 }
 
-void set_capabilities(struct Clayterm *ct, uint32_t caps) { ct->caps = caps; }
+void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors) {
+  ct->caps = caps;
+  ct->colors = colors;
+}
 
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   ct->theme_fg = fg;
@@ -1413,6 +1562,13 @@ static void draw_current_frame(struct Clayterm *ct,
 static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
+
+  /* A tier change forces a complete redraw (color-encoding-spec CI-5):
+   * zeroing the diff baseline makes every cell diff as changed. */
+  frame->color_tier = resolve_tier(ct);
+  if (frame->color_tier != ct->frames.previous->color_tier)
+    cells_fill(ct->frames.previous->cells, ct->w, ct->h, 0, 0, 0);
+
   if (mode == 1) {
     present_lines(ct);
   } else {

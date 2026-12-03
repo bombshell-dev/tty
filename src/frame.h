@@ -176,6 +176,11 @@ typedef struct {
    * (default). Inherited from previous until a shape change is emitted. */
   uint8_t pointer_shape;
 
+  /* Color encoding tier this frame's output was emitted in, resolved from
+   * the capability snapshot before presentation. A tier that differs from
+   * previous forces a complete redraw. */
+  uint8_t color_tier;
+
   /* Caret declaration and placement state, reset on frame reuse or resize. */
   CaretState caret;
 

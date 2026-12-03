@@ -86,6 +86,8 @@ describe("pack", () => {
     let native = await createTermNative(8, 1, {
       syncOutput: false,
       pointerShape: false,
+      colors: 256,
+      trueColor: false,
     });
     let overhead = pack([open(""), close()], new ArrayBuffer(64), 0) * 4;
     let id = "x".repeat(native.opsCapacity - overhead);

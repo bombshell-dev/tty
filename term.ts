@@ -189,6 +189,8 @@ export async function createTerm(options: TermOptions): Promise<Term> {
   let native = await createTermNative(width, height, {
     syncOutput: currentCaps.syncOutput,
     pointerShape: currentCaps.pointerShape,
+    colors: currentCaps.colors,
+    trueColor: currentCaps.trueColor,
   });
   let { memory } = native;
 
@@ -330,13 +332,19 @@ export async function createTerm(options: TermOptions): Promise<Term> {
           }
         }
 
+        // A color change resolves a new tier on the next render, which
+        // forces a complete redraw (color-encoding-spec §8).
         if (
           next.syncOutput !== currentCaps.syncOutput ||
-          next.pointerShape !== currentCaps.pointerShape
+          next.pointerShape !== currentCaps.pointerShape ||
+          next.colors !== currentCaps.colors ||
+          next.trueColor !== currentCaps.trueColor
         ) {
           native.setCapabilities({
             syncOutput: next.syncOutput,
             pointerShape: next.pointerShape,
+            colors: next.colors,
+            trueColor: next.trueColor,
           });
         }
         if (
