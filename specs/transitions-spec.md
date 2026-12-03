@@ -339,8 +339,18 @@ own theme.
 A color property whose initial or target value is terminal-themed animates
 [discretely](https://www.w3.org/TR/web-animations-1/#discrete), as Web
 Animations defines the term: it holds the initial value while eased progress is
-below 0.5 and takes the target value from 0.5 on. The transition still runs for
-its full `duration` and reports `animating` until it completes.
+below 0.5 and takes the target value from 0.5 on. With $p$ as eased progress:
+
+```math
+V_\text{result} =
+\begin{cases}
+V_\text{start} & \text{if } p < 0.5 \\
+V_\text{end}   & \text{if } p \ge 0.5
+\end{cases}
+```
+
+The transition still runs for its full `duration` and reports `animating` until
+it completes.
 
 A cross-field `Canvas` or `CanvasText` resolved to a probed theme color
 (renderer-spec §8.5) is an ordinary opaque sRGB color, not a terminal-themed
