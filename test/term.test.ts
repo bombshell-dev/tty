@@ -36,7 +36,7 @@ describe("term", () => {
 
   it("text inherits parent background", async () => {
     // Truecolor evidence selects the truecolor tier (color-encoding-spec
-    // §6.1); this test pins truecolor background bytes.
+    // §5); this test pins truecolor background bytes.
     let local = await createTerm({
       width: 40,
       height: 10,

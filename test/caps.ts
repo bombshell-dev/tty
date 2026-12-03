@@ -15,7 +15,7 @@ export function trueColorDetect() {
 
 /** Static truecolor evidence with no probe or key payload. Tests that pin
  * truecolor byte sequences pass this at createTerm to select the truecolor
- * tier (color-encoding-spec §8): without evidence the renderer resolves the
+ * tier (color-encoding-spec §5): without evidence the renderer resolves the
  * 256-color baseline tier. */
 export const TRUECOLOR_INFO: TerminalInfo = Object.freeze({
   capabilities: Object.freeze({

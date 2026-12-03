@@ -333,7 +333,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         }
 
         // A color change resolves a new tier on the next render, which
-        // forces a complete redraw (color-encoding-spec §4.2, §6.4).
+        // forces a complete redraw (color-encoding-spec §8).
         if (
           next.syncOutput !== currentCaps.syncOutput ||
           next.pointerShape !== currentCaps.pointerShape ||

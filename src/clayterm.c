@@ -44,12 +44,8 @@ struct Clayterm {
    * CLAYTERM_THEME_KNOWN | 0xRRGGBB, or 0 until reported. Retained across
    * resize updates. */
   uint32_t theme_fg, theme_bg;
-  /* max_colors evidence (color-encoding-spec §4.2); §7.1 baseline is 256. */
+  /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
-  /* Emission tier, resolved once per reduce. last_tier detects tier
-   * changes, which force a complete redraw (color-encoding-spec CI-5). */
-  int tier;
-  int last_tier;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -156,12 +152,12 @@ static void append_combining(struct Clayterm *ct, int x, int y, uint32_t cp) {
 
 /* ── Color tiers and downmapping ──────────────────────────────────── */
 
-/* Emission tiers (color-encoding-spec §6.1). */
+/* Emission tiers (color-encoding-spec §5). */
 #define TIER_TRUECOLOR 0
 #define TIER_256 1
 #define TIER_16 2
 
-/* Nominal 16-color palette (color-encoding-spec §6.3.1): the renderer's
+/* Nominal 16-color palette (color-encoding-spec §7.1): the renderer's
  * canonical model of what each 4-bit index means for downmapping. Pure
  * primaries for 0-7, pastel brights for 8-15. Not a claim about any
  * terminal's actual palette. */
@@ -175,7 +171,7 @@ static const uint32_t NOMINAL_PALETTE[16] = {
 static const int CUBE_STEPS[6] = {0, 95, 135, 175, 215, 255};
 
 /* Resolve the emission tier from the capability evidence pushed by the
- * host (color-encoding-spec §6.1). The colors <= 16 boundary matches the
+ * host (color-encoding-spec §5). The colors <= 16 boundary matches the
  * colordepth denial mapping in terminfo-spec §6.3. */
 static int resolve_tier(const struct Clayterm *ct) {
   if (ct->caps & RENDER_CAP_TRUE_COLOR)
@@ -186,7 +182,7 @@ static int resolve_tier(const struct Clayterm *ct) {
 }
 
 /* Nearest nominal palette entry by squared Euclidean distance; ties
- * resolve to the lowest index (color-encoding-spec §6.3.2). */
+ * resolve to the lowest index (color-encoding-spec §7.2). */
 static int map_16(uint32_t rgb) {
   int r = (rgb >> 16) & 0xff;
   int g = (rgb >> 8) & 0xff;
@@ -218,7 +214,7 @@ static int cube_exact(int v) {
 }
 
 /* Nearest cube step for an arbitrary channel value; ties resolve to the
- * smaller value (color-encoding-spec §6.3.3 rule 4). */
+ * smaller value (color-encoding-spec §7.3 rule 4). */
 static int cube_step(int v) {
   int best = 0;
   int best_dist = -1;
@@ -235,7 +231,7 @@ static int cube_step(int v) {
 }
 
 /* Downmap a 24-bit RGB value to a 256-palette index. Ordered rules;
- * the first match wins (color-encoding-spec §6.3.3). Rules 1-3 make
+ * the first match wins (color-encoding-spec §7.3). Rules 1-3 make
  * every 256-palette entry resolve to an index of the identical color
  * (CI-4; the nominal index wins where the palettes overlap). */
 static int map_256(uint32_t rgb) {
@@ -293,11 +289,12 @@ static void emit_palette(Buffer *out, int index, int base, int bright) {
 }
 
 /* Emit the SGR color sequence for one packed RGB value under the active
- * tier (color-encoding-spec §6.2). `is_fg` selects the foreground
+ * tier (color-encoding-spec §6). `is_fg` selects the foreground
  * (38, 3x/9x) or background (48, 4x/10x) code family. */
 static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
-  Buffer *out = &ct->frames.current->context->output;
-  switch (ct->tier) {
+  Frame *frame = ct->frames.current;
+  Buffer *out = &frame->context->output;
+  switch (frame->color_tier) {
   case TIER_16: {
     int idx = map_16(rgb);
     int base = is_fg ? 30 : 40;
@@ -969,7 +966,6 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity) {
   *ct = (struct Clayterm){0};
   ct->runlist_capacity = (uint32_t)runlist_capacity;
   ct->colors = 256; /* §7.1 baseline until the host pushes evidence */
-  ct->last_tier = -1;
   char *base = (char *)ct + align8(sizeof(struct Clayterm));
   frame_context_init(&ct->frames, base, ct->runlist_capacity);
   clayterm_resize(ct, w, h);
@@ -1575,16 +1571,11 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
 
-  /* Resolve the emission tier for this frame and force a complete
-   * redraw when it changed (color-encoding-spec CI-5): diff state is
-   * cell-based, so unchanged cells would otherwise keep bytes from the
-   * previous encoding on screen. Zeroing the previous frame's cells makes
-   * every cell diff as changed. */
-  ct->tier = resolve_tier(ct);
-  if (ct->tier != ct->last_tier) {
+  /* A tier change forces a complete redraw (color-encoding-spec CI-5):
+   * zeroing the diff baseline makes every cell diff as changed. */
+  frame->color_tier = resolve_tier(ct);
+  if (frame->color_tier != ct->frames.previous->color_tier)
     cells_fill(ct->frames.previous->cells, ct->w, ct->h, 0, 0, 0);
-    ct->last_tier = ct->tier;
-  }
 
   if (mode == 1) {
     present_lines(ct);

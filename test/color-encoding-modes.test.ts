@@ -8,7 +8,7 @@ const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 
 /** Static capability evidence with a chosen `colors` value and optional
  * truecolor grant. The renderer resolves its emission tier from these
- * fields alone (color-encoding-spec §6.1). */
+ * fields alone (color-encoding-spec §5). */
 function info(colors: number, trueColor = false): TerminalInfo {
   return Object.freeze({
     capabilities: Object.freeze({
