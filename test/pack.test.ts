@@ -34,6 +34,27 @@ describe("pack", () => {
     );
   });
 
+  it("packs ids and text as length-prefixed UTF-8", () => {
+    let encoder = new TextEncoder();
+    for (
+      let content of ["ascii", "café", "日本語", "a🙂b", "cafe\u0301", ""]
+    ) {
+      let memory = new ArrayBuffer(256);
+      pack([open(content), close()], memory, 0, memory.byteLength);
+      let view = new DataView(memory);
+      let expected = encoder.encode(content);
+      expect(view.getUint32(4, true)).toBe(expected.length);
+      expect(new Uint8Array(memory, 8, expected.length)).toEqual(expected);
+    }
+  });
+
+  it("throws a descriptive RangeError when multibyte text exceeds the transfer buffer", () => {
+    // Fits as UTF-16 code units but not as UTF-8 bytes.
+    let memory = new ArrayBuffer(32);
+    expect(() => pack([text("日".repeat(8))], memory, 0, memory.byteLength))
+      .toThrow(/transfer buffer capacity exceeded while packing text content/);
+  });
+
   it("throws a descriptive RangeError when an element id exceeds the transfer buffer", () => {
     let memory = new ArrayBuffer(16);
     let error: unknown;

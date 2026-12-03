@@ -2,4 +2,4 @@
 "@bomb.sh/tty": patch
 ---
 
-Improves `result.info.get()` performance by reusing the encoder and memory views across lookups instead of allocating per call
+Improves `term.render()` and `result.info.get()` memory use by encoding element ids and text directly into the transfer buffer instead of allocating per string
