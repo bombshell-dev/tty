@@ -18,7 +18,7 @@
     "dnt": "jsr:@deno/dnt@0.42.3",
     "effection": "npm:effection@^4.0.2",
     "@std/encoding": "jsr:@std/encoding@1",
-    "@codspeed/tinybench-plugin": "npm:@codspeed/tinybench-plugin@^5.4.0",
+    "@codspeed/tinybench-plugin": "npm:@codspeed/tinybench-plugin@^6.1.1",
     "tinybench": "npm:tinybench@^5.0.0",
     "hueful": "npm:hueful@^0.8.1"
   },
