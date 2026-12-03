@@ -843,12 +843,10 @@ The renderer reads this from the OSC 10/11 theme probe, surfaced as
 `RuntimeCapabilities.theme.foreground` / `.background` (terminfo-spec §6.4) and
 passed into `pack()` as the theme snapshot `term.render()` holds at render time
 (§12.5). The result is an ordinary opaque sRGB color (alpha 255): it packs
-exactly like the equivalent `rgba()` value, renders as truecolor, and
-transitions interpolate it like any other RGB color — unlike the terminal-themed
-colors described below. When the theme has not yet reported that color, the
-keyword falls back to its field's own terminal default instead (the same-field
-behavior above). A theme report that arrives after a frame renders takes effect
-starting with the next render.
+exactly like the equivalent `rgba()` value and renders as truecolor. When the
+theme has not yet reported that color, the keyword falls back to its field's own
+terminal default instead (the same-field behavior above). A theme report that
+arrives after a frame renders takes effect starting with the next render.
 
 For example, once the terminal has reported its default foreground color,
 `text({ bg: "CanvasText" })` paints that color as an opaque truecolor
@@ -874,14 +872,8 @@ color in consecutive frames MUST be re-emitted, and an unchanged cell MUST NOT
 be. The renderer does not resolve a palette color to RGB to compare it with an
 sRGB color.
 
-A transition (see the Transitions Specification) cannot interpolate between a
-terminal-themed color and any other color. When either endpoint of an
-interpolated color is terminal-themed, the color changes discretely: it holds
-the initial value while eased progress is below 0.5 and takes the target value
-from 0.5 on. A cross-field `Canvas` or `CanvasText` resolved to a probed theme
-color is not terminal-themed — it is an ordinary opaque sRGB color — so it
-interpolates normally; only the unprobed fallback and same-field defaults are
-discrete.
+Transitions have special considerations for terminal-themed colors; see
+Transitions Specification §7.4.
 
 **Resolution.** A color string resolves to sRGB, then to a packed ARGB value:
 each of R, G, B is clamped to [0, 255] and rounded to the nearest integer; alpha
