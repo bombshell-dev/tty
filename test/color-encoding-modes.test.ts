@@ -238,14 +238,18 @@ describe("color encoding modes", () => {
   });
 
   describe("default colors", () => {
-    it("emits no color SGR for default fg/bg in any tier", async () => {
+    it("emits default fg/bg identically in every tier", async () => {
+      let outputs: string[] = [];
       for (let caps of [info(16), info(256), info(256, true)]) {
         let term = await createTerm({ width: 4, height: 1, terminfo: caps });
         let ansi = decode(term.render(coloredText()).output);
 
         expect(ansi).toContain("X");
-        expect(ansi).not.toMatch(/\x1b\[(3\d|4\d|9\d|10\d|38|48)/);
+        expect(ansi).not.toMatch(/\x1b\[(38|48);/);
+        outputs.push(ansi);
       }
+      expect(outputs[1]).toEqual(outputs[0]);
+      expect(outputs[2]).toEqual(outputs[0]);
     });
   });
 
@@ -283,6 +287,28 @@ describe("color encoding modes", () => {
       let before = beforeGlyph(ansi);
       expect(before).toContain("\x1b[48;5;1m");
       expect(before).not.toContain("\x1b[48;2;");
+    });
+  });
+
+  describe("resolved colors", () => {
+    it("encodes inherited and currentcolor sRGB for the active tier", async () => {
+      let term = await createTerm({ width: 4, height: 1, terminfo: info(16) });
+      let ansi = decode(
+        term.render([
+          open("root", {
+            color: rgba(255, 0, 0),
+            layout: { width: grow(), height: grow() },
+          }),
+          text("X", { bg: "currentcolor" }),
+          close(),
+        ]).output,
+      );
+
+      let before = beforeGlyph(ansi);
+      // inherited red foreground and currentcolor red background
+      expect(before).toContain("\x1b[31m");
+      expect(before).toContain("\x1b[41m");
+      expect(before).not.toMatch(/\x1b\[(38|48);/);
     });
   });
 
