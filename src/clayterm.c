@@ -975,6 +975,10 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
   return CLAYTERM_REDUCE_OK;
 }
 
+/* The first cell whose center lies at or past a layout edge (renderer-spec
+ * 7.11), so an element draws on exactly the cells the hit test gives it. */
+static int cell_edge(float v) { return (int)__builtin_ceilf(v - 0.5f); }
+
 static void report_element_capacity_exceeded(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
   if (frame->metadata_exceeded)
@@ -1295,9 +1299,9 @@ static void commit_current_frame(struct Clayterm *ct, float px, float py,
   frame->layout_valid = 1;
 
   /* pointer: 0 = absent, 1 = up, 2 = down. The hit test runs against this
-   * frame's layout and fires cursor_hover for declaring elements. Clay's
-   * point-in-rect test includes both edges, and a cell's corner sits on the
-   * edge of every element that ends there, so hit-test the cell's center. */
+   * frame's layout and fires cursor_hover for declaring elements. It samples
+   * the cell's center, the point cell coverage is defined by (renderer-spec
+   * 7.11). */
   if (pointer) {
     Clay_SetPointerState((Clay_Vector2){px + 0.5f, py + 0.5f}, pointer == 2);
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
@@ -1324,10 +1328,10 @@ static void draw_current_frame(struct Clayterm *ct,
   for (int32_t j = 0; j < cmds.length; j++) {
     Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
     Clay_BoundingBox box = cmd->boundingBox;
-    int x0 = (int)box.x;
-    int y0 = (int)box.y;
-    int x1 = (int)(box.x + box.width);
-    int y1 = (int)(box.y + box.height);
+    int x0 = cell_edge(box.x);
+    int y0 = cell_edge(box.y);
+    int x1 = cell_edge(box.x + box.width);
+    int y1 = cell_edge(box.y + box.height);
 
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
