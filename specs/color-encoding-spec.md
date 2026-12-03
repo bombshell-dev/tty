@@ -50,8 +50,11 @@ emission encoding, not the terminal's full capability set.
 under a narrower tier.
 
 **Nominal palette.** The 16-entry RGB table defined in §7.1. It is the
-renderer's model of what each 4-bit index means for mapping purposes. It is not
-a claim about any terminal's actual palette.
+renderer's model of what each 4-bit index means when the `"16"` tier picks the
+nearest index. It is not a claim about any terminal's actual palette.
+
+**Fixed color.** An sRGB value. Its intended appearance does not depend on the
+terminal's theme, unlike a terminal-themed color (renderer-spec §8.5).
 
 ---
 
@@ -64,12 +67,12 @@ a claim about any terminal's actual palette.
   is emitted with its exact channel values.
 - **CI-3 — Deterministic downmapping.** Every downmapping decision in §7 is a
   pure function of the RGB value and the tier. Ties resolve to the lowest index.
-- **CI-4 — Palette round-trip by color.** Under the `"256"` tier, every RGB
-  value that is an entry of the 256-color palette maps to an index that
-  represents the same RGB value. Where the nominal palette and the cube or
-  grayscale ramp define the same color (eight cube corners plus `#808080`), the
-  nominal index wins. Under the `"16"` tier, every nominal palette entry maps to
-  its own index.
+- **CI-4 — Fixed colors stay off the themed palette where possible.** Under the
+  `"256"` tier, an sRGB color never maps to indices 0–15, which the terminal's
+  theme controls. Every color of the cube or grayscale ramp (indices 16–255)
+  maps to its own index. Under the `"16"` tier no fixed alternative exists, so
+  an sRGB color maps to the nearest nominal palette entry, and every nominal
+  palette entry maps to its own index.
 - **CI-5 — Tier change redraws.** When the tier differs from the previous
   render's tier, the next render emits every cell, encoded in the new tier.
 - **CI-6 — Terminal-themed colors are tier-independent.** Terminal default and
@@ -135,10 +138,14 @@ background.
 | 6     | `#00ffff` | cyan    | 14    | `#55ffff` | bright cyan    |
 | 7     | `#c0c0c0` | white   | 15    | `#ffffff` | bright white   |
 
-The primaries (1–6) are the pure hues, so `rgba(255, 0, 0)` and the named color
-`red` resolve to index 1. The bright variants are their pastel counterparts.
-This mapping applies only to sRGB colors: `red` emits `\x1b[38;2;255;0;0m` in
-the `"truecolor"` tier, while `-ansi-red` is palette 1 in every tier (§7.4).
+The primaries (1–6) are the pure hues and the bright variants are their pastel
+counterparts. The `"16"` tier uses this table to choose the nearest index
+(§7.2); the `"256"` tier does not use it.
+
+In the `"16"` tier, the named color `red` and `-ansi-red` both emit palette 1,
+because the tier has no other way to show red. The terminal's theme decides what
+palette 1 looks like. In the `"256"` and `"truecolor"` tiers, `red` is a fixed
+color, while `-ansi-red` is palette 1 in every tier (§7.4).
 
 ### 7.2 `"16"` tier
 
@@ -147,19 +154,20 @@ distance over the three channels. On a tie, choose the lowest index.
 
 ### 7.3 `"256"` tier
 
+The tier maps sRGB colors only onto the 6×6×6 cube (indices 16–231) and the
+grayscale ramp (indices 232–255). It never emits indices 0–15, because the
+terminal's theme controls them. Standard red emits `\x1b[38;5;196m`.
+
 The first matching rule wins:
 
-1. **Exact nominal match.** If the RGB value equals a nominal palette entry,
-   emit that index (0–15). Standard red emits `\x1b[38;5;1m`, not the cube
-   corner `\x1b[38;5;196m`, so it matches the `"16"` tier.
-2. **Exact cube match.** If every channel is one of the six cube values
+1. **Exact cube match.** If every channel is one of the six cube values
    `{0, 95, 135, 175, 215, 255}`, emit `16 + 36r + 6g + b` for the channels'
    cube steps. Gray cube values such as `#5f5f5f` resolve here.
-3. **Grayscale.** If `r == g == b`, choose the nearest value among the grayscale
+2. **Grayscale.** If `r == g == b`, choose the nearest value among the grayscale
    ramp `{8 + 10i : 0 ≤ i ≤ 23}` extended by the endpoints `0` (index 16) and
    `255` (index 231). On a tie, choose the lower index. Emit `232 + i` for ramp
    value `8 + 10i`, `16` for the low endpoint, and `231` for the high endpoint.
-4. **Cube nearest.** Otherwise, map each channel to the nearest cube value (ties
+3. **Cube nearest.** Otherwise, map each channel to the nearest cube value (ties
    to the smaller value) and emit `16 + 36r + 6g + b`.
 
 ### 7.4 Resolved colors
