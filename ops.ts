@@ -117,13 +117,15 @@ function sideBg(
 function packString(
   view: DataView,
   bytes: Uint8Array,
+  str: string,
   o: number,
   end: number,
   context: string,
 ): number {
-  let paddedLength = Math.ceil(bytes.length / 4) * 4;
-  let next = o + 4 + paddedLength;
-  if (next > end) {
+  let start = o + 4;
+  let length = encodeAt(bytes, str, start, end);
+  if (length < 0 || start + Math.ceil(length / 4) * 4 > end) {
+    let next = start + Math.ceil(encoder.encode(str).length / 4) * 4;
     throw new RangeError(
       `transfer buffer capacity exceeded while packing ${context} ` +
         `(${next} byte offset, ${end} byte limit). ` +
@@ -131,11 +133,32 @@ function packString(
     );
   }
 
-  view.setUint32(o, bytes.length, true);
-  o += 4;
-  new Uint8Array(view.buffer).set(bytes, o);
-  o += paddedLength;
-  return o;
+  view.setUint32(o, length, true);
+  return start + Math.ceil(length / 4) * 4;
+}
+
+/**
+ * Encode `str` as UTF-8 into `bytes` at `at`, returning the byte length, or -1
+ * when it does not fit before `end`. Encoding in place avoids the native
+ * backing store `encode()` allocates per string, which only a GC frees.
+ */
+function encodeAt(
+  bytes: Uint8Array,
+  str: string,
+  at: number,
+  end: number,
+): number {
+  // ASCII, the common case for ids and text, needs no encoder.
+  for (let i = 0; i < str.length; i++) {
+    let code = str.charCodeAt(i);
+    if (code > 0x7f) {
+      let rest = encoder.encodeInto(str.slice(i), bytes.subarray(at + i, end));
+      return rest.read < str.length - i ? -1 : i + rest.written;
+    }
+    if (at + i >= end) return -1;
+    bytes[at + i] = code;
+  }
+  return str.length;
 }
 
 export function pack(
@@ -145,6 +168,7 @@ export function pack(
   limit?: number,
 ): number {
   let view = new DataView(mem);
+  let bytes = new Uint8Array(mem);
   let end = limit ?? mem.byteLength;
   let o = offset;
 
@@ -159,8 +183,7 @@ export function pack(
         view.setUint32(o, OP_OPEN_ELEMENT, true);
         o += 4;
 
-        let bytes = encoder.encode(op.id);
-        o = packString(view, bytes, o, end, "element id");
+        o = packString(view, bytes, op.id, o, end, "element id");
 
         // §8.5: currentcolor as an element's own color inherits, exactly
         // like omitting it, so neither writes a color group.
@@ -364,8 +387,7 @@ export function pack(
         view.setUint32(o, op.caret ?? 0xFFFFFFFF, true);
         o += 4;
 
-        let str = encoder.encode(op.content);
-        o = packString(view, str, o, end, "text content");
+        o = packString(view, bytes, op.content, o, end, "text content");
         break;
       }
     }

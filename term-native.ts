@@ -223,6 +223,10 @@ export async function createTermNative(
   layout(w, h);
   setCaps(caps);
 
+  let encoder = new TextEncoder();
+  let transfer = new Uint8Array(memory.buffer, opsBuf, transferBytes);
+  let view = new DataView(memory.buffer);
+
   return {
     memory,
     get statePtr() {
@@ -284,20 +288,23 @@ export async function createTermNative(
     getElementInfo(
       id: string,
     ): { bounds: BoundingBox; replay: Op } | undefined {
-      let enc = new TextEncoder();
-      let bytes = enc.encode(id);
+      // Replay lookups run once per unchanged sibling, so reuse the encoder and
+      // views instead of allocating per call. Growth detaches the old buffer.
+      if (transfer.buffer !== memory.buffer || transfer.byteOffset !== opsBuf) {
+        transfer = new Uint8Array(memory.buffer, opsBuf, transferBytes);
+        view = new DataView(memory.buffer);
+      }
       // Native code consumes the name before writing the result, so the query
       // and metadata share storage even when the name fills the workspace.
       let out = opsBuf;
-      if (bytes.length > transferBytes) {
+      let { read, written } = encoder.encodeInto(id, transfer);
+      if (read < id.length) {
         return undefined;
       }
-      new Uint8Array(memory.buffer).set(bytes, opsBuf);
-      let found = ct.get_element_info(statePtr!, opsBuf, bytes.length, out);
+      let found = ct.get_element_info(statePtr!, opsBuf, written, out);
       if (!found) {
         return undefined;
       }
-      let view = new DataView(memory.buffer);
       return {
         bounds: {
           x: view.getFloat32(out + BOUNDING_BOX.x, true),
