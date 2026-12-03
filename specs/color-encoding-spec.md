@@ -72,10 +72,10 @@ a claim about any terminal's actual palette.
   its own index.
 - **CI-5 — Tier change redraws.** When the tier differs from the previous
   render's tier, the next render emits every cell, encoded in the new tier.
-- **CI-6 — Defaults stay default.** A cell with the default foreground or
-  background emits no color SGR for that attribute in any tier. Style attributes
-  (bold, dim, italic, underline, blink, reverse, strikeout) emit identically in
-  every tier.
+- **CI-6 — Terminal-themed colors are tier-independent.** Terminal default and
+  palette colors emit as renderer-spec §8.5 specifies, identically in every
+  tier. Style attributes (bold, dim, italic, underline, blink, reverse,
+  strikeout) also emit identically in every tier.
 
 ---
 
@@ -135,8 +135,10 @@ background.
 | 6     | `#00ffff` | cyan    | 14    | `#55ffff` | bright cyan    |
 | 7     | `#c0c0c0` | white   | 15    | `#ffffff` | bright white   |
 
-The primaries (1–6) are the pure hues, so `rgba(255, 0, 0)` resolves to index 1.
-The bright variants are their pastel counterparts.
+The primaries (1–6) are the pure hues, so `rgba(255, 0, 0)` and the named color
+`red` resolve to index 1. The bright variants are their pastel counterparts.
+This mapping applies only to sRGB colors: `red` emits `\x1b[38;2;255;0;0m` in
+the `"truecolor"` tier, while `-ansi-red` is palette 1 in every tier (§7.4).
 
 ### 7.2 `"16"` tier
 
@@ -160,18 +162,20 @@ The first matching rule wins:
 4. **Cube nearest.** Otherwise, map each channel to the nearest cube value (ties
    to the smaller value) and emit `16 + 36r + 6g + b`.
 
-### 7.4 Default colors and style attributes
+### 7.4 Resolved colors
 
-Default foreground and background emit no color SGR (CI-6). Downmapping reads
-only a color's RGB channels and never alters style attribute emission.
+The tier applies to a cell's resolved color, after the render-time field
+resolution of renderer-spec §8.5 (foreground inheritance, `currentcolor`, and
+system colors). A resolved color is one of:
 
-### 7.5 Terminal-themed colors
+- **sRGB.** Encoded for the active tier by §6 and §7. This includes a
+  cross-field `Canvas` or `CanvasText` resolved to a probed theme color, and a
+  `currentcolor` or inherited color that resolves to sRGB.
+- **Terminal default or palette entry.** Not downmapped. It emits as
+  renderer-spec §8.5 specifies, in every tier (CI-6).
 
-Terminal-themed colors (renderer-spec §8.5) are not downmapped. A palette color
-is already a 4-bit index and emits as SGR `30`–`37` / `90`–`97` (foreground) or
-`40`–`47` / `100`–`107` (background) in every tier. A terminal default emits as
-in §7.4. A `Canvas` or `CanvasText` keyword that resolves to a probed theme
-color is an ordinary sRGB value and is encoded for the active tier.
+Downmapping reads only a color's RGB channels and never alters style attribute
+emission.
 
 ---
 

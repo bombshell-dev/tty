@@ -881,8 +881,9 @@ including cells an enclosing element painted. This is distinct from an omitted
 Cell diffing treats terminal-themed colors like any other attribute: a cell
 whose color changes between a palette color, a terminal default, and an sRGB
 color in consecutive frames MUST be re-emitted, and an unchanged cell MUST NOT
-be. The renderer does not resolve a palette color to RGB to compare it with an
-sRGB color.
+be, except after a color tier change
+([Color Encoding Specification](color-encoding-spec.md) CI-5). The renderer does
+not resolve a palette color to RGB to compare it with an sRGB color.
 
 Transitions have special considerations for terminal-themed colors; see
 Transitions Specification §7.4.
