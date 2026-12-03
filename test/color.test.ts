@@ -335,8 +335,274 @@ describe("CSS color strings", () => {
     text("a", { color: "rebeccapurpel" });
     // @ts-expect-error unsupported color function
     text("a", { color: "color(srgb 1 0 0)" });
-    // @ts-expect-error reserved system color
-    open("a", { bg: "Canvas" });
+    // @ts-expect-error reserved currentcolor
+    open("a", { bg: "currentcolor" });
     expect(valid).toHaveLength(6);
+  });
+});
+
+describe("system colors", () => {
+  let palette: [string, number | "default"][] = [
+    ["Canvas", "default"],
+    ["CanvasText", "default"],
+    ["-ansi-black", 0],
+    ["-ansi-red", 1],
+    ["-ansi-green", 2],
+    ["-ansi-yellow", 3],
+    ["-ansi-blue", 4],
+    ["-ansi-magenta", 5],
+    ["-ansi-cyan", 6],
+    ["-ansi-white", 7],
+    ["-ansi-bright-black", 8],
+    ["-ansi-bright-red", 9],
+    ["-ansi-bright-green", 10],
+    ["-ansi-bright-yellow", 11],
+    ["-ansi-bright-blue", 12],
+    ["-ansi-bright-magenta", 13],
+    ["-ansi-bright-cyan", 14],
+    ["-ansi-bright-white", 15],
+  ];
+
+  let sgr = (index: number, base: number, bright: number) =>
+    `\x1b[${index < 8 ? base + index : bright + index - 8}m`;
+
+  async function textFrame(props: Parameters<typeof text>[1]) {
+    let term = await createTerm({ width: 8, height: 1 });
+    return decode(term.render([text("Hi", props)], { mode: "line" }).output);
+  }
+
+  it("maps each keyword to its palette entry or the default in fg and bg", async () => {
+    let plain = await textFrame({});
+    for (let [keyword, index] of palette) {
+      let fg = await textFrame({ color: keyword });
+      let bg = await textFrame({ bg: keyword });
+      if (index === "default") {
+        expect([keyword, fg]).toEqual([keyword, plain]);
+        expect([keyword, bg]).toEqual([keyword, plain]);
+      } else {
+        expect([keyword, fg]).toEqual([
+          keyword,
+          `\x1b[0m${sgr(index, 30, 90)}Hi\x1b[0m      `,
+        ]);
+        expect([keyword, bg]).toEqual([
+          keyword,
+          `\x1b[0m${sgr(index, 40, 100)}Hi\x1b[0m      `,
+        ]);
+      }
+    }
+  });
+
+  it("matches keywords case-insensitively", async () => {
+    expect(await textFrame({ color: "-ANSI-Blue", bg: "-ansi-YELLOW" })).toBe(
+      "\x1b[0m\x1b[34m\x1b[43mHi\x1b[0m      ",
+    );
+    expect(await textFrame({ color: "-Ansi-Blue", bg: "-ANSI-BRIGHT-BLACK" }))
+      .toBe("\x1b[0m\x1b[34m\x1b[100mHi\x1b[0m      ");
+  });
+
+  it("combines palette colors with text attributes", async () => {
+    expect(await textFrame({ color: "-ansi-magenta", attrs: 0x01 })).toBe(
+      "\x1b[0m\x1b[1m\x1b[35mHi\x1b[0m      ",
+    );
+  });
+
+  it("fills element bg from a palette keyword", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    let ansi = decode(
+      term.render([
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: "-ansi-blue",
+        }),
+        close(),
+      ], { mode: "line" }).output,
+    );
+
+    expect(ansi).toBe("\x1b[0m\x1b[44m    ");
+  });
+
+  it("replays system colors like the directives they came from", async () => {
+    let box = [
+      open("box", {
+        layout: { width: fixed(4), height: fixed(1) },
+        bg: "-ansi-yellow",
+      }),
+      text("Hi", { color: "-ansi-blue" }),
+      close(),
+    ];
+    let first = [
+      open("wrap", { layout: { padding: { left: 2 } } }),
+      ...box,
+      close(),
+    ];
+    let replayed = await createTerm({ width: 8, height: 1 });
+    let direct = await createTerm({ width: 8, height: 1 });
+    let result = replayed.render(first);
+    direct.render(first);
+
+    let expected = decode(direct.render(box).output);
+    expect(expected).toContain("\x1b[43m");
+    expect(decode(replayed.render([result.info.get("box")!.replay]).output))
+      .toEqual(expected);
+  });
+
+  it("overwrites an enclosing bg with an explicit Canvas element bg", async () => {
+    let term = await createTerm({ width: 8, height: 1 });
+    let ansi = decode(
+      term.render([
+        open("outer", {
+          layout: { width: fixed(8), height: fixed(1) },
+          bg: "#ff0000",
+        }),
+        open("inner", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: "Canvas",
+        }),
+        close(),
+        close(),
+      ], { mode: "line" }).output,
+    );
+
+    expect(ansi).toBe("\x1b[0m    \x1b[0m\x1b[48;2;255;0;0m    ");
+  });
+
+  it("overwrites an enclosing bg with a default keyword in a text bg", async () => {
+    let render = async (bg?: string) => {
+      let term = await createTerm({ width: 4, height: 1 });
+      return decode(
+        term.render([
+          open("box", {
+            layout: { width: fixed(4), height: fixed(1) },
+            bg: "-ansi-yellow",
+          }),
+          text("Hi", bg === undefined ? {} : { bg }),
+          close(),
+        ], { mode: "line" }).output,
+      );
+    };
+
+    expect(await render()).toBe("\x1b[0m\x1b[43mHi  ");
+    expect(await render("Canvas")).toBe("\x1b[0mHi\x1b[0m\x1b[43m  ");
+    expect(await render("CanvasText")).toBe("\x1b[0mHi\x1b[0m\x1b[43m  ");
+  });
+
+  it("re-emits cells whose color changes between palette, default, and sRGB", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    let frame = (color: number | string) =>
+      decode(term.render([text("Hi", { color })]).output);
+
+    expect(frame("-ansi-blue")).toContain("\x1b[34m\x1b[1;1HHi");
+    expect(frame("-ansi-blue")).not.toContain("Hi");
+    expect(frame(rgba(0, 1, 4))).toContain("\x1b[38;2;0;1;4m\x1b[1;1HHi");
+    expect(frame("-ansi-blue")).toContain("\x1b[34m\x1b[1;1HHi");
+    expect(frame("-ansi-yellow")).toContain("\x1b[33m\x1b[1;1HHi");
+    expect(frame("CanvasText")).toContain("\x1b[0m\x1b[1;1HHi");
+    expect(frame("CanvasText")).not.toContain("Hi");
+    expect(frame("-ansi-bright-black")).toContain("\x1b[90m\x1b[1;1HHi");
+  });
+
+  it("re-emits cells whose bg changes between palette, default, and sRGB", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    let frame = (bg: number | string) =>
+      decode(
+        term.render([
+          open("box", {
+            layout: { width: fixed(4), height: fixed(1) },
+            bg,
+          }),
+          close(),
+        ]).output,
+      );
+
+    expect(frame("-ansi-blue")).toContain("\x1b[44m\x1b[1;1H    ");
+    expect(frame("-ansi-blue")).not.toContain("    ");
+    expect(frame(rgba(0, 0, 0, 128))).toContain(
+      "\x1b[48;2;0;0;0m\x1b[1;1H    ",
+    );
+    expect(frame("Canvas")).toContain("\x1b[0m\x1b[1;1H    ");
+    expect(frame("Canvas")).not.toContain("    ");
+    expect(frame("-ansi-bright-white")).toContain("\x1b[107m\x1b[1;1H    ");
+  });
+
+  it("paints a probed default foreground as a truecolor text bg once the theme reports it", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    let before = decode(
+      term.render([text("Hi", { bg: "CanvasText" })]).output,
+    );
+    expect(before).not.toContain("48;2;");
+
+    term.update([
+      {
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      },
+    ]);
+    let after = decode(
+      term.render([text("Hi", { bg: "CanvasText" })]).output,
+    );
+    expect(after).toContain("48;2;10;20;30");
+  });
+
+  it("paints a probed default foreground as a truecolor element bg once the theme reports it", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    term.update([
+      {
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      },
+    ]);
+    let ansi = decode(
+      term.render([
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: "CanvasText",
+        }),
+        close(),
+      ], { mode: "line" }).output,
+    );
+    expect(ansi).toContain("48;2;10;20;30");
+  });
+
+  it("paints a probed default background as a truecolor border side fg", async () => {
+    let term = await createTerm({ width: 4, height: 1 });
+    term.update([
+      {
+        type: "capability",
+        key: "background-color",
+        value: { r: 200, g: 210, b: 220 },
+      },
+    ]);
+    let ansi = decode(
+      term.render([
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          border: { color: "Canvas", top: { width: 1 } },
+        }),
+        close(),
+      ], { mode: "line" }).output,
+    );
+    expect(ansi).toContain("38;2;200;210;220");
+  });
+
+  it("checks system color literals at compile time", () => {
+    let valid = [
+      text("a", { color: "-ansi-blue", bg: "canvas" }),
+      open("a", {
+        bg: "-ANSI-BLUE",
+        border: {
+          color: "-ansi-bright-black",
+          top: { width: 1, bg: "-ansi-yellow" },
+        },
+      }),
+    ];
+    // @ts-expect-error misspelled system color
+    text("a", { color: "Canvass" });
+    // @ts-expect-error unsupported CSS system color
+    text("a", { color: "LinkText" });
+    // @ts-expect-error palette keyword without its prefix
+    text("a", { color: "ansi-red" });
+    expect(valid).toHaveLength(2);
   });
 });

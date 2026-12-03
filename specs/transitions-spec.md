@@ -322,6 +322,41 @@ Group names expand as follows:
 - `size` → `width`, `height`
 - `all` → every individual property above
 
+### 7.4 Terminal-themed colors
+
+A terminal-themed color (renderer-spec §8.5) is a reference to one of the
+terminal's own colors — an ANSI palette entry or the terminal default foreground
+or background — not an sRGB value. The terminal's theme decides what it looks
+like, and the renderer never learns its RGB value, so no intermediate color
+between it and another color exists.
+
+The initial and target values of a color transition are the declared colors, not
+the colors the terminal displays. When either is terminal-themed, the renderer
+does not need to know what the terminal will show: it emits the initial color's
+SGR code, then the target color's SGR code, and the terminal draws each with its
+own theme.
+
+A color property whose initial or target value is terminal-themed animates
+[discretely](https://www.w3.org/TR/web-animations-1/#discrete), as Web
+Animations defines the term: it holds the initial value while eased progress is
+below 0.5 and takes the target value from 0.5 on. With $p$ as eased progress:
+
+```math
+V_\text{result} =
+\begin{cases}
+V_\text{start} & \text{if } p < 0.5 \\
+V_\text{end}   & \text{if } p \ge 0.5
+\end{cases}
+```
+
+The transition still runs for its full `duration` and reports `animating` until
+it completes.
+
+A cross-field `Canvas` or `CanvasText` resolved to a probed theme color
+(renderer-spec §8.5) is an ordinary opaque sRGB color, not a terminal-themed
+color, so it interpolates like any other color. Only same-field defaults,
+palette entries, and the unprobed cross-field fallback animate discretely.
+
 ---
 
 ## 8. Wire Encoding
