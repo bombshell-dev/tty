@@ -16,15 +16,15 @@ substrate is the declarative, void `img()` directive.
 
 The substrate is designed for more than images. Higher-level bitmap producers —
 video, SVG, 3D rasterizers, a draw-canvas — are consumers of the same surface
-registry and tier engine, not renderer features; §4.5 fixes that layering as
+registry and tier engine, not renderer features; §4.4 fixes that layering as
 part of this specification's contract.
 
-The image element — this specification's first consumer — fulfills the
-commitment made in [Renderer Specification](renderer-spec.md) §7.8, which defers
-"Kitty graphics emission" to a focused feature specification. It consumes the
-terminfo foundation (PR stack #131–#133): tier selection reads the
+This is the companion specification that
+[Renderer Specification](renderer-spec.md) §7.8 names for Kitty graphics
+emission. It consumes the terminfo foundation: tier selection reads the
 `RuntimeCapabilities` snapshot that `term.update()` maintains, and the kitty
-tier is gated on the `kitty-graphics` capability probe (query 9).
+tier is gated on the `kitty-graphics` capability probe (query 10, terminfo-spec
+§9.1).
 
 The division of labor follows the renderer's founding invariants:
 
@@ -44,12 +44,13 @@ The division of labor follows the renderer's founding invariants:
 ### In scope (normative)
 
 - The graphics substrate: the pixel-surface registry, the tier engine, and the
-  layering commitment of §4.5
+  layering commitment of §4.4
 - The `img()` directive: its shape, its void (self-closing) form, and its
   validation rules
 - The image registry: `term.setImage()` and `term.removeImage()`
 - The no-malloc memory discipline for image state: the carved registry, pixel
-  pool, and placements table, including failure behavior at capacity
+  pool, placements table, and pending-deletion queue, including failure behavior
+  at capacity
 - Tier resolution: the fallback ladder and its deterministic resolution from
   capability evidence and directive properties
 - The emission contract for each v1 tier: kitty, ascii, alt
@@ -83,7 +84,7 @@ The division of labor follows the renderer's founding invariants:
   scroll API exists; renderer-spec §14)
 - Transitions on image properties
 - Cropping, source rectangles, and sub-image placement
-- The canvas element, its 2D context, and other producers (video, svg, 3D): §4.5
+- The canvas element, its 2D context, and other producers (video, svg, 3D): §4.4
   fixes their mapping onto the substrate; each lands as its own focused
   specification
 
@@ -127,9 +128,11 @@ kitty, then ascii, then alt.
 that gates a tier. The v1 gate for the kitty tier is
 `RuntimeCapabilities.kittyGraphics === true`.
 
-**Layout box.** The element's computed bounding box in character cells, as
-produced by the layout engine (the `ElementInfo.bounds` value, renderer-spec
-§12.3).
+**Layout box.** The element's computed bounding box, as produced by the layout
+engine (the `ElementInfo.bounds` value, renderer-spec §12.3). Layout positions
+and sizes may be fractional; every cell-denominated quantity in this
+specification — box width and height, footprint origin, covered cells — is
+measured on the rectangle of cells the box covers under renderer-spec §7.11.
 
 **Painted footprint.** The subset of the layout box that the selected tier
 actually paints. For the kitty and ascii tiers, the aspect-fit region of §8.2;
@@ -162,6 +165,11 @@ change.
 **Dirty-marking.** Forcing the next render's diff to emit bytes for a cell
 region. The mechanism is implementation detail; the described approach is
 overwriting front-buffer cells with the default cell value (§10.4).
+
+**Pending-deletion queue.** The renderer's fixed-capacity set of wire image ids
+whose terminal-side data must be freed. Operations outside the render
+transaction — `removeImage()`, resize, and capability denial — enqueue ids; the
+next completed render emits their deletions (§5.7).
 
 **Quiet emission.** Emitting protocol bytes in a mode that provably generates no
 terminal responses, so the input parser's `scan()` stream stays clean (INV-I5;
@@ -207,21 +215,77 @@ and correct cleanup:
    cleanup and tier switching can be computed without scanning cells and without
    storing element-id strings. It is updated during each render transaction
    exactly as the front buffer is (§5.4).
+4. The **pending-deletion queue**: wire image ids whose data-freeing deletion
+   the next render emits (§5.7). It is how registry removal, resize, and
+   capability denial clean the terminal while `render()` remains the only output
+   path (renderer-spec §7.7, TINV-5).
 
-Items 2 and 3 extend what renderer-spec §4.3 enumerates as retained state; the
-corresponding amendment to INV-3 is listed in Appendix A. None of this state is
-a UI tree: no parent pointers, no component identity, no reconciliation, no
-cross-frame directive memory. The placements table is derived from and bounded
-by the previous frame's directives, exactly like the cell buffer. This preserves
-the spirit of renderer-spec INV-3 and §10.4 (no cross-frame identity) while
-admitting the resource-and-record state that graphics cleanup requires.
-Consequently, tier selection, footprint computation, and all emission decisions
-are pure functions of the directive array, the capability snapshot, the registry
-state, the placements table, and the front cell buffer — no ambient state, no
-clock, and no heuristic beyond the evidence table (§9.1) and the damage rules
-(§10).
+Items 2–4 extend what renderer-spec §4.3 enumerates as retained state (Appendix
+A, A1). None of this state is a UI tree: no parent pointers, no component
+identity, no reconciliation, no cross-frame directive memory. The placements
+table is derived from and bounded by the previous frame's directives, exactly
+like the cell buffer. This preserves the spirit of renderer-spec INV-3 and §10.4
+(no cross-frame identity) while admitting the resource-and-record state that
+graphics cleanup requires. Consequently, tier selection, footprint computation,
+and all emission decisions are pure functions of the directive array, the
+capability snapshot, the registry state, the placements table, the
+pending-deletion queue, and the front cell buffer — no ambient state, no clock,
+and no heuristic beyond the evidence table (§9.1) and the damage rules (§10).
 
-### 4.5 Substrate and consumers (layering)
+An `img` element supplied through its replay (renderer-spec §8.3.4) is
+equivalent to its original directive in that position. The replay carries the
+directive, never a resolution: registry liveness, tier, footprint, and placement
+are resolved afresh in each render from the state above.
+
+### 4.2 Data flow
+
+```
+caller decodes file ──▶ term.setImage(id, {width, height, pixels})
+                              │
+                              ▼  (copied into the carved pixel pool; no IO)
+img directives ──▶ render() ─▶ tier resolution (§9.1)
+                              │
+              ┌───────────────┼──────────────────┐
+              ▼               ▼                  ▼
+          kitty tier      ascii tier         alt tier
+   delete/tx/place      shape-vector art   plain cell text
+   (APC graphics)        in the grid        (wrapped)
+              │               │                  │
+              └───────────────┴──────────────────┘
+                              ▼
+                     ANSI bytes (write now)
+```
+
+- `setImage()` performs no IO and emits no bytes. It stores pixels and, when it
+  replaces a live id, bumps the entry's data version (§4.3).
+- `removeImage()` emits no bytes. It enqueues the terminal-side deletion the
+  terminal state requires and dirty-marks previously covered cells; the next
+  render emits both (§7.2).
+- The first render transaction that places an image at the kitty tier transmits
+  its data. Transmission is keyed by per-entry transmission state (§9.2.2), so
+  unchanged, still-persisted data is never re-sent.
+- All graphics emission happens inside the normal render transaction's byte
+  output. There are no side-channel writes and no other output path
+  (renderer-spec INV-1, INV-2, §7.7).
+
+### 4.3 Registry lifecycle
+
+- `setImage(id, data)` inserts or replaces. Replacing a live id bumps its data
+  version. The pixels are copied into the carved pixel pool; the caller's buffer
+  is not retained (§5.3). Storage failure raises `RangeError` (§7.2).
+- `removeImage(id)` removes the registry entry, enqueues a kitty deletion when
+  terminal-side state may exist (§7.2), and dirty-marks every cell in every
+  footprint that referenced the id so the next render repaints them. Removing an
+  unknown id is a no-op.
+- **Terminal-side persistence.** Kitty images and placements persist on the
+  terminal after the Term that placed them is discarded. Clayterm has no Term
+  disposal callback (renderer-spec §7.4), so images that outlive their Term are
+  the caller's to clean up — for example by removing every image and writing one
+  final render before teardown, or by exiting the alternate screen. This matches
+  the existing boundary: the renderer emits bytes, the caller owns terminal
+  state (renderer-spec §11.2).
+
+### 4.4 Substrate and consumers (layering)
 
 _This subsection is normative for the layering commitment; the per-consumer
 sketches are non-normative._
@@ -254,51 +318,6 @@ stays a transcoder and never grows a drawing API.
   re-emission extends the revision model additively. The canvas element and
   context API land as their own focused specification amending §5.3 with an
   in-place mutation path; nothing here needs to change first.
-
-### 4.2 Data flow
-
-```
-caller decodes file ──▶ term.setImage(id, {width, height, pixels})
-                              │
-                              ▼  (copied into the carved pixel pool; no IO)
-img directives ──▶ render() ─▶ tier resolution (§9.1)
-                              │
-              ┌───────────────┼──────────────────┐
-              ▼               ▼                  ▼
-          kitty tier      ascii tier         alt tier
-   delete/tx/place      shape-vector art   plain cell text
-   (APC graphics)        in the grid        (wrapped)
-              │               │                  │
-              └───────────────┴──────────────────┘
-                              ▼
-                     ANSI bytes (write now)
-```
-
-- `setImage()` performs no IO and emits no bytes. It stores pixels and, when it
-  replaces a live id, bumps the entry's data version (§4.3).
-- `removeImage()` returns cleanup bytes where the terminal state requires them
-  and dirty-marks previously covered cells for the next render (§7.2).
-- The first render transaction that places an image at the kitty tier transmits
-  its data. Transmission is keyed by per-entry transmission state (§9.2.2), so
-  unchanged, still-persisted data is never re-sent.
-- All graphics emission happens inside the normal render transaction's byte
-  output. There are no side-channel writes (renderer-spec INV-1, INV-2).
-
-### 4.3 Registry lifecycle
-
-- `setImage(id, data)` inserts or replaces. Replacing a live id bumps its data
-  version. The pixels are copied into the carved pixel pool; the caller's buffer
-  is not retained (§5.3). Storage failure raises `RangeError` (§7.2).
-- `removeImage(id)` removes the registry entry, returns kitty deletion bytes
-  when terminal-side state may exist (§7.2), and dirty-marks every cell in every
-  footprint that referenced the id so the next render repaints them. Removing an
-  unknown id is a no-op returning empty bytes.
-- **Terminal-side persistence.** Kitty images and placements persist on the
-  terminal after the Term that placed them is discarded. Clayterm has no Term
-  disposal callback (renderer-spec §7.4), so images that outlive their Term are
-  the caller's to clean up — for example by deleting placements before teardown,
-  or by exiting the alternate screen. This matches the existing boundary: the
-  renderer emits bytes, the caller owns terminal state (renderer-spec §11.2).
 
 ## 5. Memory Model
 
@@ -333,7 +352,9 @@ fixed-capacity memory plan:
   and pixel pool are **independent of terminal dimensions** and MUST survive a
   resize unchanged: an image registered before a resize remains registered and
   renderable after it. The placements table is discarded by resize together with
-  the other diff state, with the consequence documented in §10.5.
+  the other diff state, with the consequence documented in §10.5. The
+  pending-deletion queue is dimension-independent and survives resize: resize is
+  one of its producers (§5.7).
 - `setImage` and `removeImage` MUST NOT grow linear memory and MUST NOT create a
   new WASM module or instance. The reason is view safety: growing linear memory
   detaches `Uint8Array` views over it, and output views are known-valid only
@@ -347,20 +368,23 @@ fixed-capacity memory plan:
 ```
 linear memory at Term creation:
 ┌────────────────────────────────────────────────────────────┐
-│ Clayterm struct                                            │
-│ front cells            (width × height cells)              │
-│ back cells             (width × height cells)              │
+│ renderer state + frame pair (previous / current frame:     │
+│   runlist, element index, pointer ids, cells)              │
 │ output buffer          (capacity, §5.6)                    │
 │ Clay arena             (fixed capacity; bump)              │
+├──────────────── dimension-independent ─────────────────────┤
 │ image entry table      (IMAGE_ENTRY_CAP × entry, §5.3)     │
 │ image pixel pool       (imagePoolBytes, §5.3)              │
 │ placements tables      (double-buffered, PLACEMENT_CAP     │
-│                         × entry each, §5.4)                 │
+│                         × entry each, §5.4)                │
+│ pending-deletion queue (IMAGE_ENTRY_CAP ids, §5.7)         │
 └────────────────────────────────────────────────────────────┘
 ```
 
 The size query computes each region's capacity before the single carve. The
-layout, ordering, and padding of regions are implementation surface.
+layout, ordering, and padding of regions are implementation surface. Regions
+below the divider are carved once and are untouched by resize; regions above it
+are rebound to dimension-dependent storage by resize (renderer-spec §7.7).
 
 ### 5.3 Image storage
 
@@ -401,8 +425,9 @@ _This subsection is normative for behavior._
   directive order — the same retained-state discipline as the front buffer. Like
   the cell buffers, the placements record is **double-buffered**: the previous
   frame's placements (front) and the frame being built (back); stale-placement
-  detection diffs the two tables (§10), and the tables swap when the front
-  buffer does.
+  detection diffs the two tables (§10), and the tables swap when the frames swap
+  — only when a render completes, so a throwing render leaves the previous
+  frame's record untouched (INV-I9).
 - When a frame's kitty placements exceed the capacity, the excess image elements
   are **degraded to the ascii tier for that frame** in directive order, and one
   `"IMAGE_PLACEMENTS_EXCEEDED"` error is surfaced (§13). No kitty placement is
@@ -422,8 +447,8 @@ either:
   accumulators (six internal + ten external luma means), contrast vector
   components, and the footprint arithmetic; or
 - **Direct output**: base64 encoding streams into the carved output buffer at
-  the current write cursor; ascii sampling writes directly into the back cell
-  buffer; per-cell work never buffers more than one cell.
+  the current write cursor; ascii sampling writes directly into the current
+  frame's cells; per-cell work never buffers more than one cell.
 
 The renderer MUST NOT build per-frame intermediate buffers for image processing.
 This is what keeps the ascii pipeline inside the no-malloc discipline: sampling,
@@ -436,19 +461,53 @@ _This section is normative for behavior._
 The output buffer's capacity MUST be at least the sum of:
 
 1. the foundation's text-redraw capacity (the capacity required by an ordinary
-   complete redraw at the Term's dimensions), and
+   complete redraw at the Term's dimensions),
 2. the worst-case single-frame graphics encoding: the base64 encoding of the
    largest payload the pixel pool can hold — `ceil(4/3 × imagePoolBytes)` bytes
    — plus, for every 3072 payload bytes (one maximum chunk), at most 128 bytes
-   of control-block framing.
+   of control-block framing, and
+3. the per-frame graphics control bytes: one data-freeing deletion per
+   pending-deletion queue slot (§5.7), and one stale deletion plus one
+   positioning CUP and placement block per placements-table slot (§5.4) — at
+   most 64 bytes each.
 
 Formula:
 `output_capacity ≥ text_capacity + ⌈4/3 · imagePoolBytes⌉ + 128 ·
-⌈imagePoolBytes / 3072⌉ + 64`
-(the final 64 bytes cover the trailing placement and cursor bytes). If a render
-transaction nevertheless exceeds the output capacity, the renderer MUST throw a
-`RangeError` identifying the condition as an output-capacity overflow, in the
-manner of renderer-spec §9.2 — never a raw host-level TypedArray error.
+⌈imagePoolBytes / 3072⌉ + 64 · (IMAGE_ENTRY_CAP + 2 · PLACEMENT_CAP) + 64`
+(the final 64 bytes cover the trailing cursor bytes). If a render transaction
+nevertheless exceeds the output capacity, the renderer MUST throw a `RangeError`
+identifying the condition as an output-capacity overflow, in the manner of
+renderer-spec §9.2 — never a raw host-level TypedArray error.
+
+### 5.7 Pending-deletion queue
+
+_This subsection is normative for behavior._
+
+`render()` is the Term's only output path (renderer-spec §7.7, TINV-5).
+Operations outside the render transaction that leave terminal-side graphics
+state to free — `removeImage()` (§7.2), resize (§10.5), and capability denial
+(§11.2) — record the affected wire image ids in the pending-deletion queue
+instead of returning bytes.
+
+- The queue holds up to `IMAGE_ENTRY_CAP` distinct wire image ids. Enqueuing an
+  id already queued is a no-op.
+- The next render transaction that completes emits one data-freeing deletion,
+  `ESC _ G a=d,d=I,i=<wire image id>,q=2 ESC \`, per queued id, first in its
+  output (§9.2.6), and empties the queue. A render that throws leaves the queue
+  unchanged (INV-I9).
+- **Overflow.** When an enqueue finds the queue full, the queue collapses to a
+  single delete-all marker. The next render then emits one
+  `ESC _ G a=d,d=A,q=2 ESC \` block in place of per-id deletions, resets every
+  registry entry's transmission state (§9.2.2), and treats every placement in
+  the previous frame's placements table as deleted (deletion damage, §10.2). The
+  fallback relies on the single-owner screen assumption (Open Decision 6).
+- Producers apply their registry and placements-table effects — transmission
+  resets, table clears, dirty-marking — when they run. Only the bytes wait for
+  the next render.
+
+A caller that never renders again leaves terminal-side graphics in place, as it
+would leave any other un-rendered state change (renderer-spec §7.7). Rendering
+once before teardown flushes the queue (§4.3).
 
 ## 6. Core Invariants
 
@@ -467,8 +526,9 @@ explicit. Capacity exhaustion fails loudly per §7.2/§13.
 **INV-I3. Stateless cleanup.** All graphics cleanup — deleting stale placements
 on move, resize, unmount, tier change, data replacement, or image removal — MUST
 be computable from the current directive array plus the retained diff state
-(cell buffers, registry, placements table). No callbacks, no cross-frame UI
-tree, no imperative delete API beyond `removeImage()`.
+(cell buffers, registry, placements table, pending-deletion queue). No
+callbacks, no cross-frame UI tree, no imperative delete API beyond
+`removeImage()`.
 
 **INV-I4. Determinism and measurement agreement.** Tier selection and footprint
 computation are pure functions of the directive, the capability snapshot, the
@@ -497,8 +557,10 @@ the cell buffer.
 **INV-I7. Transaction boundaries preserved.** `setImage()` and `removeImage()`
 are registry operations outside the render transaction. Each render transaction
 remains a single TS→WASM crossing (renderer-spec INV-2). Registry calls MAY
-cross the boundary individually, but they MUST NOT render, and render MUST NOT
-require a preceding registry call beyond what its directives reference.
+cross the boundary individually, but they MUST NOT render and MUST NOT return
+terminal bytes — their terminal effects are emitted by the next render (§5.7) —
+and render MUST NOT require a preceding registry call beyond what its directives
+reference.
 
 **INV-I8. No-malloc arena discipline.** All renderer-owned image state —
 registry, pixel pool, placements table, and any per-frame working memory — MUST
@@ -508,11 +570,11 @@ at capacity. The renderer MUST NOT link or invoke a heap allocator for image
 state.
 
 **INV-I9. Atomic failure.** A render transaction that throws MUST leave all
-retained state — cell buffers, registry, placements table — exactly as it was
-before the transaction, and MUST return no bytes. A terminal that has received
-no bytes is consistent with unchanged retained state; the caller may retry the
-render after correcting the condition. The same holds for a throwing registry
-call: validation MUST occur before any mutation (§7.2).
+retained state — cell buffers, registry, placements table, pending-deletion
+queue — exactly as it was before the transaction, and MUST return no bytes. A
+terminal that has received no bytes is consistent with unchanged retained state;
+the caller may retry the render after correcting the condition. The same holds
+for a throwing registry call: validation MUST occur before any mutation (§7.2).
 
 ## 7. Public API Additions
 
@@ -532,8 +594,8 @@ interface ImgProps {
   width?: SizingAxis; // default fit() — see §8.3
   height?: SizingAxis; // default fit() — see §8.3
   variant?: "auto" | "kitty" | "ascii" | "alt"; // default "auto"
-  /** Element background, same value space as open({ bg }). See §8.4. */
-  bg?: number;
+  /** Element background: a color value as for open({ bg }) (renderer-spec §8.5). See §8.4. */
+  bg?: number | string;
 }
 
 interface Img {
@@ -544,7 +606,7 @@ interface Img {
   width?: SizingAxis;
   height?: SizingAxis;
   variant?: "auto" | "kitty" | "ascii" | "alt";
-  bg?: number;
+  bg?: number | string;
 }
 ```
 
@@ -578,8 +640,7 @@ interface ImageData {
 
 interface Term {
   setImage(id: number, data: ImageData): void;
-  /** Returns bytes to write now (kitty deletion); empty when nothing to emit. */
-  removeImage(id: number): Uint8Array;
+  removeImage(id: number): void;
 }
 ```
 
@@ -593,22 +654,21 @@ interface Term {
   even after compaction (§5.3). The message SHOULD identify the condition,
   mirroring the transfer-buffer error discipline of renderer-spec §9.2.
 - `setImage` returns `void` and emits nothing. Transmission is lazy (§9.2.2).
-- `removeImage` returns a `Uint8Array` to write to the terminal immediately —
-  the same write-now discipline as `update()` output (terminfo-spec TINV-5). The
-  bytes, when the registry id was live, delete the image, all its placements,
-  and the terminal's stored copy of the data: one
-  `ESC _ G a=d,d=I,i=<wire image id>,q=2 ESC \` control block. The uppercase
-  form is the protocol's data-freeing deletion; the lowercase variant deletes
-  placements but retains stored data "so that the images can be re-displayed
-  without needing to resend" — retention is what §9.2.5's scoped deletions
-  exploit, and removal is the one place it is wrong. Deletion bytes MUST be
-  emitted whenever the id was live in the registry — regardless of the current
-  `kittyGraphics` evidence — because a placement placed under earlier evidence
-  may still exist terminal-side after the evidence was denied (§11.3). The
-  result is empty when the id is unknown.
-- `removeImage` also dirty-marks (§10.4) every cell of every footprint that
-  referenced the id, so the next render repaints them; this happens even when no
-  deletion bytes are emitted.
+- `removeImage` returns `void` and emits nothing, like `update()` (TINV-5). When
+  the registry id was live and its data may exist terminal-side — its
+  transmission state is nonzero (§9.2.2) — it enqueues the id (§5.7), and the
+  next render deletes the image, all its placements, and the terminal's stored
+  copy of the data with one `ESC _ G a=d,d=I,i=<wire image id>,q=2 ESC \`
+  control block. The uppercase form is the protocol's data-freeing deletion; the
+  lowercase variant deletes placements but retains stored data "so that the
+  images can be re-displayed without needing to resend" — retention is what
+  §9.2.5's scoped deletions exploit, and removal is the one place it is wrong.
+  The enqueue does not depend on the current `kittyGraphics` evidence: data
+  transmitted under earlier evidence may still exist terminal-side (§11.3).
+  Removing an unknown id enqueues nothing.
+- `removeImage` also drops the id's entries from the placements table and
+  dirty-marks (§10.4) every cell of every footprint that referenced the id, so
+  the next render repaints them; this happens even when nothing is enqueued.
 - Both calls are synchronous. Neither renders, and neither performs IO (INV-I1,
   INV-I7).
 
@@ -620,8 +680,8 @@ interface Term {
 - `image`, when present, MUST be an integer in `[1, 4294967295]`.
 - `variant`, when present, MUST be one of the §7.1 literals.
 - `width`/`height`, when present, MUST be sizing-axis values.
-- `bg`, when present, MUST be a number (packed ARGB per `rgba()`, renderer-spec
-  §8.5).
+- `bg`, when present, MUST be a color value accepted by `open({ bg })`
+  (renderer-spec §8.5).
 - `img` directives are not opened or closed; `validate` MUST NOT treat them as
   contributing to open/close balance.
 
@@ -685,14 +745,17 @@ wrapped size, like a `text()` element with wrapping enabled.
 
 ### 8.4 Background and pointer
 
-- `bg` fills the element's layout box with the given packed ARGB background,
-  following the element-background rules for `open({ bg })` (renderer-spec
-  §12.2). Image pixels composite above it: kitty graphics alpha-blend over the
-  cells, so transparent source regions leave the background visible; ascii art
-  leaves the background of opaque cells untouched (§9.3.5).
+- `bg` fills the element's layout box following the element-background rules for
+  `open({ bg })` (renderer-spec §12.2), including render-time resolution of
+  system colors and `currentcolor` (renderer-spec §8.5). Image pixels composite
+  above it: kitty graphics alpha-blend over the cells, so transparent source
+  regions leave the background visible; ascii art leaves the background of
+  opaque cells untouched (§9.3.5).
 - The element is a pointer target under its `id` over its **layout box**. The
   existing pointer event surface (renderer-spec §12.4) applies unchanged;
-  coverage does not affect hit-testing.
+  coverage does not affect hit-testing. `img` declares no `cursor`, so pointer
+  shape resolution (renderer-spec §7.10) passes over it to the innermost
+  declaring ancestor.
 
 ### 8.5 Clipping
 
@@ -859,6 +922,8 @@ transparent pixels and no stale text is trapped under the image (§10.1).
 
 Within one render transaction's output, the renderer MUST emit, in order:
 
+0. **Queued deletions** — the pending-deletion queue's data-freeing deletions
+   (or its delete-all marker), in enqueue order (§5.7).
 1. **Stale-placement deletions** — every placement in the placements table that
    this frame does not re-create and whose image's data version did not change,
    in previous-frame directive order. (Data-version deletions ride with the
@@ -878,6 +943,12 @@ repaint their footprints, and blanking precedes the placements that overwrite
 those blanks. Both hold in the order above. After the last placement, the
 renderer MUST restore the post-frame cursor state required by renderer-spec §7.6
 (the §10.6 carve-out).
+
+Graphics bytes are frame output. When `syncOutput` is true, the whole sequence
+above lies inside the frame's synchronized-update pair (renderer-spec §7.9), so
+deletions, transmissions, blanks, and placements present as one repaint. A frame
+whose only output is graphics bytes — for example, queued deletions with no cell
+changes — is not a no-op frame under §7.9 and is wrapped like any other.
 
 ### 9.3 ASCII tier
 
@@ -1033,12 +1104,11 @@ together with the circle geometry (Open Decision 2).
   apply (element `bg` when declared, otherwise the underlying background is
   preserved).
 - Opaque cells (alpha sample ≥ 128) carry the color sample as their foreground,
-  encoded through the renderer's existing color-encoding path; when the
-  color-encoding capability work lands, ascii art colors follow it. The
-  background of opaque cells is not overridden: the glyph's ink density over the
-  preserved background is what carries the image's lightness, and equalizing
-  foreground and background would erase the very glyph texture the shape matcher
-  selected.
+  an RGB value encoded at the frame's color-encoding tier like any other cell
+  color ([Color Encoding Specification](color-encoding-spec.md)). The background
+  of opaque cells is not overridden: the glyph's ink density over the preserved
+  background is what carries the image's lightness, and equalizing foreground
+  and background would erase the very glyph texture the shape matcher selected.
 - The effective footprint computed in §8 is exactly the art's cell region
   (INV-I4). The art is never clipped by its own tier; callers size the element
   or rely on clip regions as with any content.
@@ -1132,18 +1202,17 @@ Dirty-marking a cell region forces the next render's diff to emit bytes for it.
 The described mechanism: overwrite the region's front-buffer cells with the
 default cell value, so the next diff necessarily differs. Any mechanism that
 guarantees the same emissions satisfies the contract. Dirty-marking is used by:
-`removeImage` (§7.2), deletion damage (§10.2), and capability invalidation
-(§11.2).
+`removeImage` (§7.2), deletion damage (§10.2), capability invalidation (§11.2),
+and the queue's delete-all fallback (§5.7).
 
 ### 10.5 Resize
 
 A resize step (renderer-spec §7.7) discards the placements table with the rest
-of the diff state. Before the discard, the resize transaction MUST:
+of the diff state. Before the discard, the resize step MUST:
 
-1. Recover the images with live placements from the table and emit, in the
-   update's returned bytes, one data-freeing deletion per image:
-   `ESC _ G a=d,d=I,i=<wire image id>,q=2 ESC \`. This is the write-now
-   discipline (TINV-5): the redraw that follows cleans pixels by writing text
+1. Recover the images with live placements from the table and enqueue each one's
+   wire image id (§5.7), so the next render emits one data-freeing deletion per
+   image ahead of its complete redraw. The redraw cleans pixels by writing text
    over covered cells, but it cannot clean terminal-side records the way a
    deletion does.
 2. Reset the affected images' transmission state (§9.2.2) — placements are gone,
@@ -1171,11 +1240,11 @@ placement positions, exactly as it does for cell CUPs.
 
 ### 11.1 Evidence table
 
-| Tier  | Gate                                         | Evidence source                                                                                                                             |
-| ----- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| kitty | `RuntimeCapabilities.kittyGraphics === true` | Probe query 9 (APC `_G` query, terminfo-spec §9.1), delivered as a `CapabilityEvent` (terminfo-spec §6.3) folded in through `term.update()` |
-| ascii | none                                         | Always available                                                                                                                            |
-| alt   | none                                         | Always available                                                                                                                            |
+| Tier  | Gate                                         | Evidence source                                                                                                                              |
+| ----- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| kitty | `RuntimeCapabilities.kittyGraphics === true` | Probe query 10 (APC `_G` query, terminfo-spec §9.1), delivered as a `CapabilityEvent` (terminfo-spec §6.3) folded in through `term.update()` |
+| ascii | none                                         | Always available                                                                                                                             |
+| alt   | none                                         | Always available                                                                                                                             |
 
 The v1 kitty gate is the existing boolean. The renderer does not verify
 sub-features of the kitty graphics protocol (placeholders, animation) in v1; it
@@ -1184,38 +1253,40 @@ uses only transmission, placement, and deletion — the protocol's core.
 ### 11.2 Capability-change invalidation
 
 When a `CapabilityEvent` folded through `update()` changes a tier's eligibility
-— a `kitty-graphics` event arriving true or false — the update transaction's
-behavior is:
+— a `kitty-graphics` event arriving true or false — the update step's behavior
+is:
 
-- **Denial (true → false).** The transaction returns immediate deletion bytes:
-  one data-freeing `a=d,d=I,i=<wire image id>,q=2` block per registry image with
-  live placements (§7.2), recovered from the placements table before any state
-  is discarded, and resets the affected images' transmission state (§9.2.2). The
-  table's placement entries are then cleared and the front buffer's covered
-  cells are reconciled to their blank-state values, so the next render emits no
-  redundant image bytes. This honors the write-now discipline (TINV-5): a caller
-  that never renders again does not leave graphics on the terminal.
-- **Grant (false → true).** No immediate bytes: the terminal's visible state
+- **Denial (true → false).** The step enqueues (§5.7) the wire image id of every
+  registry image with live placements, recovered from the placements table
+  before any state is discarded, and resets the affected images' transmission
+  state (§9.2.2). The table's placement entries are then cleared and the front
+  buffer's covered cells are reconciled to their blank-state values. The next
+  render emits the data-freeing deletions first, then paints those elements at
+  their newly resolved tier with no redundant image bytes.
+- **Grant (false → true).** Nothing is enqueued: the terminal's visible state
   does not change (the lower tier's art is on screen; the kitty tier has nothing
   to delete). The next render's own resolution transmits and places at the kitty
   tier.
 
-This is the focused-spec output invalidation that renderer-spec §7.7 and §7.8
-reserve for feature specifications. A capability event that changes only color
-encoding (e.g., `colordepth`) affects ascii art colors; the renderer MAY re-emit
-affected art on the next render. It MUST NOT re-transmit unchanged kitty data
-for color changes.
+This is the output invalidation that renderer-spec §7.7 and §7.8 assign to
+companion specifications.
+
+A capability event that changes the color-encoding tier forces the next render
+to emit a complete redraw (Color Encoding Specification, CI-5). That redraw
+writes the covered cells of every live placement, so each is re-placed with its
+same (image id, placement id) pair (§10.2). The renderer MUST NOT re-transmit
+unchanged kitty data for a color-tier change.
 
 ### 11.3 Removal and capability edge cases
 
-- `removeImage()` when `kittyGraphics` is false but the id is live still returns
-  deletion bytes (§7.2): placements placed under earlier evidence may persist
-  terminal-side.
+- `removeImage()` when `kittyGraphics` is false still enqueues a deletion for a
+  live id whose data was transmitted (§7.2): data transmitted under earlier
+  evidence may persist terminal-side.
 - An image placed at the kitty tier whose capability is later denied is cleaned
-  by §11.2's immediate denial rule, not by `removeImage()`.
+  by §11.2's denial rule, not by `removeImage()`.
 - A tier re-arm (denied → supported) re-transmits lazily at the next placement:
-  the denial deleted the terminal-side data, so the transmission reset of §9.2.2
-  forces a fresh upload. No bytes flow at grant time.
+  the denial queued the deletion of the terminal-side data, so the transmission
+  reset of §9.2.2 forces a fresh upload. Nothing is enqueued at grant time.
 
 ## 12. Interaction with Line Mode
 
@@ -1224,6 +1295,9 @@ In `mode: "line"` renders (renderer-spec §8.2.2), tier resolution is capped at
 mode output is newline-separated rows written inline; the graphics protocol
 requires cursor-addressed placement that line mode does not own. The ladder
 above the cap resolves to ascii, then alt, unchanged.
+
+A line-mode render leaves the pending-deletion queue (§5.7) and the placements
+table untouched; the next cursor-mode render emits their deletions.
 
 ## 13. Errors
 
@@ -1281,11 +1355,11 @@ Obligations:
 5. **Placement and cleanup.** First placement emits no stale-delete; footprint
    change of an unchanged image emits a pure same-pair re-place with no deletion
    (§10.2); a version bump emits delete, re-transmit, re-place (§9.2.2); unmount
-   and tier switch emit the scoped lowercase `a=d,d=i,…,p=…` form; `removeImage`
-   emits the data-freeing `d=I` form once and the next render emits no image
-   bytes for the vacated footprint; placement ids are stable across frames for
-   the same element and distinct across elements; ids are never 0; wire image
-   ids equal registry ids.
+   and tier switch emit the scoped lowercase `a=d,d=i,…,p=…` form; after
+   `removeImage`, the next render emits the data-freeing `d=I` form once, ahead
+   of all other output, and no other image bytes for the vacated footprint;
+   placement ids are stable across frames for the same element and distinct
+   across elements; ids are never 0; wire image ids equal registry ids.
 6. **Cell-buffer honesty.** Covered cells hold the covered-cell value and
    produce no bytes while unchanged; overlapping text is suppressed (§10.3);
    vacated and deletion-damaged cells repaint (§10.2).
@@ -1301,29 +1375,36 @@ Obligations:
 9. **Registry API.** `setImage` validation RangeErrors (bad id, bad dimensions,
    wrong byte length, table-full, pool-exhausted-even-after- compaction);
    replace bumps data version; compaction preserves live entries' render output;
-   `removeImage` idempotence, byte emission with `kittyGraphics` both true and
-   false, and dirty-marking.
+   `removeImage` returns `void`, is idempotent, enqueues with `kittyGraphics`
+   both true and false, enqueues nothing for never-transmitted data, and
+   dirty-marks.
 10. **Capacity behavior.** Registry and placements capacities produce §5.3's
-    RangeError and §13's degradation respectively, deterministically.
+    RangeError and §13's degradation respectively, deterministically. A full
+    pending-deletion queue collapses to the delete-all fallback (§5.7).
 11. **Capability invalidation.** `kitty-graphics` true after ascii renders
-    switches tier on next render; denial after kitty renders returns deletion
-    bytes from `update()` and the next render paints ascii (§11.2).
+    switches tier on next render; after denial following kitty renders, the next
+    render emits the data-freeing deletions first and paints ascii (§11.2). A
+    color-tier change re-places live placements without re-transmission.
 12. **Line mode.** Kitty-tier images render as ascii in line mode (§12).
-13. **Snapshot equivalence.** An `img` directive inside `snapshot()` renders
-    identically to the direct directive (renderer-spec §9.1), and re-resolves
-    registry liveness and tier at each render rather than at pack time.
+13. **Replay equivalence.** An `img` element's replay, alone or inside an
+    ancestor's replay, renders identically to the direct directive
+    (renderer-spec §8.3.4), and re-resolves registry liveness and tier at each
+    render rather than reusing the previous render's resolution (§4.1).
 14. **Clip interaction.** Clipped images place and paint only their effective
     footprint (§8.5).
-15. **Resize.** Registry survives resize; the resize update returns one
-    data-freeing deletion per image with live placements and resets transmission
-    state; the placements table is discarded; the post-resize redraw erases
-    prior pixels; re-transmission occurs on next placement (§10.5).
+15. **Resize.** Registry survives resize; the next render emits one data-freeing
+    deletion per image that had live placements, ahead of its complete redraw;
+    transmission state is reset; the placements table is discarded; the redraw
+    erases prior pixels; re-transmission occurs on next placement (§10.5).
 16. **Errors.** `IMAGE_NOT_FOUND` fallback and once-per-element surfacing;
     `IMAGE_PLACEMENT_COLLISION` demotes affected elements and emits no
     placements; a thrown render returns no bytes and leaves retained state
     unchanged, with the retry render reproducing the frame (INV-I9).
 17. **Input-stream cleanliness.** Rendered output containing kitty frames, fed
     to `input.scan()`, yields zero events (INV-I5).
+18. **Synchronized output.** With `syncOutput` true, graphics bytes fall inside
+    the frame's BSU/ESU pair, and a frame whose only output is queued deletions
+    is wrapped (§9.2.6).
 
 ## 15. Implementation Notes
 
@@ -1334,7 +1415,15 @@ style: an opcode word, the id string, a property mask, and fields for the
 registry id, sizing axes, alt string, variant, and bg. The existing protocol is
 extended, not restructured. Because the underlying layout engine models elements
 as open/close pairs, the void directive expands to a balanced open/close pair
-with leaf sizing at decode time; `validate` sees the void form.
+with leaf sizing at decode time; `validate` sees the void form. The packed `img`
+op is what an element's replay range covers, so a replay re-enters the same
+decode path and resolves afresh.
+
+**Frame integration.** The renderer retains a pair of frames — previous and
+current — and swaps their roles when a render completes. The placements tables
+follow the same roles: the current frame's record is built during the render and
+becomes previous at the swap, so INV-I9's atomic failure falls out of discarding
+the current frame on a throw.
 
 **Placement-id derivation.** The reference implementation pins FNV-1a over the
 element id's UTF-8 bytes and the registry id's decimal digits — XOR-separator
@@ -1364,12 +1453,13 @@ exists (INV-I1). Kitty transmission is O(W·H) once per data version. All costs
 are bounded by registry image sizes, not by frame rate.
 
 **Streaming video ergonomics.** The registry's replace-on-id path is the natural
-video-streaming API (one `setImage` per frame; §4.5's video producer). Each
+video-streaming API (one `setImage` per frame; §4.4's video producer). Each
 replacement costs a delete/re-transmit/re-place cycle (§9.2.2); terminals batch
 this within a write burst, but the protocol does not guarantee flicker-free
-updates. Per-frame streaming ergonomics are revisited with §16.4 (placeholders)
-and §16.8 (animation frames), which would make moves pure cell diffs and updates
-re-transmission-free.
+updates. Synchronized output (§9.2.6) presents each cycle as one repaint on
+terminals that support it. Per-frame streaming ergonomics are revisited with
+§16.4 (placeholders) and §16.8 (animation frames), which would make moves pure
+cell diffs and updates re-transmission-free.
 
 **Cursor safety.** `C=1` keeps the cursor at the placement origin; combined with
 §10.6's post-frame restore, no frame leaves the cursor somewhere the caller did
@@ -1425,8 +1515,9 @@ Deferred to a focused amendment.
 The lightness mapping assumes a dark terminal background: dark source regions
 map toward low-density glyphs. When theme evidence
 (`RuntimeCapabilities.theme.background`) indicates a light background, the
-mapping SHOULD invert (complement the luma) so art remains legible. Deferred
-until the color-encoding work lands.
+mapping SHOULD invert (complement the luma) so art remains legible. Theme
+evidence (terminfo-spec §6.4) and color encoding both exist; the inversion rule
+and its interaction with declared `bg` are deferred to a focused amendment.
 
 ### 16.6 Z-ordering and overlap
 
@@ -1445,7 +1536,7 @@ added as a directive property in a future amendment, ascii-only.
 
 ### 16.8 Animation, cropping, transitions
 
-Under §4.5's layering, video is a per-frame revision-bump producer and the
+Under §4.4's layering, video is a per-frame revision-bump producer and the
 substrate supports it today — but per-frame full re-transmission does not
 flicker-free. The Kitty protocol's own animation machinery is its designed fast
 path: multi-frame images, frame composition (delta frames), and playback
@@ -1456,26 +1547,20 @@ transitions on image geometry are also not designed here. The directive model
 leaves room: `image` could become a richer descriptor and `transition` could
 apply to footprint axes without breaking §7.1's shape.
 
-### 16.9 Synchronized-output wrapping
-
-How graphics bytes interact with DECRQM 2026 frame wrapping is the
-synchronized-output follow-up's concern. This specification treats graphics
-bytes as ordinary frame output.
-
 ## Appendix A. Amendments Applied
 
 The draft 0.1 appendix proposed ten amendments to existing specifications; they
 were approved with this specification and are applied as follows:
 
-- **With this specification (contract items).** A1 — renderer-spec §4.3's
-  retained-state sentence now names diffing state (cell buffers, image registry,
-  placements record). A2 — renderer-spec §7.6 gained the graphics-protocol
-  cursor carve-out. A3 — renderer-spec §8.3.5 `img()`. A4 — renderer-spec §7.8
+- **With this specification (contract items).** A1 — renderer-spec §4.3 names
+  the image registry and placements record as retained state alongside the cell
+  buffers. A2 — renderer-spec §7.6 gained the graphics-protocol cursor
+  carve-out. A3 — renderer-spec §8.3.5 `img()`. A4 — renderer-spec §7.8
   references this specification instead of deferring Kitty graphics emission. A7
   — renderer-spec §8.1's `createTerm` gained the `imagePoolBytes` option. A8 —
   terminfo-spec §10.2's `createTerm` restatement gained the same option. A10 —
   renderer-spec §7.7's capability semantics note that this specification defines
-  immediate update bytes for graphics cleanup.
+  the cleanup bytes the next render emits after capability denial and resize.
 - **With the implementation PR (current-surface notes).** A5 — renderer-spec
   §12.1/§12.2 notes for the `img` opcode and `ImgProps` surface. A6 —
   renderer-spec §12.3's error-type list gains `"IMAGE_NOT_FOUND"`,
@@ -1508,9 +1593,9 @@ The following are open. They are deliberately not resolved by this draft.
    color over the element background — would render semi-transparent regions
    blended, at the cost of coupling glyph choice to a channel the color path
    otherwise ignores.
-4. **`removeImage()` return value.** §7.2 returns delete bytes immediately. The
-   alternative — defer all cleanup to the next render — keeps `removeImage` void
-   but leaves graphics on screen if the caller never renders again.
+4. **`removeImage()` return value.** _Resolved._ `removeImage()` returns `void`
+   and its deletion rides the next render (§5.7, §7.2), matching `update()`
+   (TINV-5): `render()` is the Term's only output path.
 5. **Quiet mode strictness.** INV-I5 fixes `q=2` (all responses suppressed), so
    protocol failures are invisible to v1. A debug-mode `q=1` (suppress OK only)
    would surface failures — as APC replies the input parser would need to route
@@ -1536,7 +1621,8 @@ The following are open. They are deliberately not resolved by this draft.
 8. **Term teardown.** There is no disposal callback; graphics placed by a
    discarded Term are the caller's cleanup (§4.3). A `term.dispose()` returning
    deletion bytes is the natural completion of the lifecycle and is deliberately
-   out of scope until the foundation defines Term disposal.
+   out of scope until the foundation defines Term disposal. Until then, removing
+   every image and rendering once flushes the deletions (§5.7).
 9. **Terminal-state desync.** Caller-owned terminal operations clear images
    behind the renderer's wire state: a reset (RIS) clears all images, an
    alternate-screen switch clears the screen's images (mode 1049), and the

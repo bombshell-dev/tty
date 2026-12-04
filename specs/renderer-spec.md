@@ -805,7 +805,8 @@ wherever the directive model expects a color.
 **Color values.** A color value is either a packed ARGB `number`, as produced by
 `rgba()`, or a CSS color `string`. Every directive field described as a color —
 `open({ bg })`, `border.color`, `border.bg`, the `color` and `bg` fields of
-structured border sides, and `text({ color, bg })` — accepts both forms. Each
+structured border sides, `text({ color, bg })`, and `img({ bg })`
+([Graphics Specification](graphics-spec.md) §7.1) — accepts both forms. Each
 color string is parsed at the transfer-encoding boundary (§9.2), so color
 strings MUST NOT appear in the transfer encoding. Every color string except a
 system color or `currentcolor` resolves to packed sRGB ARGB, and its wire,
