@@ -12,6 +12,7 @@
 
 #define FRAME_ELEMENT_CAPACITY 8192
 #define FRAME_MAX_ERRORS 32
+#define FRAME_ERROR_MESSAGE 96
 
 /* Clip nesting beyond this clamps to the deepest tracked rectangle. */
 #define FRAME_CLIP_STACK_MAX 16
@@ -155,6 +156,10 @@ typedef struct {
 
   /* Number of populated errors, capped at FRAME_MAX_ERRORS. */
   uint8_t error_count;
+
+  /* Storage for error messages composed while rendering, indexed like
+   * errors; static messages do not use it. */
+  char error_text[FRAME_MAX_ERRORS][FRAME_ERROR_MESSAGE];
 
   /* Whether element-index capacity overflow has been reported this render. */
   bool metadata_exceeded;

@@ -10,6 +10,7 @@
 #include "wcwidth.c"
 #include "frame.c"
 #include "clayterm.c"
+#include "graphics.c"
 #include "transitions.c"
 #include "trie.c"
 #include "input.c"

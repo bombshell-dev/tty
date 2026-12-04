@@ -28,6 +28,9 @@
  * Mirrored by ERROR_TYPES in term.ts. */
 #define CLAYTERM_ERR_CLIP_DEPTH_EXCEEDED 9
 #define CLAYTERM_ERR_COMBINING_MARKS_EXCEEDED 10
+#define CLAYTERM_ERR_IMAGE_NOT_FOUND 11
+#define CLAYTERM_ERR_IMAGE_PLACEMENTS_EXCEEDED 12
+#define CLAYTERM_ERR_IMAGE_PLACEMENT_COLLISION 13
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -46,6 +49,10 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
+  /* The graphics substrate's dimension-independent carve (Graphics
+   * Specification §5.1): registry, pixel pool, placements tables, and
+   * pending-deletion queue. Survives resize. */
+  struct Graphics *gfx;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -407,6 +414,11 @@ static void present_cups(struct Clayterm *ct, int row) {
    * itself never counts as frame content. */
   int body = out->length;
 
+  /* Graphics Specification §9.2.6 phases 0–2: queued deletions, stale
+   * deletions, and transmissions precede the cell writes. Graphics bytes
+   * are frame content, so they sit inside the synchronized update. */
+  graphics_emit_before_cells(ct);
+
   for (int y = 0; y < ct->h; y++) {
     for (int x = 0; x < ct->w;) {
       Cell *back = cell_at(ct, frame->cells, x, y);
@@ -459,9 +471,18 @@ static void present_cups(struct Clayterm *ct, int row) {
     }
   }
 
+  /* §9.2.6 phase 4: placements after the cells they overwrite. Their CUPs
+   * move the cursor, so a caret-less frame restores it to where the cell
+   * writes left it (Graphics Specification §10.6); a caret below does the
+   * same for caret frames. */
+  bool show_caret = caret->declared && caret->placed;
+  graphics_emit_placements(ct, row);
+  if (ct->gfx->emitted_placements && !show_caret &&
+      frame->emission.lastx >= 0 && frame->emission.lasty >= 0)
+    emit_cursor(ct, frame->emission.lastx + 1, frame->emission.lasty, row);
+
   /* Show a declared caret once its cell is resolved. Otherwise, hide the
    * cursor if the renderer previously showed it. */
-  bool show_caret = caret->declared && caret->placed;
   if (show_caret) {
     emit_cursor(ct, caret->x, caret->y, row);
     buf_str(out, "\x1b[?25h");
@@ -953,10 +974,12 @@ int error_message_ptr(struct Clayterm *ct, int index) {
   return (int)ct->frames.previous->errors[index].errorText.chars;
 }
 
-struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity) {
+struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity,
+                               struct Graphics *gfx) {
   struct Clayterm *ct = (struct Clayterm *)mem;
   *ct = (struct Clayterm){0};
   ct->runlist_capacity = (uint32_t)runlist_capacity;
+  ct->gfx = gfx;
   ct->colors = 256; /* §7.1 baseline until the host pushes evidence */
   char *base = (char *)ct + align8(sizeof(struct Clayterm));
   frame_context_init(&ct->frames, base, ct->runlist_capacity);
@@ -967,8 +990,12 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity) {
 /* Rebuild viewport storage without resetting instance state such as
  * capabilities, retained directives, and emitted terminal state. */
 void clayterm_resize(struct Clayterm *ct, int w, int h) {
-  if (ct->clay)
+  /* Graphics Specification §10.5: free placed images' terminal-side data
+   * before the placements record goes with the rest of the diff state. */
+  if (ct->clay) {
+    graphics_resize(ct);
     Clay_SetCurrentContext(ct->clay);
+  }
   set_clay_capacity(w, h);
   int cell_count = w * h;
   uint32_t cell_bytes = align8((uint32_t)cell_count * sizeof(Cell));
@@ -1083,6 +1110,27 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
     }
     case CLAYTERM_OP_CLOSE_ELEMENT:
       break;
+    case CLAYTERM_OP_IMG: {
+      /* [id_len][id][image][cfg][2 axes × 3][alt_len][alt][bg?] */
+      if (i == end)
+        return CLAYTERM_REDUCE_INVALID;
+      uint32_t bytes = buf[i++];
+      uint32_t words = bytes / 4 + (bytes % 4 != 0);
+      if (words > end - i || end - i - words < 9)
+        return CLAYTERM_REDUCE_INVALID;
+      i += words;
+      uint32_t cfg = buf[i + 1];
+      if (cfg & ~(0xffu | CLAYTERM_IMG_BG | CLAYTERM_IMG_BG_SYMBOLIC))
+        return CLAYTERM_REDUCE_INVALID;
+      i += 8;
+      uint32_t alt = buf[i++];
+      uint32_t alt_words = alt / 4 + (alt % 4 != 0);
+      uint32_t bg = (cfg & CLAYTERM_IMG_BG) ? 1 : 0;
+      if (alt_words > end - i || bg > end - i - alt_words)
+        return CLAYTERM_REDUCE_INVALID;
+      i += alt_words + bg;
+      break;
+    }
     case CLAYTERM_OP_REPLAY: {
       if (end - i < 2)
         return CLAYTERM_REDUCE_INVALID;
@@ -1185,8 +1233,242 @@ static void record_close(struct Clayterm *ct, uint32_t end) {
   }
 }
 
-static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
-                                                       float deltaTime) {
+/* ── Image element (Graphics Specification §7.1) ──────────────────── */
+
+/* OP_IMG wire layout (packed by ops.ts):
+ *   [opcode][id_len][id bytes padded][image u32, 0 = omitted]
+ *   [variant u8 | CLAYTERM_IMG_* flags][width axis 3 words]
+ *   [height axis 3 words][alt_len][alt bytes padded][bg word when flagged] */
+struct ImgOp {
+  char *id_chars;
+  uint32_t id_len;
+  uint32_t image_id;
+  uint8_t variant;
+  uint32_t flags;
+  uint32_t bg;
+  char *alt_chars;
+  uint32_t alt_len;
+  Clay_SizingAxis waxis;
+  Clay_SizingAxis haxis;
+};
+
+static void decode_img_op(uint32_t *buf, uint32_t len, uint32_t *i,
+                          struct ImgOp *o) {
+  o->id_len = rd(buf, len, i);
+  o->id_chars = (char *)&buf[*i];
+  *i += (o->id_len + 3) / 4;
+
+  o->image_id = rd(buf, len, i);
+  uint32_t cfg = rd(buf, len, i);
+  o->variant = cfg & 0xff;
+  o->flags = cfg & ~0xffu;
+
+  o->waxis = decode_axis(buf, len, i);
+  o->haxis = decode_axis(buf, len, i);
+
+  o->alt_len = rd(buf, len, i);
+  o->alt_chars = (char *)&buf[*i];
+  *i += (o->alt_len + 3) / 4;
+
+  o->bg = (o->flags & CLAYTERM_IMG_BG) ? rd(buf, len, i) : 0;
+}
+
+/* The img element's resolved blank-state background: BG_KEEP when none is
+ * declared, otherwise the cell word open({ bg }) would paint. */
+static uint32_t img_bg(struct Clayterm *ct, const struct ImgOp *o,
+                       ColorValue current) {
+  if (!(o->flags & CLAYTERM_IMG_BG))
+    return BG_KEEP;
+  ColorValue bg = resolve_field(
+      ct,
+      wire_color(o->bg, (o->flags & CLAYTERM_IMG_BG_SYMBOLIC) != 0, current),
+      1);
+  return cell_color(bg);
+}
+
+static int img_msg_copy(char *dst, int n, const char *s) {
+  while (*s != 0 && n < FRAME_ERROR_MESSAGE - 1)
+    dst[n++] = *s++;
+  return n;
+}
+
+/* Image errors name the element (§13), so their text is composed into the
+ * frame's message storage. No stdio in freestanding wasm. */
+static void report_img_error(struct Clayterm *ct, int code,
+                             const struct ImgOp *o) {
+  Frame *frame = ct->frames.current;
+  if (frame->error_count >= FRAME_MAX_ERRORS)
+    return;
+  char *msg = frame->error_text[frame->error_count];
+  int n = img_msg_copy(msg, 0, "image element '");
+  for (uint32_t k = 0; k < o->id_len && n < FRAME_ERROR_MESSAGE - 1; k++)
+    msg[n++] = o->id_chars[k];
+  n = img_msg_copy(msg, n, "'");
+  if (code == CLAYTERM_ERR_IMAGE_NOT_FOUND) {
+    n = img_msg_copy(msg, n, " references unknown registry id ");
+    char dec[10];
+    int m = 0;
+    uint32_t v = o->image_id;
+    do {
+      dec[m++] = (char)('0' + (v % 10));
+      v /= 10;
+    } while (v > 0);
+    for (int k = m - 1; k >= 0 && n < FRAME_ERROR_MESSAGE - 1; k--)
+      msg[n++] = dec[k];
+  } else if (code == CLAYTERM_ERR_IMAGE_PLACEMENTS_EXCEEDED) {
+    n = img_msg_copy(msg, n, " exceeds placement table capacity");
+  } else {
+    n = img_msg_copy(msg, n, " placement id collision");
+  }
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)code,
+      .errorText = {.isStaticallyAllocated = false, .length = n, .chars = msg},
+      .userData = ct,
+  };
+}
+
+/* Expand the img directive into its Clay element (§15 transfer note): a
+ * balanced open/close pair; the alt tier adds a wrapped text child, the
+ * pixel tiers attach the op's runlist address as customData for the
+ * render-command walk. Tier resolution here reads only inputs stable within
+ * a frame (variant, omission, registry liveness, evidence, line mode); the
+ * demotions that need layout or clip state happen in the walk and keep the
+ * painted footprint (§8.5), so the sizing decided here stays valid. */
+static void decode_img_element(struct Clayterm *ct, uint32_t *buf, uint32_t len,
+                               uint32_t *i, uint32_t offset, ColorValue current,
+                               int mode) {
+  struct ImgOp o;
+  decode_img_op(buf, len, i, &o);
+
+  struct ImageEntry *entry =
+      o.image_id != 0 ? graphics_entry(ct->gfx, o.image_id) : NULL;
+  uint8_t tier = graphics_resolve_tier(ct, o.image_id, o.variant, mode);
+  if (o.image_id != 0 && (entry == NULL || !entry->live)) {
+    report_img_error(ct, CLAYTERM_ERR_IMAGE_NOT_FOUND, &o);
+    tier = IMG_TIER_ALT;
+  }
+
+  Clay_ElementId eid = {0};
+  int open_depth = ct->clay->openLayoutElementStack.length;
+  if (o.id_len > 0) {
+    Clay_String str = {.length = (int32_t)o.id_len, .chars = o.id_chars};
+    eid = Clay__HashString(str, 0);
+    Clay__OpenElementWithId(eid);
+  } else {
+    Clay__OpenElement();
+  }
+  int opened = ct->clay->openLayoutElementStack.length > open_depth;
+  record_open(ct, opened ? eid : (Clay_ElementId){0}, offset);
+
+  if (opened) {
+    Clay_ElementDeclaration decl = {0};
+    decl.layout.sizing.width = o.waxis;
+    decl.layout.sizing.height = o.haxis;
+    if (tier != IMG_TIER_ALT && entry != NULL) {
+      /* fit() resolves to the intrinsic cell size under the half-row pixel
+       * convention (§8.3): W columns × ceil(H/2) rows */
+      if (o.waxis.type == CLAY__SIZING_TYPE_FIT) {
+        decl.layout.sizing.width.type = CLAY__SIZING_TYPE_FIXED;
+        decl.layout.sizing.width.size.minMax.min = (float)entry->width;
+        decl.layout.sizing.width.size.minMax.max = (float)entry->width;
+      }
+      if (o.haxis.type == CLAY__SIZING_TYPE_FIT) {
+        float rows = (float)((entry->height + 1) / 2);
+        decl.layout.sizing.height.type = CLAY__SIZING_TYPE_FIXED;
+        decl.layout.sizing.height.size.minMax.min = rows;
+        decl.layout.sizing.height.size.minMax.max = rows;
+      }
+    }
+    uint32_t bg = img_bg(ct, &o, current);
+    if (bg != BG_KEEP) {
+      /* Clay skips a=0 rectangles; cells cannot be transparent, so a
+       * declared bg always paints */
+      decl.backgroundColor =
+          (bg & ATTR_DEFAULT) ? unpack_terminal_color(bg) : unpack_color(bg);
+      decl.backgroundColor.a = 255;
+    }
+    if (tier == IMG_TIER_ALT) {
+      /* the box clips its own alt-text child at the box height (§9.4) */
+      decl.clip.vertical = 1;
+    } else {
+      decl.custom.customData = (void *)&buf[offset / 4];
+    }
+    Clay__ConfigureOpenElement(decl);
+
+    if (tier == IMG_TIER_ALT) {
+      /* unstyled alt text inherits the foreground like text() (§9.4) */
+      ColorValue fg = resolve_field(ct, current, 0);
+      Clay_String alt = {.length = (int32_t)o.alt_len, .chars = o.alt_chars};
+      Clay_TextElementConfig config = {0};
+      config.userData = (void *)(uintptr_t)BG_KEEP;
+      config.textColor = unpack_color(cell_color(fg));
+      config.textColor.a = fg.symbolic ? 0x80 : 0;
+      config.wrapMode = CLAY_TEXT_WRAP_WORDS;
+      Clay__OpenTextElement(alt, config);
+    }
+  }
+  Clay__CloseElement();
+  record_close(ct, *i * 4);
+}
+
+/* The render-command walk's img handler: demotions first (containment §8.5,
+ * collision §9.2.1, capacity §5.4 — each keeps the footprint), then the
+ * kitty record or the ascii art. customData is the op's runlist address;
+ * the declared bg rides the command's backgroundColor, already resolved. */
+static void render_custom_img(struct Clayterm *ct, Clay_CustomRenderData *r,
+                              int x0, int y0, int x1, int y1, int mode) {
+  Frame *frame = ct->frames.current;
+  struct ImgOp o;
+  uint32_t oi = 1; /* skip the opcode word */
+  decode_img_op((uint32_t *)r->customData, 0, &oi, &o);
+
+  struct ImageEntry *entry =
+      o.image_id != 0 ? graphics_entry(ct->gfx, o.image_id) : NULL;
+  uint8_t tier = graphics_resolve_tier(ct, o.image_id, o.variant, mode);
+  if (entry == NULL || !entry->live)
+    return; /* the alt tier never reaches CUSTOM (no custom config) */
+
+  struct ImagePlacement fp = graphics_contain_fit(x0, y0, x1 - x0, y1 - y0,
+                                                  entry->width, entry->height);
+  if (fp.w <= 0 || fp.h <= 0)
+    return; /* an empty footprint paints nothing (§8.2) */
+
+  if (tier == IMG_TIER_KITTY && frame->clip.enabled) {
+    /* containment gate (§8.5): the terminal cannot clip a placement */
+    ClipRect c = frame->clip.active;
+    if (fp.x < c.x || fp.y < c.y || fp.x + fp.w > c.x + c.w ||
+        fp.y + fp.h > c.y + c.h)
+      tier = IMG_TIER_ASCII;
+  }
+  uint32_t pid = 0;
+  if (tier == IMG_TIER_KITTY) {
+    pid = graphics_placement_id(o.id_chars, o.id_len, o.image_id);
+    if (graphics_placement_collision(ct, pid)) {
+      report_img_error(ct, CLAYTERM_ERR_IMAGE_PLACEMENT_COLLISION, &o);
+      tier = IMG_TIER_ASCII;
+    }
+  }
+  if (tier == IMG_TIER_KITTY) {
+    struct ImagePlacement *p =
+        graphics_add_placement(ct, o.image_id, pid, entry->data_version);
+    if (p == NULL) {
+      report_img_error(ct, CLAYTERM_ERR_IMAGE_PLACEMENTS_EXCEEDED, &o);
+      tier = IMG_TIER_ASCII;
+    } else {
+      p->x = fp.x;
+      p->y = fp.y;
+      p->w = fp.w;
+      p->h = fp.h;
+      p->blank_bg =
+          r->backgroundColor.a > 0 ? color(r->backgroundColor) : BG_KEEP;
+    }
+  }
+  if (tier == IMG_TIER_ASCII)
+    graphics_paint_ascii(ct, entry, &fp);
+}
+
+static Clay_RenderCommandArray
+execute_current_runlist(struct Clayterm *ct, float deltaTime, int mode) {
   CaretState *caret = &ct->frames.current->caret;
   uint32_t *buf = ct->frames.current->runlist;
   uint32_t len = ct->frames.current->runlist_length;
@@ -1419,6 +1701,12 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       break;
     }
 
+    case CLAYTERM_OP_IMG:
+      decode_img_element(ct, buf, len, &i, offset,
+                         color_depth ? colors[color_depth - 1] : ROOT_COLOR,
+                         mode);
+      break;
+
     case CLAYTERM_OP_CLOSE_ELEMENT:
       Clay__CloseElement();
       record_close(ct, i * 4);
@@ -1468,7 +1756,7 @@ static void commit_current_frame(struct Clayterm *ct, float px, float py,
 }
 
 static void draw_current_frame(struct Clayterm *ct,
-                               Clay_RenderCommandArray cmds) {
+                               Clay_RenderCommandArray cmds, int mode) {
   Frame *frame = ct->frames.current;
   CaretState *caret = &frame->caret;
   cells_fill(frame->cells, ct->w, ct->h, ' ', ATTR_DEFAULT, ATTR_DEFAULT);
@@ -1491,6 +1779,9 @@ static void draw_current_frame(struct Clayterm *ct,
       break;
     case CLAY_RENDER_COMMAND_TYPE_BORDER:
       render_border(ct, x0, y0, x1, y1, cmd);
+      break;
+    case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
+      render_custom_img(ct, &cmd->renderData.custom, x0, y0, x1, y1, mode);
       break;
     case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
       /* intersect the child box with the current active rect (if any) */
@@ -1569,10 +1860,16 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   if (frame->color_tier != ct->frames.previous->color_tier)
     cells_fill(ct->frames.previous->cells, ct->w, ct->h, 0, 0, 0);
 
+  /* Graphics Specification §10.3: pixel-tier coverage asserts its blanks
+   * over whatever the walk drew. Line mode caps the ladder at ascii (§12),
+   * records no placements, and leaves the placements tables and queue for
+   * the next cursor-mode render. */
+  graphics_cover(ct);
   if (mode == 1) {
     present_lines(ct);
   } else {
     present_cups(ct, row);
+    graphics_frame_end(ct->gfx);
   }
 
   if ((ct->caps & RENDER_CAP_POINTER_SHAPE) &&
@@ -1593,13 +1890,16 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
     return status;
 
   // run directives to receive render commands
-  Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
+  ct->gfx->emitted_placements = 0;
+  graphics_frame_begin(ct->gfx);
+  Clay_RenderCommandArray commands =
+      execute_current_runlist(ct, deltaTime, mode);
 
   // compute final book keeping
   commit_current_frame(ct, px, py, pointer);
 
   // draw the cells for this frame
-  draw_current_frame(ct, commands);
+  draw_current_frame(ct, commands, mode);
 
   // perform diff and copy any changes to output buffer
   write_current_frame(ct, mode, row);
