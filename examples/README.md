@@ -59,6 +59,32 @@ What it shows:
   feature indicator (green ● supported, red ■ not) pinned to the right edge
 - a final frame on exit that restores the default pointer (§7.9 restore)
 
+## Images
+
+Path: `examples/img/index.ts`
+
+Run it with:
+
+```sh
+deno run examples/img/index.ts
+# or
+node examples/img/index.ts
+```
+
+What it shows:
+
+- one generated image (shaded sphere, alpha checker, or animated plasma) in four
+  panels: the auto tier ladder, kitty forced, ascii forced, and alt text
+  (graphics-spec §9)
+- kitty graphics pixels in terminals that answer the graphics probe (kitty,
+  ghostty, WezTerm); shape-aware ascii art everywhere else
+- a status line counting each frame's transmissions, placements, and deletions:
+  denying the capability (`k`) or removing an image (`x`) emits nothing until
+  the next frame, which opens with the queued deletions (§5.7)
+- the plasma re-set through `setImage()` every tick, re-transmitting and
+  re-placing each revision
+- a final frame on exit that deletes every image from the terminal
+
 ## Keyboard
 
 Path: `examples/keyboard/index.ts`
