@@ -151,7 +151,11 @@ Each render transaction operates on a complete, self-contained snapshot of the
 UI. The renderer MUST NOT maintain an internal component tree or UI state across
 frames. Elements from the previous render MAY be supplied through their replay
 directives (§8.3.4). The caller still supplies the complete frame on every
-render.
+render. Beyond the cell buffers used for diffing, the renderer retains the image
+registry and the previous frame's placements record (as defined in the
+[Graphics Specification](graphics-spec.md) §4.1); both are implementation
+details of output minimization and correct graphics cleanup, and are not
+observable to the caller except through output size.
 
 ### 4.4 Double-buffered diffing
 
@@ -412,6 +416,12 @@ multi-cursor extension without breaking this contract.
 This responsibility is limited to the hardware cursor's position and visibility.
 Cursor shape and blink rate remain caller-managed.
 
+Frames containing image elements at a graphics tier MAY additionally include
+cursor-positioning bytes required by the graphics protocol
+([Graphics Specification](graphics-spec.md) §10.6), provided the post-frame
+cursor state defined here is unchanged and caret-declaring frames still end with
+the caret's cell.
+
 ### 7.7 Update transaction
 
 The update transaction changes a Term instance's dimensions or capability state
@@ -452,7 +462,9 @@ be a no-op for that step.
 `value` into the Term's private `RuntimeCapabilities`. The updated capabilities
 are observable through `term.capabilities` when the call returns. Their effects
 on subsequent render transactions are defined by the capability sections of this
-specification (§7.8–§7.10).
+specification (§7.8–§7.10) and by companion specifications. The
+[Graphics Specification](graphics-spec.md) defines the cleanup bytes that the
+next render emits after capability denial and resize (§11.2 and §10.5 there).
 
 **Return value.** `update()` returns `void`. The caller must invoke `render()`
 to see the effects (TINV-5).
@@ -472,8 +484,9 @@ The renderer consumes the read-only capability snapshot maintained by
 `Term.update()`. A protocol that changes emitted bytes MUST define its gating
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
-shape (§7.10), and color encoding
-([Color Encoding Specification](color-encoding-spec.md)).
+shape (§7.10), color encoding
+([Color Encoding Specification](color-encoding-spec.md)), and Kitty graphics
+([Graphics Specification](graphics-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -588,6 +601,7 @@ createTerm(options: {
   width: number;
   height: number;
   terminfo?: TerminalInfo;
+  imagePoolBytes?: number;
 }): Promise<Term>
 ```
 
@@ -601,6 +615,9 @@ The optional `terminfo` value (from `detectTerminal()`; see
 the Term uses the §7.1 baseline. The renderer resolves its color encoding from
 this capability snapshot; the derivation rule and downmapping behavior are
 specified in the [Color Encoding Specification](color-encoding-spec.md).
+
+The optional `imagePoolBytes` sizes the Term's carved image pixel pool
+([Graphics Specification](graphics-spec.md) §5.3; default 4 MiB).
 
 ### 8.2 Render invocation
 
@@ -737,6 +754,20 @@ A replay is valid until the next render completes. `update()` and renders that
 throw do not expire it. To reuse the element again, obtain its replay from the
 new result. Using an expired replay is invalid input (§9.1).
 
+#### 8.3.5 img
+
+```
+img(id: string, props: ImgProps): Img
+```
+
+Creates an image directive: a void, self-closing element that participates in
+layout as a leaf and does not participate in open/close balance — it MUST NOT be
+paired with `close()` and has no children. The `id` provides element identity as
+for `open()`. Its properties (`ImgProps`), the tier ladder, and the Term-level
+pixel-surface registry it references are specified normatively in the
+[Graphics Specification](graphics-spec.md); this section defines only its
+existence, its plain-object form, and its void semantics.
+
 ### 8.4 Sizing helpers
 
 These functions produce sizing-axis values for use in element layout
@@ -774,7 +805,8 @@ wherever the directive model expects a color.
 **Color values.** A color value is either a packed ARGB `number`, as produced by
 `rgba()`, or a CSS color `string`. Every directive field described as a color —
 `open({ bg })`, `border.color`, `border.bg`, the `color` and `bg` fields of
-structured border sides, and `text({ color, bg })` — accepts both forms. Each
+structured border sides, `text({ color, bg })`, and `img({ bg })`
+([Graphics Specification](graphics-spec.md) §7.1) — accepts both forms. Each
 color string is parsed at the transfer-encoding boundary (§9.2), so color
 strings MUST NOT appear in the transfer encoding. Every color string except a
 system color or `currentcolor` resolves to packed sRGB ARGB, and its wire,
