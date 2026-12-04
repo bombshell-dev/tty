@@ -303,6 +303,24 @@ describe("graphics: capability invalidation", () => {
   });
 });
 
+describe("graphics: output capacity", () => {
+  it("a transmission larger than the text budget arrives whole", async () => {
+    let t = await term(40, 12);
+    let pixels = new Uint8Array(200 * 200 * 4).fill(255);
+    t.setImage(1, { width: 200, height: 200, pixels });
+    t.update([KITTY_GRANT]);
+    let out = frame(t, [img("a", { image: 1, alt: "x" })]);
+    // deno-lint-ignore no-control-regex
+    let chunks = [...out.matchAll(/\x1b_G[^;\x1b]*;([^\x1b]*)\x1b\\/g)];
+    let b64 = chunks.map((m) => m[1]).join("");
+    if (b64.length !== Math.ceil(pixels.length / 3) * 4) {
+      throw new Error(`transmitted ${b64.length} base64 bytes`);
+    }
+    if (!chunks.at(-1)![0].includes("m=0")) throw new Error("no final chunk");
+    if (!out.includes("\x1b_Ga=p,i=1,p=")) throw new Error("no placement");
+  });
+});
+
 describe("graphics: resize", () => {
   it("next render deletes, redraws, re-transmits, and re-places", async () => {
     let t = await term(40, 12);
