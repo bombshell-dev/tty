@@ -462,18 +462,21 @@ The output buffer's capacity MUST be at least the sum of:
 
 1. the foundation's text-redraw capacity (the capacity required by an ordinary
    complete redraw at the Term's dimensions),
-2. the worst-case single-frame graphics encoding: the base64 encoding of the
-   largest payload the pixel pool can hold — `ceil(4/3 × imagePoolBytes)` bytes
-   — plus, for every 3072 payload bytes (one maximum chunk), at most 128 bytes
-   of control-block framing, and
+2. the worst-case single-frame graphics encoding: the base64 encoding of every
+   payload the pixel pool can hold — at most `4 · ⌈imagePoolBytes / 3⌉` bytes —
+   plus at most 128 bytes of control-block framing per chunk, including the
+   delete-id block that precedes a re-transmission (§9.2.2). Each image's final
+   chunk may be partial, so a frame transmits at most
+   `⌈imagePoolBytes / 3072⌉ + IMAGE_ENTRY_CAP` chunks, and
 3. the per-frame graphics control bytes: one data-freeing deletion per
    pending-deletion queue slot (§5.7), and one stale deletion plus one
    positioning CUP and placement block per placements-table slot (§5.4) — at
    most 64 bytes each.
 
 Formula:
-`output_capacity ≥ text_capacity + ⌈4/3 · imagePoolBytes⌉ + 128 ·
-⌈imagePoolBytes / 3072⌉ + 64 · (IMAGE_ENTRY_CAP + 2 · PLACEMENT_CAP) + 64`
+`output_capacity ≥ text_capacity + 4 · ⌈imagePoolBytes / 3⌉ + 128 ·
+(⌈imagePoolBytes / 3072⌉ + IMAGE_ENTRY_CAP) + 64 · (IMAGE_ENTRY_CAP + 2 ·
+PLACEMENT_CAP) + 64`
 (the final 64 bytes cover the trailing cursor bytes). If a render transaction
 nevertheless exceeds the output capacity, the renderer MUST throw a `RangeError`
 identifying the condition as an output-capacity overflow, in the manner of
