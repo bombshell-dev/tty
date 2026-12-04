@@ -1239,6 +1239,11 @@ static void record_close(struct Clayterm *ct, uint32_t end) {
 
 /* ── Image element (Graphics Specification §7.1) ──────────────────── */
 
+/* Rectangle userData for a pixel-tier img: Clay emits an element's
+ * background rect after its custom command, so the custom handler paints
+ * the background itself, under the art, and the rect is skipped. */
+static const char IMG_PAINTS_OWN_BG = 0;
+
 /* OP_IMG wire layout (packed by ops.ts):
  *   [opcode][id_len][id bytes padded][image u32, 0 = omitted]
  *   [variant u8 | CLAYTERM_IMG_* flags][width axis 3 words]
@@ -1396,6 +1401,7 @@ static void decode_img_element(struct Clayterm *ct, uint32_t *buf, uint32_t len,
       decl.clip.vertical = 1;
     } else {
       decl.custom.customData = (void *)&buf[offset / 4];
+      decl.userData = (void *)&IMG_PAINTS_OWN_BG;
     }
     Clay__ConfigureOpenElement(decl);
 
@@ -1431,6 +1437,11 @@ static void render_custom_img(struct Clayterm *ct, Clay_CustomRenderData *r,
   uint8_t tier = graphics_resolve_tier(ct, o.image_id, o.variant, mode);
   if (entry == NULL || !entry->live)
     return; /* the alt tier never reaches CUSTOM (no custom config) */
+
+  if (r->backgroundColor.a > 0)
+    render_rect(
+        ct, x0, y0, x1, y1,
+        &(Clay_RectangleRenderData){.backgroundColor = r->backgroundColor});
 
   struct ImagePlacement fp = graphics_contain_fit(x0, y0, x1 - x0, y1 - y0,
                                                   entry->width, entry->height);
@@ -1776,6 +1787,8 @@ static void draw_current_frame(struct Clayterm *ct,
 
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
+      if (cmd->userData == &IMG_PAINTS_OWN_BG)
+        break;
       render_rect(ct, x0, y0, x1, y1, &cmd->renderData.rectangle);
       break;
     case CLAY_RENDER_COMMAND_TYPE_TEXT:

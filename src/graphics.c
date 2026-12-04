@@ -144,8 +144,10 @@ static void kitty_transmit(struct Clayterm *ct, struct ImageEntry *e) {
       buf_u32(&ct->frames.output, e->width);
       buf_str(&ct->frames.output, ",v=");
       buf_u32(&ct->frames.output, e->height);
+      buf_put(&ct->frames.output, ",", 1);
     }
-    buf_str(&ct->frames.output, last ? ",m=0,q=2;" : ",m=1,q=2;");
+    /* continuation chunks carry only m and q (§9.2.2) */
+    buf_str(&ct->frames.output, last ? "m=0,q=2;" : "m=1,q=2;");
     buf_put(&ct->frames.output, chunk, (int)chars);
     buf_str(&ct->frames.output, "\x1b\\");
     off += take;
