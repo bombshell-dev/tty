@@ -17,6 +17,10 @@ const BoundingBoxStruct = struct<BoundingBox>({
 
 const BOUNDING_BOX = offsets(BoundingBoxStruct);
 
+/* Graphics Specification §5.3: the image pixel pool's normative default.
+ * Exposed as the createTerm `imagePoolBytes` option by term.ts. */
+export const DEFAULT_IMAGE_POOL_BYTES = 4194304;
+
 const WASM_PAGE_BYTES = 65536;
 const TEXT_TRANSFER_BUFFER_BYTES = 1024 * 1024;
 const CLAY_DEFAULT_MAX_ELEMENT_COUNT = 8192;
@@ -101,6 +105,14 @@ export interface Native {
   ): void;
   output(ct: number): number;
   length(ct: number): number;
+  /** The graphics carve's base (Graphics Specification §5.1). */
+  readonly gfxPtr: number;
+  /** Graphics substrate surface (native; the public surface lives on Term).
+   * None of these emit bytes: cleanup rides the next render (§5.7). */
+  imageBegin(ct: number, id: number, w: number, h: number): number;
+  imageCommit(ct: number, id: number): number;
+  imageRemove(ct: number, id: number): number;
+  graphicsCapability(ct: number, kitty: number): void;
   getPointerOverIds(): string[];
   getElementInfo(id: string): { bounds: BoundingBox; replay: Op } | undefined;
   animating(ct: number): number;
@@ -115,6 +127,7 @@ export async function createTermNative(
   w: number,
   h: number,
   caps: RenderCapabilities,
+  imagePoolBytes = DEFAULT_IMAGE_POOL_BYTES,
 ): Promise<Native> {
   let memory = new WebAssembly.Memory({ initial: 2 });
   let exports: Record<string, CallableFunction> = {};
@@ -146,12 +159,18 @@ export async function createTermNative(
 
   let ct = exports as unknown as {
     __heap_base: WebAssembly.Global;
-    clayterm_size(w: number, h: number, runlistCapacity: number): number;
+    clayterm_size(
+      w: number,
+      h: number,
+      runlistCapacity: number,
+      poolBytes: number,
+    ): number;
     clayterm_init(
       mem: number,
       w: number,
       h: number,
       runlistCapacity: number,
+      gfx: number,
     ): number;
     clayterm_resize(ct: number, w: number, h: number): void;
     reduce(
@@ -169,6 +188,12 @@ export async function createTermNative(
     length(ct: number): number;
     set_capabilities(ct: number, caps: number, colors: number): void;
     set_theme(ct: number, fg: number, bg: number): void;
+    graphics_size(poolBytes: number): number;
+    graphics_init(mem: number, poolBytes: number): number;
+    image_begin(ct: number, id: number, w: number, h: number): number;
+    image_commit(ct: number, id: number): number;
+    image_remove(ct: number, id: number): number;
+    graphics_capability(ct: number, kitty: number): void;
     pointer_over_count(ct: number): number;
     pointer_over_id_string_length(ct: number, index: number): number;
     pointer_over_id_string_ptr(ct: number, index: number): number;
@@ -193,6 +218,8 @@ export async function createTermNative(
 
   let statePtr: number | undefined;
   let opsBuf = 0;
+  let gfxPtr = 0;
+  let gfxBytes = 0;
   function setCaps(next: RenderCapabilities): void {
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
       (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0) |
@@ -200,29 +227,38 @@ export async function createTermNative(
     ct.set_capabilities(statePtr!, flags, next.colors);
   }
 
-  // Native storage keeps both frames' runlists and metadata before the cells,
-  // output buffer, and Clay arena rebuilt on resize. The transfer buffer comes
-  // last and may move; native execution borrows strings from the retained
-  // runlist, never from this transfer/query workspace. Memory keeps its
-  // high-water mark when the viewport shrinks (renderer-spec 7.7).
+  // Linear memory is [graphics carve][renderer state][transfer buffer]. The
+  // graphics carve (Graphics Specification §5.1) is dimension-independent:
+  // carved once at the heap base, so the registry and pixel pool survive
+  // resize. Renderer state keeps both frames' runlists and metadata before
+  // the cells, output buffer, and Clay arena rebuilt on resize. The transfer
+  // buffer comes last and may move; native execution borrows strings from
+  // the retained runlist, never from this transfer/query workspace. Memory
+  // keeps its high-water mark when the viewport shrinks (renderer-spec 7.7).
   function layout(lw: number, lh: number): void {
     let heap = ct.__heap_base.value as number;
-    let size = ct.clayterm_size(lw, lh, transferBytes);
+    if (gfxPtr === 0) {
+      gfxPtr = heap;
+      gfxBytes = ct.graphics_size(imagePoolBytes);
+    }
+    let base = gfxPtr + gfxBytes;
+    let size = ct.clayterm_size(lw, lh, transferBytes, imagePoolBytes);
     if (size <= 0) {
       throw new RangeError("Terminal dimensions exceed renderer capacity.");
     }
-    let needed = heap + size + transferBytes;
+    let needed = base + size + transferBytes;
     let pages = Math.ceil(needed / WASM_PAGE_BYTES);
     let current = memory.buffer.byteLength / WASM_PAGE_BYTES;
     if (pages > current) {
       memory.grow(pages - current);
     }
     if (statePtr === undefined) {
-      statePtr = ct.clayterm_init(heap, lw, lh, transferBytes);
+      ct.graphics_init(gfxPtr, imagePoolBytes);
+      statePtr = ct.clayterm_init(base, lw, lh, transferBytes, gfxPtr);
     } else {
       ct.clayterm_resize(statePtr, lw, lh);
     }
-    opsBuf = (heap + size + 3) & ~3;
+    opsBuf = (base + size + 3) & ~3;
   }
   layout(w, h);
   setCaps(caps);
@@ -270,12 +306,24 @@ export async function createTermNative(
           "Frame exceeds retained runlist capacity; render a smaller visible slice or reduce frame content.",
         );
       }
+      if (status === 3) {
+        throw new RangeError(
+          "Render output exceeded the output buffer's capacity; render a smaller image or frame.",
+        );
+      }
       if (status !== 0) {
         throw new RangeError("Malformed packed render directives.");
       }
     },
     output: ct.output,
     length: ct.length,
+    get gfxPtr() {
+      return gfxPtr;
+    },
+    imageBegin: ct.image_begin,
+    imageCommit: ct.image_commit,
+    imageRemove: ct.image_remove,
+    graphicsCapability: ct.graphics_capability,
     animating: ct.animating,
     getPointerOverIds(): string[] {
       let decoder = new TextDecoder();
