@@ -52,9 +52,10 @@ struct Clayterm;
 #define CLAYTERM_REDUCE_OK 0
 #define CLAYTERM_REDUCE_CAPACITY 1
 #define CLAYTERM_REDUCE_INVALID 2
+#define CLAYTERM_REDUCE_OUTPUT 3
 
 /* WASM exports */
-int clayterm_size(int w, int h, int runlist_capacity);
+int clayterm_size(int w, int h, int runlist_capacity, int pool_bytes);
 struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity,
                                struct Graphics *gfx);
 void clayterm_resize(struct Clayterm *ct, int w, int h);

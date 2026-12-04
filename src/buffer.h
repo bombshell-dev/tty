@@ -9,6 +9,8 @@ typedef struct {
   char *data;
   int length;
   int capacity;
+  /* Set when a write did not fit; cleared with length by the next render. */
+  int overflow;
 } Buffer;
 
 void buf_put(Buffer *b, const char *s, int n);

@@ -159,7 +159,12 @@ export async function createTermNative(
 
   let ct = exports as unknown as {
     __heap_base: WebAssembly.Global;
-    clayterm_size(w: number, h: number, runlistCapacity: number): number;
+    clayterm_size(
+      w: number,
+      h: number,
+      runlistCapacity: number,
+      poolBytes: number,
+    ): number;
     clayterm_init(
       mem: number,
       w: number,
@@ -237,7 +242,7 @@ export async function createTermNative(
       gfxBytes = ct.graphics_size(imagePoolBytes);
     }
     let base = gfxPtr + gfxBytes;
-    let size = ct.clayterm_size(lw, lh, transferBytes);
+    let size = ct.clayterm_size(lw, lh, transferBytes, imagePoolBytes);
     if (size <= 0) {
       throw new RangeError("Terminal dimensions exceed renderer capacity.");
     }
@@ -299,6 +304,11 @@ export async function createTermNative(
       if (status === 1) {
         throw new RangeError(
           "Frame exceeds retained runlist capacity; render a smaller visible slice or reduce frame content.",
+        );
+      }
+      if (status === 3) {
+        throw new RangeError(
+          "Render output exceeded the output buffer's capacity; render a smaller image or frame.",
         );
       }
       if (status !== 0) {

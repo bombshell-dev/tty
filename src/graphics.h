@@ -106,6 +106,8 @@ struct Graphics {
 /* ── Carve ────────────────────────────────────────────────────────── */
 
 int graphics_size(int pool_bytes);
+/* Worst-case graphics bytes in one frame's output (§5.6). */
+int64_t graphics_output_bytes(int pool_bytes);
 struct Graphics *graphics_init(void *mem, int pool_bytes);
 
 /* ── Registry surface (native, called outside render transactions) ── */

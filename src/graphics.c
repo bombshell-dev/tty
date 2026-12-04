@@ -235,6 +235,20 @@ int graphics_size(int pool_bytes) {
          align8(tables);
 }
 
+/* Transmission of every pool byte, framing per chunk (an image's last chunk
+ * may be partial, so IMAGE_ENTRY_CAP extra), and the fixed control blocks:
+ * one queued d=I per queue slot, a stale delete plus CUP and placement per
+ * placements-table slot, and trailing cursor bytes. */
+int64_t graphics_output_bytes(int pool_bytes) {
+  if (pool_bytes <= 0) {
+    pool_bytes = 4194304;
+  }
+  int64_t pool = pool_bytes;
+  int64_t chunks = (pool + IMG_CHUNK_SRC - 1) / IMG_CHUNK_SRC + IMAGE_ENTRY_CAP;
+  return 4 * ((pool + 2) / 3) + 128 * chunks +
+         64 * (IMAGE_ENTRY_CAP + 2 * PLACEMENT_CAP) + 64;
+}
+
 struct Graphics *graphics_init(void *mem, int pool_bytes) {
   if (pool_bytes <= 0) {
     pool_bytes = 4194304;

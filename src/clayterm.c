@@ -49,6 +49,9 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
+  /* Output capacity reserved for graphics on top of the per-cell budget
+   * (Graphics Specification §5.6); fixed at init by the pool size. */
+  int64_t graphics_out;
   /* The graphics substrate's dimension-independent carve (Graphics
    * Specification §5.1): registry, pixel pool, placements tables, and
    * pending-deletion queue. Survives resize. */
@@ -899,7 +902,7 @@ static void set_clay_capacity(int w, int h) {
   Clay_SetMaxMeasureTextCacheWordCount((int)elems * 2);
 }
 
-int clayterm_size(int w, int h, int runlist_capacity) {
+int clayterm_size(int w, int h, int runlist_capacity, int pool_bytes) {
   if (w <= 0 || h <= 0 || runlist_capacity < 0 ||
       runlist_capacity > INT32_MAX / 4)
     return 0;
@@ -914,11 +917,12 @@ int clayterm_size(int w, int h, int runlist_capacity) {
   set_clay_capacity(w, h);
   int clay_bytes = align64((int)Clay_MinMemorySize());
   Clay_SetCurrentContext(previous);
-  int64_t size =
-      persistent_size((uint32_t)runlist_capacity) +
-      2 * ((cell_count * sizeof(Cell) + 7) & ~7LL) +
-      ((cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD + 7) & ~7LL) +
-      clay_bytes;
+  int64_t size = persistent_size((uint32_t)runlist_capacity) +
+                 2 * ((cell_count * sizeof(Cell) + 7) & ~7LL) +
+                 ((cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD +
+                   graphics_output_bytes(pool_bytes) + 7) &
+                  ~7LL) +
+                 clay_bytes;
   return size <= INT32_MAX ? (int)size : 0;
 }
 
@@ -980,6 +984,7 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity,
   *ct = (struct Clayterm){0};
   ct->runlist_capacity = (uint32_t)runlist_capacity;
   ct->gfx = gfx;
+  ct->graphics_out = graphics_output_bytes((int)gfx->pool_bytes);
   ct->colors = 256; /* §7.1 baseline until the host pushes evidence */
   char *base = (char *)ct + align8(sizeof(struct Clayterm));
   frame_context_init(&ct->frames, base, ct->runlist_capacity);
@@ -999,17 +1004,16 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
   set_clay_capacity(w, h);
   int cell_count = w * h;
   uint32_t cell_bytes = align8((uint32_t)cell_count * sizeof(Cell));
-  uint32_t out_bytes =
-      align8((uint32_t)cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD);
+  int out_capacity = cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD +
+                     (int)ct->graphics_out;
+  uint32_t out_bytes = align8((uint32_t)out_capacity);
   char *base = (char *)ct + persistent_size(ct->runlist_capacity);
 
   ct->w = w;
   ct->h = h;
   ct->frames.frames[0].cells = (Cell *)base;
   ct->frames.frames[1].cells = (Cell *)(base + cell_bytes);
-  ct->frames.output =
-      (Buffer){base + cell_bytes * 2, 0,
-               cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD};
+  ct->frames.output = (Buffer){base + cell_bytes * 2, 0, out_capacity};
 
   /* Discard results from the old layout. Traversal scratch is reset by
    * reduce() before use. */
@@ -1903,6 +1907,11 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
 
   // perform diff and copy any changes to output buffer
   write_current_frame(ct, mode, row);
+
+  /* Unreachable by the §5.6 sizing; a truncated frame must never reach the
+   * terminal, so report it rather than return partial bytes. */
+  if (ct->frames.output.overflow)
+    return CLAYTERM_REDUCE_OUTPUT;
 
   // render complete, current becomes previous
   frame_context_swap_frames(&ct->frames);

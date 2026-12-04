@@ -5,8 +5,10 @@
 #include "utf8.h"
 
 void buf_put(Buffer *b, const char *s, int n) {
-  if (b->length + n > b->capacity)
+  if (b->length + n > b->capacity) {
+    b->overflow = 1;
     return;
+  }
   memcpy(b->data + b->length, s, n);
   b->length += n;
 }

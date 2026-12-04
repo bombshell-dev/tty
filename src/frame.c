@@ -67,6 +67,7 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   frame->emission.lastfg = frame->emission.lastbg = 0xffffffff;
   frame->emission.lastx = frame->emission.lasty = -1;
   frame->context->output.length = 0;
+  frame->context->output.overflow = 0;
   frame_reset_caret(frame);
   frame->pointer_shape = previous_frame->pointer_shape;
   frame->cursor_visible = previous_frame->cursor_visible;
