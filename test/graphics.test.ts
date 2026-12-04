@@ -303,6 +303,52 @@ describe("graphics: capability invalidation", () => {
   });
 });
 
+describe("graphics: kitty conformance", () => {
+  it("continuation chunks carry only m and q", async () => {
+    let t = await term();
+    t.setImage(1, solid(64, 64, [255, 0, 0])); // 16 KiB: six chunks
+    t.update([KITTY_GRANT]);
+    let out = frame(t, [img("a", { image: 1, alt: "x" })]);
+    let blocks = out.split("\x1b_G").slice(1).map((b) => b.split("\x1b\\")[0])
+      .filter((b) => b.includes(";"));
+    if (blocks.length < 2) throw new Error("expected a chunked transmission");
+    for (let block of blocks.slice(1)) {
+      if (!/^m=[01],q=2;/.test(block)) {
+        throw new Error(
+          `malformed continuation ${JSON.stringify(block.slice(0, 16))}`,
+        );
+      }
+    }
+  });
+});
+
+describe("graphics: art under a declared bg", () => {
+  it("ascii art survives the element's background", async () => {
+    let t = await term();
+    t.setImage(1, solid(8, 8, [255, 0, 0]));
+    let g = grid(t, [img("a", { image: 1, alt: "x", bg: "#0c0c10" })]);
+    if (g[0].slice(0, 8) !== "::::::::") {
+      throw new Error(`row 0: ${JSON.stringify(g[0].slice(0, 8))}`);
+    }
+  });
+
+  it("kitty letterbox margins carry the declared bg", async () => {
+    let t = await term();
+    t.setImage(1, solid(4, 8, [255, 0, 0])); // tall: margins left and right
+    t.update([KITTY_GRANT]);
+    let out = frame(t, [
+      img("a", {
+        image: 1,
+        alt: "x",
+        bg: "#102030",
+        width: { type: "fixed", value: 12 },
+        height: { type: "fixed", value: 4 },
+      }),
+    ]);
+    if (!out.includes("\x1b[48;2;16;32;48m")) throw new Error("bg missing");
+  });
+});
+
 describe("graphics: output capacity", () => {
   it("a transmission larger than the text budget arrives whole", async () => {
     let t = await term(40, 12);
