@@ -20,6 +20,21 @@ export interface TermOptions {
    * baseline.
    */
   terminfo?: TerminalInfo;
+  /**
+   * Sizes the Term's carved image pixel pool (Graphics Specification §5.3).
+   * Default 4 MiB. The registry never grows at runtime (INV-I8).
+   */
+  imagePoolBytes?: number;
+}
+
+/**
+ * Decoded raster pixels for the image registry (Graphics Specification
+ * §7.2): straight (non-premultiplied) RGBA8, top-to-bottom rows.
+ */
+export interface ImageData {
+  width: number; // positive integer
+  height: number; // positive integer
+  pixels: Uint8Array; // exactly width * height * 4 bytes
 }
 
 /**
@@ -131,6 +146,9 @@ const ERROR_TYPES = [
   "UNBALANCED_OPEN_CLOSE",
   "CLIP_DEPTH_EXCEEDED",
   "COMBINING_MARKS_EXCEEDED",
+  "IMAGE_NOT_FOUND",
+  "IMAGE_PLACEMENTS_EXCEEDED",
+  "IMAGE_PLACEMENT_COLLISION",
 ] as const;
 
 export interface ClayError {
@@ -165,12 +183,40 @@ export interface Term {
    */
   update(events: readonly InputEvent[]): void;
 
+  /**
+   * Put a decoded image into the Term's pixel-surface registry (Graphics
+   * Specification §7.2). Emits nothing: transmission is lazy, on the first
+   * render that places the image. Throws RangeError on validation failure or
+   * pool/registry exhaustion. Re-setting a live id replaces the image.
+   */
+  setImage(id: number, data: ImageData): void;
+
+  /**
+   * Remove a registry image. Emits nothing: the next render deletes its
+   * terminal-side data and repaints the cells it covered (§5.7). Idempotent.
+   */
+  removeImage(id: number): void;
+
   /** Frozen snapshot of the current merged capability state. */
   readonly capabilities: RuntimeCapabilities;
 }
 
+const IMAGE_ERROR_MESSAGES: Record<number, string> = {
+  [-1]: "registry id outside [1, 4294967295]",
+  [-2]: "width and height must be positive integers",
+  [-4]: "image registry table full",
+  [-5]: "image pixel pool exhausted (raise the imagePoolBytes option)",
+  [-6]: "unknown registry id",
+};
+
+function imageRangeError(n: number): RangeError {
+  return new RangeError(
+    `setImage failed: ${IMAGE_ERROR_MESSAGES[n] ?? `native error ${n}`}`,
+  );
+}
+
 export async function createTerm(options: TermOptions): Promise<Term> {
-  let { width, height, terminfo } = options;
+  let { width, height, terminfo, imagePoolBytes } = options;
 
   let currentCaps: RuntimeCapabilities = runtimeFromStatic(
     terminfo?.capabilities ?? {
@@ -186,12 +232,17 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     },
   );
 
-  let native = await createTermNative(width, height, {
-    syncOutput: currentCaps.syncOutput,
-    pointerShape: currentCaps.pointerShape,
-    colors: currentCaps.colors,
-    trueColor: currentCaps.trueColor,
-  });
+  let native = await createTermNative(
+    width,
+    height,
+    {
+      syncOutput: currentCaps.syncOutput,
+      pointerShape: currentCaps.pointerShape,
+      colors: currentCaps.colors,
+      trueColor: currentCaps.trueColor,
+    },
+    imagePoolBytes,
+  );
   let { memory } = native;
 
   let prev = new Set<string>();
@@ -308,6 +359,43 @@ export async function createTerm(options: TermOptions): Promise<Term> {
       return { output, events, info, errors, animating };
     },
 
+    setImage(id: number, data: ImageData): void {
+      if (!Number.isInteger(id) || id < 1 || id > 4294967295) {
+        throw new RangeError(`invalid image registry id ${id}`);
+      }
+      if (
+        !Number.isInteger(data.width) || data.width < 1 ||
+        !Number.isInteger(data.height) || data.height < 1
+      ) {
+        throw new RangeError(
+          `invalid image dimensions ${data.width}x${data.height}`,
+        );
+      }
+      if (data.pixels.length !== data.width * data.height * 4) {
+        throw new RangeError(
+          `image pixels length ${data.pixels.length} !== ${data.width} * ${data.height} * 4`,
+        );
+      }
+      let addr = native.imageBegin(
+        native.statePtr,
+        id,
+        data.width,
+        data.height,
+      );
+      if (addr < 0) {
+        throw imageRangeError(addr);
+      }
+      new Uint8Array(memory.buffer).set(data.pixels, addr);
+      let committed = native.imageCommit(native.statePtr, id);
+      if (committed < 0) {
+        throw imageRangeError(committed);
+      }
+    },
+
+    removeImage(id: number): void {
+      native.imageRemove(native.statePtr, id);
+    },
+
     update(events: readonly InputEvent[]): void {
       for (let c of events) {
         let next = applyUpdate(currentCaps, c);
@@ -346,6 +434,12 @@ export async function createTerm(options: TermOptions): Promise<Term> {
             colors: next.colors,
             trueColor: next.trueColor,
           });
+        }
+        if (next.kittyGraphics !== currentCaps.kittyGraphics) {
+          native.graphicsCapability(
+            native.statePtr,
+            next.kittyGraphics ? 1 : 0,
+          );
         }
         if (
           next.theme.foreground !== currentCaps.theme.foreground ||

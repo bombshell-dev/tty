@@ -224,7 +224,30 @@ const Replay = Type.Object({
   length: Type.Integer({ minimum: 4, maximum: 0xFFFFFFFF, multipleOf: 4 }),
 });
 
-const Ops = Type.Array(Type.Union([OpenElement, TextOp, CloseElement, Replay]));
+/* The void image directive (Graphics Specification §7.1, §7.3): no
+ * children, not part of open/close balance. `image` is a pixel-surface
+ * registry id in the kitty protocol's positive-id range. */
+const ImgOp = Type.Object({
+  directive: Type.Literal(0x06),
+  id: Type.String(),
+  image: Type.Optional(Type.Integer({ minimum: 1, maximum: 4294967295 })),
+  alt: Type.String(),
+  width: Type.Optional(SizingAxis),
+  height: Type.Optional(SizingAxis),
+  variant: Type.Optional(
+    Type.Union([
+      Type.Literal("auto"),
+      Type.Literal("kitty"),
+      Type.Literal("ascii"),
+      Type.Literal("alt"),
+    ]),
+  ),
+  bg: Type.Optional(color),
+});
+
+const Ops = Type.Array(
+  Type.Union([OpenElement, TextOp, CloseElement, Replay, ImgOp]),
+);
 
 /* ── Compiled validator ───────────────────────────────────────────── */
 
@@ -310,6 +333,12 @@ export function validated(term: Term): Term {
     },
     update(events) {
       term.update(events);
+    },
+    setImage(id, data) {
+      term.setImage(id, data);
+    },
+    removeImage(id) {
+      term.removeImage(id);
     },
   };
 }

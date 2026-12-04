@@ -31,6 +31,12 @@ const OP_OPEN_ELEMENT = 0x02;
 const OP_TEXT = 0x03;
 const OP_CLOSE_ELEMENT = 0x04;
 const OP_REPLAY = 0x05;
+/* the void image directive (Graphics Specification §7.1) */
+const OP_IMG = 0x06;
+
+/* OP_IMG config word flags, above the variant byte */
+const IMG_BG = 0x100;
+const IMG_BG_SYMBOLIC = 0x200;
 
 /* Property group masks for OPEN_ELEMENT */
 const PROP_LAYOUT = 0x01;
@@ -346,6 +352,38 @@ export function pack(
         break;
       }
 
+      case OP_IMG: {
+        view.setUint32(o, OP_IMG, true);
+        o += 4;
+
+        o = packString(view, bytes, op.id, o, end, "element id");
+
+        // image registry id; 0 = omitted (alt-only element)
+        view.setUint32(o, op.image ?? 0, true);
+        o += 4;
+
+        let bg = op.bg === undefined ? undefined : colorWord(op.bg);
+        view.setUint32(
+          o,
+          IMG_VARIANT_CODE[op.variant ?? "auto"] |
+            (bg !== undefined ? IMG_BG : 0) |
+            (bg?.symbolic ? IMG_BG_SYMBOLIC : 0),
+          true,
+        );
+        o += 4;
+
+        o = packAxis(view, o, op.width ?? fit());
+        o = packAxis(view, o, op.height ?? fit());
+
+        o = packString(view, bytes, op.alt, o, end, "alt text");
+
+        if (bg !== undefined) {
+          view.setUint32(o, bg.word, true);
+          o += 4;
+        }
+        break;
+      }
+
       case OP_REPLAY: {
         view.setUint32(o, OP_REPLAY, true);
         view.setUint32(o + 4, op.offset, true);
@@ -610,7 +648,43 @@ interface Replay {
   length: number;
 }
 
-export type Op = OpenElement | Text | CloseElement | Replay;
+export type ImgVariant = "auto" | "kitty" | "ascii" | "alt";
+
+export interface ImgProps {
+  /** Registry id of the image to render. Omit for an alt-only element. */
+  image?: number;
+  /** Required. Text fallback and description. "" = decorative. */
+  alt: string;
+  width?: SizingAxis;
+  height?: SizingAxis;
+  /** Tier override; evidence-gated — falls through the auto ladder when the
+   * tier's evidence is missing (Graphics Specification §9.1). */
+  variant?: ImgVariant;
+  /** Element background: a color value as for open({ bg }). */
+  bg?: Color;
+}
+
+/** The void image element: one self-closing directive, no children, not
+ * paired with close() (Graphics Specification §7.1). */
+export interface Img {
+  directive: typeof OP_IMG;
+  id: string;
+  image?: number;
+  alt: string;
+  width?: SizingAxis;
+  height?: SizingAxis;
+  variant?: ImgVariant;
+  bg?: Color;
+}
+
+const IMG_VARIANT_CODE: Record<ImgVariant, number> = {
+  auto: 0,
+  kitty: 1,
+  ascii: 2,
+  alt: 3,
+};
+
+export type Op = OpenElement | Text | CloseElement | Replay | Img;
 
 /*
  * Compile-time color checking (§8.5). A string literal assigned to a color
@@ -708,6 +782,22 @@ export function text<
   props: P & NoInfer<CheckedColors<P>> = {} as P & NoInfer<CheckedColors<P>>,
 ): Text {
   return { directive: OP_TEXT, content, ...props };
+}
+
+export function img<P extends ImgProps = ImgProps>(
+  id: string,
+  props: P & NoInfer<CheckedColors<P>>,
+): Img {
+  return {
+    directive: OP_IMG,
+    id,
+    image: props.image,
+    alt: props.alt,
+    width: props.width ?? fit(),
+    height: props.height ?? fit(),
+    variant: props.variant ?? "auto",
+    bg: props.bg,
+  };
 }
 
 export function close(): CloseElement {
