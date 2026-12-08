@@ -245,12 +245,56 @@ describe("window title", () => {
       expect(errorTypes(text.errors)).toEqual(["TITLE_TOO_LONG"]);
     });
 
+    it("reports TITLE_TOO_LONG when the frame already holds the most errors", () => {
+      let ops: Op[] = [open("root", { layout: { width: grow() } })];
+      for (let i = 0; i < 40; i++) {
+        ops.push(open("dup", { layout: { width: fixed(1) } }), close());
+      }
+      ops.push(close());
+      let result = term.render(ops, { title: "a".repeat(CAP + 1) });
+
+      expect(errorTypes(result.errors)).toContain("DUPLICATE_ID");
+      expect(errorTypes(result.errors).at(-1)).toBe("TITLE_TOO_LONG");
+    });
+
     it("fits a capped title in the output of a one-cell grid", async () => {
       let tiny = await createTerm({ width: 1, height: 1 });
       let ops: Op[] = [open("root", { layout: {} }), close()];
       let output = tiny.render(ops, { title: "a".repeat(CAP) }).output;
 
       expect(titles(output)).toEqual([PUSH, osc2("a".repeat(CAP))]);
+    });
+  });
+
+  describe("failed renders", () => {
+    // A CSS system color pack() rejects, so render throws before reduce.
+    let color: string = "ButtonFace";
+    let invalid = (): Op[] => [text("x", { color })];
+
+    it("discards the title of a render that throws before drawing", () => {
+      expect(() => term.render(invalid(), { title: "lost" })).toThrow();
+
+      expect(titles(term.render(layout()).output)).toEqual([]);
+      expect(titles(term.render(layout(), { title: "app" }).output)).toEqual([
+        PUSH,
+        osc2("app"),
+      ]);
+    });
+
+    it("discards a truncated title of a render that throws", () => {
+      expect(() => term.render(invalid(), { title: "a".repeat(CAP + 1) }))
+        .toThrow();
+      let result = term.render(layout(), { title: "app" });
+
+      expect(titles(result.output)).toEqual([PUSH, osc2("app")]);
+      expect(result.errors).toEqual([]);
+    });
+
+    it("pops on the first frame without a title after a failed render", () => {
+      term.render(layout(), { title: "app" });
+      expect(() => term.render(invalid(), { title: "app" })).toThrow();
+
+      expect(titles(term.render(layout()).output)).toEqual([POP]);
     });
   });
 

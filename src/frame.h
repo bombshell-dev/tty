@@ -150,10 +150,11 @@ typedef struct {
    * markers so this buffer can serve as the next render's diff baseline. */
   Cell *cells;
 
-  /* Clay and renderer errors collected during this render. */
-  Clay_ErrorData errors[FRAME_MAX_ERRORS];
+  /* Clay and renderer errors collected during this render. The slot past
+   * FRAME_MAX_ERRORS is reserved for TITLE_TOO_LONG (renderer-spec 7.12). */
+  Clay_ErrorData errors[FRAME_MAX_ERRORS + 1];
 
-  /* Number of populated errors, capped at FRAME_MAX_ERRORS. */
+  /* Number of populated errors: at most FRAME_MAX_ERRORS, plus the title. */
   uint8_t error_count;
 
   /* Whether element-index capacity overflow has been reported this render. */

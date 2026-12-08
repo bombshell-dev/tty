@@ -89,11 +89,12 @@ export interface Native {
    */
   setTheme(theme: RenderTheme): void;
   /**
-   * Send the next render's window title (renderer-spec 7.12). Call before
-   * packing ops: it streams through the transfer buffer, and native code
+   * Send the next render's window title (renderer-spec 7.12), or none. Call
+   * once per render, before packing ops: it replaces whatever an earlier
+   * render left, then streams through the transfer buffer, and native code
    * cleans and caps it as it arrives.
    */
-  setTitle(title: string): void;
+  setTitle(title: string | undefined): void;
   reduce(
     ct: number,
     buf: number,
@@ -171,6 +172,7 @@ export async function createTermNative(
       py: number,
       pointer: number,
     ): number;
+    title_reset(ct: number): void;
     title_append(ct: number, s: number, len: number): number;
     output(ct: number): number;
     length(ct: number): number;
@@ -260,7 +262,9 @@ export async function createTermNative(
         themeWord(theme.background),
       );
     },
-    setTitle(title: string): void {
+    setTitle(title: string | undefined): void {
+      ct.title_reset(statePtr!);
+      if (!title) return;
       if (transfer.buffer !== memory.buffer || transfer.byteOffset !== opsBuf) {
         transfer = new Uint8Array(memory.buffer, opsBuf, transferBytes);
         view = new DataView(memory.buffer);

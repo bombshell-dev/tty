@@ -58,6 +58,9 @@ void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
+/* Start the next render's title empty. Call once per render, before
+ * title_append() and reduce(), so a render that fails leaves nothing behind. */
+void title_reset(struct Clayterm *ct);
 /* Append UTF-8 to the next render's title, dropping controls and keeping
  * whole code points within CLAYTERM_TITLE_MAX. Returns 0 once the title is
  * full, so the host can stop sending. */

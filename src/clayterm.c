@@ -47,9 +47,10 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
-  /* Window title (renderer-spec §7.12). title_append() fills the next title,
-   * reduce() consumes it; title holds the one last emitted. Lengths are bytes
-   * and 0 means no title. Retained across resize updates. */
+  /* Window title (renderer-spec §7.12). Each render starts the next title
+   * with title_reset() and fills it with title_append(); reduce() emits it.
+   * title holds the one last emitted. Lengths are bytes and 0 means no title.
+   * Retained across resize updates. */
   char title_next[CLAYTERM_TITLE_MAX];
   int title_next_len;
   bool title_next_truncated;
@@ -944,10 +945,12 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
 }
 
 /* Surface a TITLE_TOO_LONG error on the render that emits a truncated title
- * (renderer-spec 7.12). */
+ * (renderer-spec 7.12). It is reported last, at most once per frame, into the
+ * slot frame.h reserves past FRAME_MAX_ERRORS, so a full list cannot drop it.
+ */
 static void report_title_too_long(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
-  if (frame->error_count >= FRAME_MAX_ERRORS)
+  if (frame->error_count > FRAME_MAX_ERRORS)
     return;
   static const char msg[] = "window title exceeds cap of " CLAYTERM_STR(
       CLAYTERM_TITLE_MAX) " bytes; truncated at the last whole code point";
@@ -1647,27 +1650,30 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
 
   // set up the current frame's runlist
   int status = prepare_current_frame(ct, buf, len);
-  if (status == CLAYTERM_REDUCE_OK) {
-    // run directives to receive render commands
-    Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
+  if (status != CLAYTERM_REDUCE_OK)
+    return status;
 
-    // compute final book keeping
-    commit_current_frame(ct, px, py, pointer);
+  // run directives to receive render commands
+  Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
 
-    // draw the cells for this frame
-    draw_current_frame(ct, commands);
+  // compute final book keeping
+  commit_current_frame(ct, px, py, pointer);
 
-    // perform diff and copy any changes to output buffer
-    write_current_frame(ct, mode, row);
+  // draw the cells for this frame
+  draw_current_frame(ct, commands);
 
-    // render complete, current becomes previous
-    frame_context_swap_frames(&ct->frames);
-  }
+  // perform diff and copy any changes to output buffer
+  write_current_frame(ct, mode, row);
 
-  // The appended title belongs to this render whether or not it completed.
+  // render complete, current becomes previous
+  frame_context_swap_frames(&ct->frames);
+
+  return CLAYTERM_REDUCE_OK;
+}
+
+void title_reset(struct Clayterm *ct) {
   ct->title_next_len = 0;
   ct->title_next_truncated = false;
-  return status;
 }
 
 int title_append(struct Clayterm *ct, const char *s, int len) {

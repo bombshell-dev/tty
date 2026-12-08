@@ -210,9 +210,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     },
 
     render(ops: Op[], options?: RenderOptions): RenderResult {
-      if (options?.title) {
-        native.setTitle(options.title);
-      }
+      native.setTitle(options?.title);
       let len = pack(
         ops,
         memory.buffer,
