@@ -287,10 +287,11 @@ The render transaction produces ANSI bytes as a `Uint8Array`. These bytes:
 The output reflects the complete visual state of the frame. The caller SHOULD
 write the output to the terminal without modification.
 
-The output `Uint8Array` is a view over renderer-owned memory. It is valid until
-the next `render()` or `update()` call on the same Term instance, at which point
-the buffer may be reused or detached (§7.7). Callers who need to retain the
-output beyond that point MUST copy it.
+The output `Uint8Array` is a view over renderer-owned memory, or a copy of it
+when the render appends a title sequence (§7.12). It is valid until the next
+`render()` or `update()` call on the same Term instance, at which point the
+buffer may be reused or detached (§7.7). Callers who need to retain the output
+beyond that point MUST copy it.
 
 ### 7.4 Lifecycle
 
@@ -472,7 +473,7 @@ The renderer consumes the read-only capability snapshot maintained by
 `Term.update()`. A protocol that changes emitted bytes MUST define its gating
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
-shape (§7.10), and color encoding
+shape (§7.10), window title (§7.12), and color encoding
 ([Color Encoding Specification](color-encoding-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
@@ -510,9 +511,10 @@ frames changes only whether the next frame is wrapped.
   interleaved with foreign content, and an unterminated synchronized block would
   suppress it.
 - A full-screen render whose diff produces no cell changes and no caret
-  transition MUST emit zero bytes, even when `syncOutput` is true. The renderer
-  decides after the diff, so no-op frames carry neither the wrap prefix nor the
-  suffix.
+  transition MUST emit no cell bytes and no BSU/ESU pair, even when `syncOutput`
+  is true. The renderer decides after the diff, so no-op frames carry neither
+  the wrap prefix nor the suffix. Sequences appended after the frame (§7.10,
+  §7.12) are emitted as their own sections define.
 - Terminals that receive the sequences without supporting the mode ignore it by
   design; the probe still refines behavior for terminals that report mode 0
   or 4.
@@ -574,6 +576,44 @@ edges and not its bottom and right edges. The renderer draws an element, and
 applies its clip rect, on exactly the cells it covers, and the pointer is over
 an element when its cell is covered.
 
+### 7.12 Window title
+
+The render options MAY carry a `title` string naming the terminal window title.
+The property does not affect layout or cell output.
+
+**Cleaned title.** The renderer removes C0 controls (U+0000–U+001F), DEL
+(U+007F), and C1 controls (U+0080–U+009F) from `title`. These characters could
+end the OSC string early and inject other sequences. A render resolves no title
+when `title` is absent or its cleaned value is empty, and otherwise resolves the
+cleaned value. With no title, the terminal shows its own title.
+
+**Output.** The Term tracks the title it last emitted, starting at no title.
+Each render compares its resolved title with the recorded title:
+
+- From no title to a title, the render MUST append `CSI 22 ; 2 t` followed by
+  `ESC ] 2 ; <title> ST` to `output` and record the title. The push saves the
+  terminal's own title on its title stack.
+- From one title to a different title, the render MUST append
+  `ESC ] 2 ; <title> ST` to `output` and record the title.
+- From a title to no title, the render MUST append `CSI 23 ; 2 t` to `output`
+  and record no title. The pop restores the title the push saved.
+- Otherwise the render MUST NOT emit a title sequence.
+
+The Term holds at most one title stack entry at a time and pops only an entry it
+pushed, so the title stack returns to its prior depth whenever the resolved
+title returns to no title.
+
+A title sequence follows the frame's cell bytes and any pointer shape sequence
+(§7.10), outside the synchronized-output wrap (§7.9). Resolution and output are
+identical in line mode (§8.2.2). Capability changes and resize MUST leave the
+recorded title unchanged.
+
+**Reset before exit.** To restore the terminal's own title before exit, the
+caller renders a frame without `title` and writes the result's `output`.
+
+**No capability gate.** Terminals that do not implement OSC 2 or the title stack
+ignore the sequences, so no capability gates them.
+
 ---
 
 ## 8. Public Rendering API
@@ -612,7 +652,8 @@ Accepts an ordered array of directive objects and performs a render transaction
 as defined in Section 7. Returns the ANSI byte output as a `Uint8Array`.
 
 The optional `options` parameter controls the rendering mode. See Section 8.2.1
-and 8.2.2 for the two available modes.
+and 8.2.2 for the two available modes. Its optional `title` sets the window
+title (§7.12).
 
 The return type is specified here only to the extent that the ANSI bytes MUST be
 accessible as a `Uint8Array`. The precise shape of the return value — whether it
@@ -1114,7 +1155,8 @@ specified in §7.6.
 Capability-specific output modes are not terminal-state management owned by the
 foundation renderer. Each capability section of §7 defines its own state
 boundary. The mouse pointer shape (§7.10) is distinct from the cursor shape
-above, which remains caller-managed.
+above, which remains caller-managed. The window title (§7.12) pushes one entry
+onto the terminal's title stack and pops only that entry.
 
 ### 11.3 The renderer does not own application lifecycle
 
@@ -1597,6 +1639,12 @@ resolution.
    implementation surface. They have been extended incrementally and will
    continue to grow.
 
-6. **What are the validation and error semantics?** How the renderer responds to
+6. **Should the Term reset its surface state in one call?** Pointer shape
+   (§7.10) and window title (§7.12) each return to neutral when the caller
+   renders a frame without them before exit. A single reset that returns every
+   Term-managed surface value to neutral would spare callers that frame. This
+   specification defers it until more surface values exist.
+
+7. **What are the validation and error semantics?** How the renderer responds to
    invalid input is unspecified. Callers SHOULD validate, but the validation
    model is not yet settled enough to define normatively.
