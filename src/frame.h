@@ -11,7 +11,12 @@
 #include "cell.h"
 
 #define FRAME_ELEMENT_CAPACITY 8192
-#define FRAME_MAX_ERRORS 32
+/* The slot past FRAME_MAX_RENDER_ERRORS is for TITLE_TOO_LONG. */
+#define FRAME_MAX_RENDER_ERRORS 32
+#define FRAME_MAX_ERRORS (FRAME_MAX_RENDER_ERRORS + 1)
+
+/* Byte cap on a resolved window title (renderer-spec 7.12). */
+#define FRAME_TITLE_MAX 4096
 
 /* Clip nesting beyond this clamps to the deepest tracked rectangle. */
 #define FRAME_CLIP_STACK_MAX 16
@@ -153,7 +158,7 @@ typedef struct {
   /* Clay and renderer errors collected during this render. */
   Clay_ErrorData errors[FRAME_MAX_ERRORS];
 
-  /* Number of populated errors, capped at FRAME_MAX_ERRORS. */
+  /* Number of populated errors. */
   uint8_t error_count;
 
   /* Whether element-index capacity overflow has been reported this render. */
@@ -188,6 +193,11 @@ typedef struct {
    * Initially 0; inherited when no cursor control is emitted. This tracks
    * renderer output, not the terminal's initial cursor visibility. */
   bool cursor_visible;
+
+  /* Window title (renderer-spec 7.12); 0 bytes is no title. */
+  char title[FRAME_TITLE_MAX];
+  int title_len;
+  bool title_truncated;
 
   /* Clipping state while walking this frame's drawing commands. */
   struct {

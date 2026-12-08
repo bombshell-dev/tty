@@ -55,6 +55,12 @@ void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
+/* Clear the next render's title. Call once per render, before title_append().
+ */
+void title_reset(struct Clayterm *ct);
+/* Append UTF-8 to the next render's title (renderer-spec 7.12). Returns 0
+ * once the title is full. */
+int title_append(struct Clayterm *ct, const char *s, int len);
 char *output(struct Clayterm *ct);
 int length(struct Clayterm *ct);
 uint32_t animating(struct Clayterm *ct);

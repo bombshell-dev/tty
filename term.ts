@@ -106,6 +106,8 @@ export interface RenderOptions {
     down: boolean;
   };
   deltaTime?: number;
+  /** Window title (renderer-spec §7.12). Absent or empty shows the terminal's own. */
+  title?: string;
 }
 
 export type PointerEvent =
@@ -131,6 +133,7 @@ const ERROR_TYPES = [
   "UNBALANCED_OPEN_CLOSE",
   "CLIP_DEPTH_EXCEEDED",
   "COMBINING_MARKS_EXCEEDED",
+  "TITLE_TOO_LONG",
 ] as const;
 
 export interface ClayError {
@@ -207,6 +210,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     },
 
     render(ops: Op[], options?: RenderOptions): RenderResult {
+      native.setTitle(options?.title);
       let len = pack(
         ops,
         memory.buffer,

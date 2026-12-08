@@ -28,6 +28,7 @@
  * Mirrored by ERROR_TYPES in term.ts. */
 #define CLAYTERM_ERR_CLIP_DEPTH_EXCEEDED 9
 #define CLAYTERM_ERR_COMBINING_MARKS_EXCEEDED 10
+#define CLAYTERM_ERR_TITLE_TOO_LONG 11
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -52,11 +53,14 @@ struct Clayterm {
  * to 4 (base SMP char) + 8×4 (combining marks) = 36 bytes of cluster text. */
 #define OUT_BYTES_PER_CELL 128
 
+/* The longest title sequence: push (CSI 22;2t), then OSC 2 ; title ST. */
+#define OUT_TITLE_BYTES (7 + 4 + FRAME_TITLE_MAX + 2)
+
 /* Fixed per-frame slack on top of the per-cell budget, for output emitted
- * once per frame rather than per cell: the BSU/ESU synchronized-output pair
- * and one OSC 22 pointer shape. Keeps them from being dropped on tiny grids
- * where the per-cell budget alone is tight. */
-#define OUT_FRAME_OVERHEAD 64
+ * once per frame rather than per cell: the BSU/ESU synchronized-output pair,
+ * one OSC 22 pointer shape, and one title sequence. Keeps them from being
+ * dropped on tiny grids where the per-cell budget alone is tight. */
+#define OUT_FRAME_OVERHEAD (64 + OUT_TITLE_BYTES)
 
 /* Pointer shape names in wire-index order; mirrors POINTER_SHAPES in
  * pointer-shape.ts. */
@@ -119,7 +123,7 @@ static void report_combining_exceeded(struct Clayterm *ct) {
   if (frame->combining_exceeded)
     return;
   frame->combining_exceeded = true;
-  if (frame->error_count >= FRAME_MAX_ERRORS)
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
     return;
   static const char msg[] =
       "cell exceeds combining-mark limit of " CLAYTERM_STR(
@@ -903,7 +907,7 @@ int clayterm_size(int w, int h, int runlist_capacity) {
 
 static void clay_error(Clay_ErrorData err) {
   struct Clayterm *ct = (struct Clayterm *)err.userData;
-  if (ct->frames.current->error_count < FRAME_MAX_ERRORS) {
+  if (ct->frames.current->error_count < FRAME_MAX_RENDER_ERRORS) {
     ct->frames.current->errors[ct->frames.current->error_count++] = err;
   }
 }
@@ -916,7 +920,7 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
   if (frame->clip_depth_exceeded)
     return;
   frame->clip_depth_exceeded = true;
-  if (frame->error_count >= FRAME_MAX_ERRORS)
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
     return;
   static const char msg[] =
       "clip nesting exceeds tracked depth limit of " CLAYTERM_STR(
@@ -924,6 +928,22 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
                                 "tracked region";
   frame->errors[frame->error_count++] = (Clay_ErrorData){
       .errorType = (Clay_ErrorType)CLAYTERM_ERR_CLIP_DEPTH_EXCEEDED,
+      .errorText = {.isStaticallyAllocated = true,
+                    .length = (int32_t)(sizeof(msg) - 1),
+                    .chars = msg},
+      .userData = ct,
+  };
+}
+
+/* Surface a TITLE_TOO_LONG error (renderer-spec 7.12). */
+static void report_title_too_long(struct Clayterm *ct) {
+  Frame *frame = ct->frames.current;
+  if (frame->error_count >= FRAME_MAX_ERRORS)
+    return;
+  static const char msg[] = "window title exceeds cap of " CLAYTERM_STR(
+      FRAME_TITLE_MAX) " bytes; truncated at the last whole code point";
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)CLAYTERM_ERR_TITLE_TOO_LONG,
       .errorText = {.isStaticallyAllocated = true,
                     .length = (int32_t)(sizeof(msg) - 1),
                     .chars = msg},
@@ -1559,6 +1579,31 @@ static void draw_current_frame(struct Clayterm *ct,
   }
 }
 
+/* renderer-spec 7.12 */
+static void write_title(struct Clayterm *ct, Buffer *out) {
+  Frame *frame = ct->frames.current;
+  const Frame *previous = ct->frames.previous;
+  int len = frame->title_len;
+  if (len == previous->title_len) {
+    int i = 0;
+    while (i < len && frame->title[i] == previous->title[i])
+      i++;
+    if (i == len)
+      return;
+  }
+  if (len == 0) {
+    buf_str(out, "\x1b[23;2t");
+  } else {
+    if (previous->title_len == 0)
+      buf_str(out, "\x1b[22;2t");
+    buf_str(out, "\x1b]2;");
+    buf_put(out, frame->title, len);
+    buf_str(out, "\x1b\\");
+    if (frame->title_truncated)
+      report_title_too_long(ct);
+  }
+}
+
 static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
@@ -1582,6 +1627,8 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
     buf_str(out, POINTER_SHAPES[frame->pointer_shape]);
     buf_str(out, "\x1b\\");
   }
+
+  write_title(ct, out);
 }
 
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
@@ -1608,6 +1655,34 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
   frame_context_swap_frames(&ct->frames);
 
   return CLAYTERM_REDUCE_OK;
+}
+
+void title_reset(struct Clayterm *ct) {
+  ct->frames.current->title_len = 0;
+  ct->frames.current->title_truncated = false;
+}
+
+int title_append(struct Clayterm *ct, const char *s, int len) {
+  Frame *frame = ct->frames.current;
+  if (frame->title_truncated)
+    return 0;
+  for (int i = 0; i < len;) {
+    unsigned char c = (unsigned char)s[i];
+    int n = utf8_len((char)c);
+    /* C0, DEL, and C1 (U+0080..U+009F, encoded C2 80..C2 9F). */
+    bool control =
+        c < 0x20 || c == 0x7f || (c == 0xc2 && (unsigned char)s[i + 1] <= 0x9f);
+    if (!control) {
+      if (frame->title_len + n > FRAME_TITLE_MAX) {
+        frame->title_truncated = true;
+        return 0;
+      }
+      memcpy(frame->title + frame->title_len, s + i, n);
+      frame->title_len += n;
+    }
+    i += n;
+  }
+  return 1;
 }
 
 char *output(struct Clayterm *ct) { return ct->frames.output.data; }
