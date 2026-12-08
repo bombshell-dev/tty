@@ -7,6 +7,7 @@ import {
   POINTER_UP,
 } from "./term-native.ts";
 import type { InputEvent } from "./input.ts";
+import { resolveTitle, titleTransition } from "./window-title.ts";
 import type { Capabilities, Rgb, TerminalInfo } from "./terminfo.ts";
 
 export type { BoundingBox };
@@ -106,6 +107,8 @@ export interface RenderOptions {
     down: boolean;
   };
   deltaTime?: number;
+  /** Window title (renderer-spec §7.12). Absent or empty shows the terminal's own. */
+  title?: string;
 }
 
 export type PointerEvent =
@@ -200,6 +203,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
   let lastRenderAt: number | undefined;
   let wasAnimating = false;
   let currentInfo: RenderInfo | undefined;
+  let title = "";
 
   return {
     get capabilities(): RuntimeCapabilities {
@@ -243,6 +247,16 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         native.output(native.statePtr),
         native.length(native.statePtr),
       );
+
+      let nextTitle = resolveTitle(options?.title);
+      if (nextTitle !== title) {
+        let sequence = titleTransition(title, nextTitle);
+        let joined = new Uint8Array(output.length + sequence.length);
+        joined.set(output);
+        joined.set(sequence, output.length);
+        output = joined;
+        title = nextTitle;
+      }
 
       let current = new Set(
         options?.pointer ? native.getPointerOverIds() : [],
