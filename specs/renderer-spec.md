@@ -287,11 +287,10 @@ The render transaction produces ANSI bytes as a `Uint8Array`. These bytes:
 The output reflects the complete visual state of the frame. The caller SHOULD
 write the output to the terminal without modification.
 
-The output `Uint8Array` is a view over renderer-owned memory, or a copy of it
-when the render appends a title sequence (§7.12). It is valid until the next
-`render()` or `update()` call on the same Term instance, at which point the
-buffer may be reused or detached (§7.7). Callers who need to retain the output
-beyond that point MUST copy it.
+The output `Uint8Array` is a view over renderer-owned memory. It is valid until
+the next `render()` or `update()` call on the same Term instance, at which point
+the buffer may be reused or detached (§7.7). Callers who need to retain the
+output beyond that point MUST copy it.
 
 ### 7.4 Lifecycle
 
@@ -586,6 +585,14 @@ The property does not affect layout or cell output.
 end the OSC string early and inject other sequences. A render resolves no title
 when `title` is absent or its cleaned value is empty, and otherwise resolves the
 cleaned value. With no title, the terminal shows its own title.
+
+**Length cap.** A resolved title holds at most 4096 bytes of UTF-8. When the
+cleaned value is longer, the renderer truncates it to the longest prefix of
+whole code points that fits in 4096 bytes, and the truncated value is the
+resolved title. A render that appends `ESC ] 2 ; <title> ST` with a truncated
+title MUST report a `"TITLE_TOO_LONG"` error (§12.3). A render that emits no
+title sequence MUST NOT report it, so an unchanged long title reports once, on
+the render that first emits it.
 
 **Output.** The Term tracks the title it last emitted, starting at no title.
 Each render compares its resolved title with the recorded title:
@@ -1438,8 +1445,8 @@ The `errors` field contains any errors reported by the Clay layout engine during
 the most recent `render()` call. Each error is a `ClayError` object with:
 
 - `type`: a string identifying the error category. The following types are
-  defined. Most mirror Clay's error taxonomy; `"CLIP_DEPTH_EXCEEDED"` and
-  `"COMBINING_MARKS_EXCEEDED"` are Clayterm-specific.
+  defined. Most mirror Clay's error taxonomy; `"CLIP_DEPTH_EXCEEDED"`,
+  `"COMBINING_MARKS_EXCEEDED"`, and `"TITLE_TOO_LONG"` are Clayterm-specific.
   - `"TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED"`
   - `"ARENA_CAPACITY_EXCEEDED"`
   - `"ELEMENTS_CAPACITY_EXCEEDED"`
@@ -1456,6 +1463,9 @@ the most recent `render()` call. Each error is a `ClayError` object with:
     single cell than the cell can store. The excess marks are truncated (see
     §13, Cell representation). Reported at most once per frame, on the first
     truncation. The `message` SHOULD identify the per-cell limit.
+  - `"TITLE_TOO_LONG"` — A render emitted a window title truncated to the
+    renderer's length cap (see §7.12). Reported only by renders that emit a
+    title sequence. The `message` SHOULD identify the cap.
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
