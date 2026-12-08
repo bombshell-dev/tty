@@ -47,15 +47,6 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
-  /* Window title (renderer-spec §7.12). Each render starts the next title
-   * with title_reset() and fills it with title_append(); reduce() emits it.
-   * title holds the one last emitted. Lengths are bytes and 0 means no title.
-   * Retained across resize updates. */
-  char title_next[CLAYTERM_TITLE_MAX];
-  int title_next_len;
-  bool title_next_truncated;
-  char title[CLAYTERM_TITLE_MAX];
-  int title_len;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -63,7 +54,7 @@ struct Clayterm {
 #define OUT_BYTES_PER_CELL 128
 
 /* The longest title sequence: push (CSI 22;2t), then OSC 2 ; title ST. */
-#define OUT_TITLE_BYTES (7 + 4 + CLAYTERM_TITLE_MAX + 2)
+#define OUT_TITLE_BYTES (7 + 4 + FRAME_TITLE_MAX + 2)
 
 /* Fixed per-frame slack on top of the per-cell budget, for output emitted
  * once per frame rather than per cell: the BSU/ESU synchronized-output pair,
@@ -953,7 +944,7 @@ static void report_title_too_long(struct Clayterm *ct) {
   if (frame->error_count > FRAME_MAX_ERRORS)
     return;
   static const char msg[] = "window title exceeds cap of " CLAYTERM_STR(
-      CLAYTERM_TITLE_MAX) " bytes; truncated at the last whole code point";
+      FRAME_TITLE_MAX) " bytes; truncated at the last whole code point";
   frame->errors[frame->error_count++] = (Clay_ErrorData){
       .errorType = (Clay_ErrorType)CLAYTERM_ERR_TITLE_TOO_LONG,
       .errorText = {.isStaticallyAllocated = true,
@@ -1595,10 +1586,12 @@ static void draw_current_frame(struct Clayterm *ct,
  * (renderer-spec 7.12): push and set on the first title, set on a change, pop
  * on the return to no title. */
 static void write_title(struct Clayterm *ct, Buffer *out) {
-  int len = ct->title_next_len;
-  if (len == ct->title_len) {
+  Frame *frame = ct->frames.current;
+  const Frame *previous = ct->frames.previous;
+  int len = frame->title_len;
+  if (len == previous->title_len) {
     int i = 0;
-    while (i < len && ct->title_next[i] == ct->title[i])
+    while (i < len && frame->title[i] == previous->title[i])
       i++;
     if (i == len)
       return;
@@ -1606,16 +1599,14 @@ static void write_title(struct Clayterm *ct, Buffer *out) {
   if (len == 0) {
     buf_str(out, "\x1b[23;2t");
   } else {
-    if (ct->title_len == 0)
+    if (previous->title_len == 0)
       buf_str(out, "\x1b[22;2t");
     buf_str(out, "\x1b]2;");
-    buf_put(out, ct->title_next, len);
+    buf_put(out, frame->title, len);
     buf_str(out, "\x1b\\");
-    if (ct->title_next_truncated)
+    if (frame->title_truncated)
       report_title_too_long(ct);
   }
-  memcpy(ct->title, ct->title_next, len);
-  ct->title_len = len;
 }
 
 static void write_current_frame(struct Clayterm *ct, int mode, int row) {
@@ -1672,12 +1663,13 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
 }
 
 void title_reset(struct Clayterm *ct) {
-  ct->title_next_len = 0;
-  ct->title_next_truncated = false;
+  ct->frames.current->title_len = 0;
+  ct->frames.current->title_truncated = false;
 }
 
 int title_append(struct Clayterm *ct, const char *s, int len) {
-  if (ct->title_next_truncated)
+  Frame *frame = ct->frames.current;
+  if (frame->title_truncated)
     return 0;
   for (int i = 0; i < len;) {
     unsigned char c = (unsigned char)s[i];
@@ -1686,12 +1678,12 @@ int title_append(struct Clayterm *ct, const char *s, int len) {
     bool control =
         c < 0x20 || c == 0x7f || (c == 0xc2 && (unsigned char)s[i + 1] <= 0x9f);
     if (!control) {
-      if (ct->title_next_len + n > CLAYTERM_TITLE_MAX) {
-        ct->title_next_truncated = true;
+      if (frame->title_len + n > FRAME_TITLE_MAX) {
+        frame->title_truncated = true;
         return 0;
       }
-      memcpy(ct->title_next + ct->title_next_len, s + i, n);
-      ct->title_next_len += n;
+      memcpy(frame->title + frame->title_len, s + i, n);
+      frame->title_len += n;
     }
     i += n;
   }

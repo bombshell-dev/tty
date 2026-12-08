@@ -13,6 +13,9 @@
 #define FRAME_ELEMENT_CAPACITY 8192
 #define FRAME_MAX_ERRORS 32
 
+/* Byte cap on a resolved window title (renderer-spec 7.12). */
+#define FRAME_TITLE_MAX 4096
+
 /* Clip nesting beyond this clamps to the deepest tracked rectangle. */
 #define FRAME_CLIP_STACK_MAX 16
 
@@ -189,6 +192,12 @@ typedef struct {
    * Initially 0; inherited when no cursor control is emitted. This tracks
    * renderer output, not the terminal's initial cursor visibility. */
   bool cursor_visible;
+
+  /* Window title (renderer-spec 7.12) in bytes; 0 is no title. Filled before
+   * the render by title_reset() and title_append(). */
+  char title[FRAME_TITLE_MAX];
+  int title_len;
+  bool title_truncated;
 
   /* Clipping state while walking this frame's drawing commands. */
   struct {
