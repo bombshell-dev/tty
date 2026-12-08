@@ -88,6 +88,12 @@ export interface Native {
    * (renderer-spec 8.5). Held across frames and resize updates.
    */
   setTheme(theme: RenderTheme): void;
+  /**
+   * Send the next render's window title (renderer-spec 7.12). Call before
+   * packing ops: it streams through the transfer buffer, and native code
+   * cleans and caps it as it arrives.
+   */
+  setTitle(title: string): void;
   reduce(
     ct: number,
     buf: number,
@@ -165,6 +171,7 @@ export async function createTermNative(
       py: number,
       pointer: number,
     ): number;
+    title_append(ct: number, s: number, len: number): number;
     output(ct: number): number;
     length(ct: number): number;
     set_capabilities(ct: number, caps: number, colors: number): void;
@@ -252,6 +259,18 @@ export async function createTermNative(
         themeWord(theme.foreground),
         themeWord(theme.background),
       );
+    },
+    setTitle(title: string): void {
+      if (transfer.buffer !== memory.buffer || transfer.byteOffset !== opsBuf) {
+        transfer = new Uint8Array(memory.buffer, opsBuf, transferBytes);
+        view = new DataView(memory.buffer);
+      }
+      // encodeInto never splits a code point, so each chunk ends on one.
+      for (let rest = title; rest.length > 0;) {
+        let { read, written } = encoder.encodeInto(rest, transfer);
+        if (!ct.title_append(statePtr!, opsBuf, written)) return;
+        rest = rest.slice(read);
+      }
     },
     reduce(ptr, buf, len, mode, row, deltaTime, px, py, pointer): void {
       let status = ct.reduce(

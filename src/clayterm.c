@@ -28,6 +28,7 @@
  * Mirrored by ERROR_TYPES in term.ts. */
 #define CLAYTERM_ERR_CLIP_DEPTH_EXCEEDED 9
 #define CLAYTERM_ERR_COMBINING_MARKS_EXCEEDED 10
+#define CLAYTERM_ERR_TITLE_TOO_LONG 11
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -46,17 +47,28 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
+  /* Window title (renderer-spec §7.12). title_append() fills the next title,
+   * reduce() consumes it; title holds the one last emitted. Lengths are bytes
+   * and 0 means no title. Retained across resize updates. */
+  char title_next[CLAYTERM_TITLE_MAX];
+  int title_next_len;
+  bool title_next_truncated;
+  char title[CLAYTERM_TITLE_MAX];
+  int title_len;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
  * to 4 (base SMP char) + 8×4 (combining marks) = 36 bytes of cluster text. */
 #define OUT_BYTES_PER_CELL 128
 
+/* The longest title sequence: push (CSI 22;2t), then OSC 2 ; title ST. */
+#define OUT_TITLE_BYTES (7 + 4 + CLAYTERM_TITLE_MAX + 2)
+
 /* Fixed per-frame slack on top of the per-cell budget, for output emitted
- * once per frame rather than per cell: the BSU/ESU synchronized-output pair
- * and one OSC 22 pointer shape. Keeps them from being dropped on tiny grids
- * where the per-cell budget alone is tight. */
-#define OUT_FRAME_OVERHEAD 64
+ * once per frame rather than per cell: the BSU/ESU synchronized-output pair,
+ * one OSC 22 pointer shape, and one title sequence. Keeps them from being
+ * dropped on tiny grids where the per-cell budget alone is tight. */
+#define OUT_FRAME_OVERHEAD (64 + OUT_TITLE_BYTES)
 
 /* Pointer shape names in wire-index order; mirrors POINTER_SHAPES in
  * pointer-shape.ts. */
@@ -931,6 +943,23 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
   };
 }
 
+/* Surface a TITLE_TOO_LONG error on the render that emits a truncated title
+ * (renderer-spec 7.12). */
+static void report_title_too_long(struct Clayterm *ct) {
+  Frame *frame = ct->frames.current;
+  if (frame->error_count >= FRAME_MAX_ERRORS)
+    return;
+  static const char msg[] = "window title exceeds cap of " CLAYTERM_STR(
+      CLAYTERM_TITLE_MAX) " bytes; truncated at the last whole code point";
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)CLAYTERM_ERR_TITLE_TOO_LONG,
+      .errorText = {.isStaticallyAllocated = true,
+                    .length = (int32_t)(sizeof(msg) - 1),
+                    .chars = msg},
+      .userData = ct,
+  };
+}
+
 int error_count(struct Clayterm *ct) {
   return ct->frames.previous->error_count;
 }
@@ -1559,6 +1588,33 @@ static void draw_current_frame(struct Clayterm *ct,
   }
 }
 
+/* Emit the title transition from the last emitted title to the next one
+ * (renderer-spec 7.12): push and set on the first title, set on a change, pop
+ * on the return to no title. */
+static void write_title(struct Clayterm *ct, Buffer *out) {
+  int len = ct->title_next_len;
+  if (len == ct->title_len) {
+    int i = 0;
+    while (i < len && ct->title_next[i] == ct->title[i])
+      i++;
+    if (i == len)
+      return;
+  }
+  if (len == 0) {
+    buf_str(out, "\x1b[23;2t");
+  } else {
+    if (ct->title_len == 0)
+      buf_str(out, "\x1b[22;2t");
+    buf_str(out, "\x1b]2;");
+    buf_put(out, ct->title_next, len);
+    buf_str(out, "\x1b\\");
+    if (ct->title_next_truncated)
+      report_title_too_long(ct);
+  }
+  memcpy(ct->title, ct->title_next, len);
+  ct->title_len = len;
+}
+
 static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
@@ -1582,6 +1638,8 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
     buf_str(out, POINTER_SHAPES[frame->pointer_shape]);
     buf_str(out, "\x1b\\");
   }
+
+  write_title(ct, out);
 }
 
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
@@ -1589,25 +1647,49 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
 
   // set up the current frame's runlist
   int status = prepare_current_frame(ct, buf, len);
-  if (status != CLAYTERM_REDUCE_OK)
-    return status;
+  if (status == CLAYTERM_REDUCE_OK) {
+    // run directives to receive render commands
+    Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
 
-  // run directives to receive render commands
-  Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
+    // compute final book keeping
+    commit_current_frame(ct, px, py, pointer);
 
-  // compute final book keeping
-  commit_current_frame(ct, px, py, pointer);
+    // draw the cells for this frame
+    draw_current_frame(ct, commands);
 
-  // draw the cells for this frame
-  draw_current_frame(ct, commands);
+    // perform diff and copy any changes to output buffer
+    write_current_frame(ct, mode, row);
 
-  // perform diff and copy any changes to output buffer
-  write_current_frame(ct, mode, row);
+    // render complete, current becomes previous
+    frame_context_swap_frames(&ct->frames);
+  }
 
-  // render complete, current becomes previous
-  frame_context_swap_frames(&ct->frames);
+  // The appended title belongs to this render whether or not it completed.
+  ct->title_next_len = 0;
+  ct->title_next_truncated = false;
+  return status;
+}
 
-  return CLAYTERM_REDUCE_OK;
+int title_append(struct Clayterm *ct, const char *s, int len) {
+  if (ct->title_next_truncated)
+    return 0;
+  for (int i = 0; i < len;) {
+    unsigned char c = (unsigned char)s[i];
+    int n = utf8_len((char)c);
+    /* C0, DEL, and C1 (U+0080..U+009F, encoded C2 80..C2 9F). */
+    bool control =
+        c < 0x20 || c == 0x7f || (c == 0xc2 && (unsigned char)s[i + 1] <= 0x9f);
+    if (!control) {
+      if (ct->title_next_len + n > CLAYTERM_TITLE_MAX) {
+        ct->title_next_truncated = true;
+        return 0;
+      }
+      memcpy(ct->title_next + ct->title_next_len, s + i, n);
+      ct->title_next_len += n;
+    }
+    i += n;
+  }
+  return 1;
 }
 
 char *output(struct Clayterm *ct) { return ct->frames.output.data; }

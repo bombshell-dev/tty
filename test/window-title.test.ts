@@ -173,6 +173,87 @@ describe("window title", () => {
     });
   });
 
+  describe("length cap", () => {
+    const CAP = 4096;
+    const errorTypes = (errors: { type: string }[]) =>
+      errors.map((e) => e.type);
+
+    it("truncates to the cap and reports TITLE_TOO_LONG", () => {
+      let result = term.render(layout(), { title: "a".repeat(CAP + 10) });
+
+      expect(titles(result.output)).toEqual([PUSH, osc2("a".repeat(CAP))]);
+      expect(errorTypes(result.errors)).toEqual(["TITLE_TOO_LONG"]);
+    });
+
+    it("keeps a title of exactly the cap without an error", () => {
+      let result = term.render(layout(), { title: "a".repeat(CAP) });
+
+      expect(titles(result.output)).toEqual([PUSH, osc2("a".repeat(CAP))]);
+      expect(result.errors).toEqual([]);
+    });
+
+    it("cuts at the last whole code point that fits", () => {
+      let two = term.render(layout(), { title: "a".repeat(CAP - 1) + "é" });
+      expect(titles(two.output)).toEqual([PUSH, osc2("a".repeat(CAP - 1))]);
+
+      let four = term.render(layout(), { title: "b".repeat(CAP - 2) + "🌍" });
+      expect(titles(four.output)).toEqual([osc2("b".repeat(CAP - 2))]);
+      expect(errorTypes(four.errors)).toEqual(["TITLE_TOO_LONG"]);
+    });
+
+    it("measures the cleaned title", () => {
+      let leading = term.render(layout(), {
+        title: "\x07".repeat(100) + "a".repeat(CAP),
+      });
+      expect(titles(leading.output)).toEqual([PUSH, osc2("a".repeat(CAP))]);
+      expect(leading.errors).toEqual([]);
+
+      let trailing = term.render(layout(), {
+        title: "b".repeat(CAP) + "\x9b".repeat(10),
+      });
+      expect(titles(trailing.output)).toEqual([osc2("b".repeat(CAP))]);
+      expect(trailing.errors).toEqual([]);
+    });
+
+    it("reports only on the render that emits the truncated title", () => {
+      let title = "a".repeat(CAP + 1);
+      term.render(layout(), { title });
+      let again = term.render(layout(), { title });
+
+      expect(titles(again.output)).toEqual([]);
+      expect(again.errors).toEqual([]);
+    });
+
+    it("treats titles that differ only past the cap as the same", () => {
+      term.render(layout(), { title: "a".repeat(CAP) + "x" });
+      let other = term.render(layout(), { title: "a".repeat(CAP) + "y" });
+
+      expect(titles(other.output)).toEqual([]);
+      expect(other.errors).toEqual([]);
+    });
+
+    it("accepts titles larger than the transfer buffer", () => {
+      let big = 2 * 1024 * 1024;
+      let controls = term.render(layout(), {
+        title: "\x07".repeat(big) + "b",
+      });
+      expect(titles(controls.output)).toEqual([PUSH, osc2("b")]);
+      expect(controls.errors).toEqual([]);
+
+      let text = term.render(layout(), { title: "c".repeat(big) });
+      expect(titles(text.output)).toEqual([osc2("c".repeat(CAP))]);
+      expect(errorTypes(text.errors)).toEqual(["TITLE_TOO_LONG"]);
+    });
+
+    it("fits a capped title in the output of a one-cell grid", async () => {
+      let tiny = await createTerm({ width: 1, height: 1 });
+      let ops: Op[] = [open("root", { layout: {} }), close()];
+      let output = tiny.render(ops, { title: "a".repeat(CAP) }).output;
+
+      expect(titles(output)).toEqual([PUSH, osc2("a".repeat(CAP))]);
+    });
+  });
+
   describe("updates", () => {
     it("keeps the recorded title across resize", () => {
       term.render(layout(), { title: "app" });

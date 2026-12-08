@@ -43,6 +43,9 @@ struct Clayterm;
 /* Theme words for set_theme(): THEME_KNOWN | 0xRRGGBB, or 0 when unprobed. */
 #define CLAYTERM_THEME_KNOWN 0x01000000u
 
+/* Byte cap on a resolved window title (renderer-spec 7.12). */
+#define CLAYTERM_TITLE_MAX 4096
+
 #define CLAYTERM_REDUCE_OK 0
 #define CLAYTERM_REDUCE_CAPACITY 1
 #define CLAYTERM_REDUCE_INVALID 2
@@ -55,6 +58,10 @@ void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
+/* Append UTF-8 to the next render's title, dropping controls and keeping
+ * whole code points within CLAYTERM_TITLE_MAX. Returns 0 once the title is
+ * full, so the host can stop sending. */
+int title_append(struct Clayterm *ct, const char *s, int len);
 char *output(struct Clayterm *ct);
 int length(struct Clayterm *ct);
 uint32_t animating(struct Clayterm *ct);
