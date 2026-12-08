@@ -12,6 +12,10 @@ const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 const trim = (s: string) => s.split("\n").map((l) => l.trimEnd()).join("\n");
 
+const CAP = 4096;
+
+const errorTypes = (errors: { type: string }[]) => errors.map((e) => e.type);
+
 function titles(bytes: Uint8Array): string[] {
   return decode(bytes).match(/\x1b\[2[23];2t|\x1b\]2;[^\x1b]*\x1b\\/g) ?? [];
 }
@@ -174,10 +178,6 @@ describe("window title", () => {
   });
 
   describe("length cap", () => {
-    const CAP = 4096;
-    const errorTypes = (errors: { type: string }[]) =>
-      errors.map((e) => e.type);
-
     it("truncates to the cap and reports TITLE_TOO_LONG", () => {
       let result = term.render(layout(), { title: "a".repeat(CAP + 10) });
 
