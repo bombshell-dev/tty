@@ -580,6 +580,10 @@ an element when its cell is covered.
 The render options MAY carry a `title` string naming the terminal window title.
 The property does not affect layout or cell output.
 
+Each Term uses at most one entry on the terminal's title stack. It pushes that
+entry when a title first appears and pops it when the title goes away, so the
+stack returns to its prior depth whenever the Term shows no title.
+
 **Cleaned title.** The renderer removes C0 controls (U+0000–U+001F), DEL
 (U+007F), and C1 controls (U+0080–U+009F) from `title`. These characters could
 end the OSC string early and inject other sequences. A render resolves no title
@@ -605,10 +609,6 @@ Each render compares its resolved title with the recorded title:
 - From a title to no title, the render MUST append `CSI 23 ; 2 t` to `output`
   and record no title. The pop restores the title the push saved.
 - Otherwise the render MUST NOT emit a title sequence.
-
-The Term holds at most one title stack entry at a time and pops only an entry it
-pushed, so the title stack returns to its prior depth whenever the resolved
-title returns to no title.
 
 A title sequence follows the frame's cell bytes and any pointer shape sequence
 (§7.10), outside the synchronized-output wrap (§7.9). Resolution and output are
