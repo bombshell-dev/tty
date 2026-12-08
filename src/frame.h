@@ -11,7 +11,10 @@
 #include "cell.h"
 
 #define FRAME_ELEMENT_CAPACITY 8192
-#define FRAME_MAX_ERRORS 32
+/* Errors one render can report: up to FRAME_MAX_RENDER_ERRORS, then one
+ * TITLE_TOO_LONG, which comes last. */
+#define FRAME_MAX_RENDER_ERRORS 32
+#define FRAME_MAX_ERRORS (FRAME_MAX_RENDER_ERRORS + 1)
 
 /* Byte cap on a resolved window title (renderer-spec 7.12). */
 #define FRAME_TITLE_MAX 4096
@@ -153,11 +156,10 @@ typedef struct {
    * markers so this buffer can serve as the next render's diff baseline. */
   Cell *cells;
 
-  /* Clay and renderer errors collected during this render. The slot past
-   * FRAME_MAX_ERRORS is reserved for TITLE_TOO_LONG (renderer-spec 7.12). */
-  Clay_ErrorData errors[FRAME_MAX_ERRORS + 1];
+  /* Clay and renderer errors collected during this render. */
+  Clay_ErrorData errors[FRAME_MAX_ERRORS];
 
-  /* Number of populated errors: at most FRAME_MAX_ERRORS, plus the title. */
+  /* Number of populated errors. */
   uint8_t error_count;
 
   /* Whether element-index capacity overflow has been reported this render. */

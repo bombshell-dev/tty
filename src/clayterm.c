@@ -123,7 +123,7 @@ static void report_combining_exceeded(struct Clayterm *ct) {
   if (frame->combining_exceeded)
     return;
   frame->combining_exceeded = true;
-  if (frame->error_count >= FRAME_MAX_ERRORS)
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
     return;
   static const char msg[] =
       "cell exceeds combining-mark limit of " CLAYTERM_STR(
@@ -907,7 +907,7 @@ int clayterm_size(int w, int h, int runlist_capacity) {
 
 static void clay_error(Clay_ErrorData err) {
   struct Clayterm *ct = (struct Clayterm *)err.userData;
-  if (ct->frames.current->error_count < FRAME_MAX_ERRORS) {
+  if (ct->frames.current->error_count < FRAME_MAX_RENDER_ERRORS) {
     ct->frames.current->errors[ct->frames.current->error_count++] = err;
   }
 }
@@ -920,7 +920,7 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
   if (frame->clip_depth_exceeded)
     return;
   frame->clip_depth_exceeded = true;
-  if (frame->error_count >= FRAME_MAX_ERRORS)
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
     return;
   static const char msg[] =
       "clip nesting exceeds tracked depth limit of " CLAYTERM_STR(
@@ -936,12 +936,10 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
 }
 
 /* Surface a TITLE_TOO_LONG error on the render that emits a truncated title
- * (renderer-spec 7.12). It is reported last, at most once per frame, into the
- * slot frame.h reserves past FRAME_MAX_ERRORS, so a full list cannot drop it.
- */
+ * (renderer-spec 7.12). */
 static void report_title_too_long(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
-  if (frame->error_count > FRAME_MAX_ERRORS)
+  if (frame->error_count >= FRAME_MAX_ERRORS)
     return;
   static const char msg[] = "window title exceeds cap of " CLAYTERM_STR(
       FRAME_TITLE_MAX) " bytes; truncated at the last whole code point";
