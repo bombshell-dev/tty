@@ -89,10 +89,8 @@ export interface Native {
    */
   setTheme(theme: RenderTheme): void;
   /**
-   * Send the next render's window title (renderer-spec 7.12), or none. Call
-   * once per render, before packing ops: it replaces whatever an earlier
-   * render left, then streams through the transfer buffer, and native code
-   * cleans and caps it as it arrives.
+   * Set the next render's window title (renderer-spec 7.12). Call once per
+   * render, before packing ops.
    */
   setTitle(title: string | undefined): void;
   reduce(

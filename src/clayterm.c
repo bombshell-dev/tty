@@ -935,8 +935,7 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
   };
 }
 
-/* Surface a TITLE_TOO_LONG error on the render that emits a truncated title
- * (renderer-spec 7.12). */
+/* Surface a TITLE_TOO_LONG error (renderer-spec 7.12). */
 static void report_title_too_long(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
   if (frame->error_count >= FRAME_MAX_ERRORS)
@@ -1580,9 +1579,7 @@ static void draw_current_frame(struct Clayterm *ct,
   }
 }
 
-/* Emit the title transition from the last emitted title to the next one
- * (renderer-spec 7.12): push and set on the first title, set on a change, pop
- * on the return to no title. */
+/* renderer-spec 7.12 */
 static void write_title(struct Clayterm *ct, Buffer *out) {
   Frame *frame = ct->frames.current;
   const Frame *previous = ct->frames.previous;

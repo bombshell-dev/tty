@@ -11,8 +11,7 @@
 #include "cell.h"
 
 #define FRAME_ELEMENT_CAPACITY 8192
-/* Errors one render can report: up to FRAME_MAX_RENDER_ERRORS, then one
- * TITLE_TOO_LONG, which comes last. */
+/* The slot past FRAME_MAX_RENDER_ERRORS is for TITLE_TOO_LONG. */
 #define FRAME_MAX_RENDER_ERRORS 32
 #define FRAME_MAX_ERRORS (FRAME_MAX_RENDER_ERRORS + 1)
 
@@ -195,8 +194,7 @@ typedef struct {
    * renderer output, not the terminal's initial cursor visibility. */
   bool cursor_visible;
 
-  /* Window title (renderer-spec 7.12) in bytes; 0 is no title. Filled before
-   * the render by title_reset() and title_append(). */
+  /* Window title (renderer-spec 7.12); 0 bytes is no title. */
   char title[FRAME_TITLE_MAX];
   int title_len;
   bool title_truncated;
