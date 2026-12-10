@@ -216,6 +216,7 @@ const TextOp = Type.Object({
   fontId: Type.Optional(u8),
   wrap: Type.Optional(u8),
   attrs: Type.Optional(u8),
+  href: Type.Optional(Type.String()),
 });
 
 const Replay = Type.Object({

@@ -93,6 +93,18 @@ describe("validate", () => {
     expect(validate([{ directive: 0x03 }])).toBe(false);
   });
 
+  it("accepts a string href on text", () => {
+    expect(validate([text("docs", { href: "https://example.com" })])).toBe(
+      true,
+    );
+  });
+
+  it("rejects a non-string href on text", () => {
+    expect(validate([text("docs", { href: 42 as unknown as string })])).toBe(
+      false,
+    );
+  });
+
   it("rejects invalid transition properties", () => {
     expect(validate([
       open("x", {

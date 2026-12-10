@@ -210,8 +210,12 @@ export async function createTermNative(
   // Native storage keeps both frames' runlists and metadata before the cells,
   // output buffer, and Clay arena rebuilt on resize. The transfer buffer comes
   // last and may move; native execution borrows strings from the retained
-  // runlist, never from this transfer/query workspace. Memory keeps its
-  // high-water mark when the viewport shrinks (renderer-spec 7.7).
+  // runlist, never from this transfer/query workspace. Memory above the
+  // transfer buffer belongs to the renderer: reduce() moves a frame's output
+  // there, growing memory itself, when the output outgrows the fixed output
+  // buffer. That region is rebuilt by every render that needs it, so a later
+  // layout may reuse it. Memory keeps its high-water mark when the viewport
+  // shrinks (renderer-spec 7.7).
   function layout(lw: number, lh: number): void {
     let heap = ct.__heap_base.value as number;
     let size = ct.clayterm_size(lw, lh, transferBytes);
@@ -289,6 +293,11 @@ export async function createTermNative(
       if (status === 1) {
         throw new RangeError(
           "Frame exceeds retained runlist capacity; render a smaller visible slice or reduce frame content.",
+        );
+      }
+      if (status === 3) {
+        throw new RangeError(
+          "Renderer could not grow memory to hold the frame output.",
         );
       }
       if (status !== 0) {

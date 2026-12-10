@@ -15,6 +15,10 @@ typedef struct {
   uint32_t bg; /* 0xAARRGGBB — upper byte: attribute flags */
   uint32_t combining[CELL_MAX_COMBINING]; /* zero-terminated combining-mark
                                              codepoints */
+  /* Hyperlink target (renderer-spec 7.13): word index of the href's length
+   * word in the owning frame's runlist, or 0 for no link. Compared by target
+   * bytes, never by index, because each frame has its own runlist. */
+  uint32_t link;
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */
@@ -35,6 +39,8 @@ typedef struct {
 #define COLOR_MASK 0x00FFFFFF
 
 void cells_fill(Cell *buf, int w, int h, uint32_t ch, uint32_t fg, uint32_t bg);
+/* Compares glyph, colors, and combining marks. Links are compared by the
+ * renderer, which owns the runlists they index. */
 int cell_cmp(Cell *a, Cell *b);
 
 #endif

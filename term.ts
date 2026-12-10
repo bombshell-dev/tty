@@ -134,6 +134,7 @@ const ERROR_TYPES = [
   "CLIP_DEPTH_EXCEEDED",
   "COMBINING_MARKS_EXCEEDED",
   "TITLE_TOO_LONG",
+  "INVALID_HREF",
 ] as const;
 
 export interface ClayError {
