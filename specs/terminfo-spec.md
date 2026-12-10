@@ -43,6 +43,12 @@ event stream.
   [Input Specification](input-spec.md) §6)
 - Caller-layer mode management (alt screen, mouse reporting, keyboard protocol
   modes) — capabilities inform these decisions but do not perform them
+- OSC 8 hyperlink detection. The
+  [OSC 8 specification](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
+  defines no detection mechanism, and terminals that do not implement the
+  sequence ignore it. The renderer emits it without a capability gate (see
+  [Renderer Specification](renderer-spec.md) §7.13), so no capability field,
+  event, or probe query covers it
 
 ---
 
@@ -654,18 +660,11 @@ continues to emit hardcoded ANSI; terminfo strings inform input parsing only.
 
 ## Open decisions
 
-1. **What detects OSC 8 hyperlinks?** The
-   [OSC 8 specification](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
-   states no detection mechanism exists and the sequence degrades gracefully on
-   unsupported terminals. Candidate sources: an extended user-capability
-   convention, terminal identity heuristics from DA2/XTVERSION (currently
-   unparsed), or treating OSC 8 as permanently ignore-safe.
-
-2. **Should per-shape pointer support be probed?** The kitty pointer shape
+1. **Should per-shape pointer support be probed?** The kitty pointer shape
    protocol's `?name,name,…` query reports support for individual shape names.
    v1 records protocol support only; a shape-vocabulary field would let the
    renderer pick portable shape names.
 
-3. **`colordepth` values beyond `"truecolor" | "256" | "16"`.** The three-tier
+2. **`colordepth` values beyond `"truecolor" | "256" | "16"`.** The three-tier
    union covers every value XTGETTCAP can produce. Extend it only if a new probe
    source can deliver finer granularity.

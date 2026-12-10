@@ -19,6 +19,7 @@ struct Clayterm;
 #define CLAYTERM_OP_TEXT 0x03
 #define CLAYTERM_OP_CLOSE_ELEMENT 0x04
 #define CLAYTERM_OP_REPLAY 0x05
+#define CLAYTERM_OP_LINKED_TEXT 0x06
 #define CLAYTERM_PROP_LAYOUT 0x01
 #define CLAYTERM_PROP_BG_COLOR 0x02
 #define CLAYTERM_PROP_CORNER_RADIUS 0x04
@@ -46,6 +47,9 @@ struct Clayterm;
 #define CLAYTERM_REDUCE_OK 0
 #define CLAYTERM_REDUCE_CAPACITY 1
 #define CLAYTERM_REDUCE_INVALID 2
+/* Memory could not grow to hold the frame's output; the frame is not
+ * committed. */
+#define CLAYTERM_REDUCE_MEMORY 3
 
 /* WASM exports */
 int clayterm_size(int w, int h, int runlist_capacity);
@@ -53,6 +57,10 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity);
 void clayterm_resize(struct Clayterm *ct, int w, int h);
 void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
+/* `buf` is the host's transfer buffer: runlist_capacity bytes, with `len`
+ * words of packed directives. Linear memory above it belongs to the renderer,
+ * which may grow memory there when a frame's output outgrows the fixed output
+ * storage; growing detaches the host's views of the memory. */
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
 /* Clear the next render's title. Call once per render, before title_append().

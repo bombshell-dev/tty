@@ -29,6 +29,7 @@
 #define CLAYTERM_ERR_CLIP_DEPTH_EXCEEDED 9
 #define CLAYTERM_ERR_COMBINING_MARKS_EXCEEDED 10
 #define CLAYTERM_ERR_TITLE_TOO_LONG 11
+#define CLAYTERM_ERR_INVALID_HREF 12
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -47,10 +48,16 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
+  /* Address just past the host's transfer buffer, set by each reduce().
+   * Linear memory from here up is the renderer's, for output that outgrows
+   * the fixed output storage (see output_grow). */
+  uint32_t spill;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
- * to 4 (base SMP char) + 8×4 (combining marks) = 36 bytes of cluster text. */
+ * to 4 (base SMP char) + 8×4 (combining marks) = 36 bytes of cluster text.
+ * OSC 8 link sequences are not part of this budget: a target has no size
+ * bound, so output that needs more grows the buffer (see output_grow). */
 #define OUT_BYTES_PER_CELL 128
 
 /* The longest title sequence: push (CSI 22;2t), then OSC 2 ; title ST. */
@@ -61,6 +68,8 @@ struct Clayterm {
  * one OSC 22 pointer shape, and one title sequence. Keeps them from being
  * dropped on tiny grids where the per-cell budget alone is tight. */
 #define OUT_FRAME_OVERHEAD (64 + OUT_TITLE_BYTES)
+
+#define WASM_PAGE_BYTES 65536u
 
 /* Pointer shape names in wire-index order; mirrors POINTER_SHAPES in
  * pointer-shape.ts. */
@@ -87,14 +96,63 @@ static void cursor_hover(Clay_ElementId id, Clay_PointerData pointer,
   frame->hover_shape = (uint8_t)(uintptr_t)shape;
 }
 
+/* ── Output growth ────────────────────────────────────────────────── */
+
+/* Buffer.grow for the frame output. The fixed output storage covers every
+ * frame without hyperlinks; a link target has no size bound and one frame
+ * can emit it many times, so a frame that needs more moves its bytes to the
+ * spill region above the transfer buffer and grows linear memory there. The
+ * region ends at the top of memory, so growing it never moves it again.
+ * Returns 0, leaving the buffer untouched, when memory cannot grow. */
+static int output_grow(Buffer *out, int needed) {
+  struct Clayterm *ct = (struct Clayterm *)out->owner;
+  uint64_t base = ct->spill;
+  if (base == 0)
+    return 0;
+  uint64_t want = (uint64_t)out->length + (uint64_t)needed;
+  /* Double so repeated growth stays linear overall; fall back to the exact
+   * need when memory cannot grow that far. Buffer lengths are ints. */
+  uint64_t target = 2 * (uint64_t)out->capacity;
+  if (target < want)
+    target = want;
+  for (;;) {
+    if (target > INT32_MAX)
+      target = INT32_MAX;
+    if (target < want)
+      return 0;
+    uint64_t pages = (base + target + WASM_PAGE_BYTES - 1) / WASM_PAGE_BYTES;
+    uint64_t have = __builtin_wasm_memory_size(0);
+    if (pages <= have)
+      break;
+    if (__builtin_wasm_memory_grow(0, (size_t)(pages - have)) != (size_t)-1)
+      break;
+    if (target == want)
+      return 0;
+    target = want;
+  }
+  uint64_t capacity =
+      (uint64_t)__builtin_wasm_memory_size(0) * WASM_PAGE_BYTES - base;
+  if (capacity > INT32_MAX)
+    capacity = INT32_MAX;
+  char *spill = (char *)(uintptr_t)base;
+  if (out->data != spill) {
+    memcpy(spill, out->data, (size_t)out->length);
+    out->data = spill;
+  }
+  out->capacity = (int)capacity;
+  return 1;
+}
+
 /* ── Cell buffer ops ──────────────────────────────────────────────── */
 
 static Cell *cell_at(struct Clayterm *ct, Cell *buf, int x, int y) {
   return &buf[y * ct->w + x];
 }
 
+/* Write one cell. `link` is the cell's hyperlink (see Cell.link), 0 for
+ * every writer but linked text, so any write replaces the link beneath it. */
 static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
-                   uint32_t bg) {
+                   uint32_t bg, uint32_t link) {
   Frame *frame = ct->frames.current;
   if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
     return 0;
@@ -114,6 +172,7 @@ static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
   }
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
     c->combining[i] = 0;
+  c->link = link;
   return 1;
 }
 
@@ -387,13 +446,52 @@ static void emit_ch(struct Clayterm *ct, int x, int y, int row, uint32_t ch) {
   buf_char(out, ch);
 }
 
+/* ── Hyperlinks (renderer-spec 7.13) ──────────────────────────────── */
+
+/* Whether two cell links name different targets. Each link indexes its own
+ * frame's runlist, so targets compare by their bytes. */
+static int link_differs(const uint32_t *a_runlist, uint32_t a,
+                        const uint32_t *b_runlist, uint32_t b) {
+  if (a == 0 || b == 0)
+    return a != b;
+  uint32_t n = a_runlist[a];
+  if (n != b_runlist[b])
+    return 1;
+  const char *pa = (const char *)&a_runlist[a + 1];
+  const char *pb = (const char *)&b_runlist[b + 1];
+  for (uint32_t i = 0; i < n; i++) {
+    if (pa[i] != pb[i])
+      return 1;
+  }
+  return 0;
+}
+
+/* Make `link` the hyperlink the output stream has open, so the terminal
+ * attaches it to the cells written next. 0 closes the open link. Emits
+ * nothing when that target is already open, which keeps one link open across
+ * cursor movement and across adjacent texts that share a target. */
+static void emit_link(struct Clayterm *ct, uint32_t link) {
+  Frame *frame = ct->frames.current;
+  Buffer *out = &frame->context->output;
+  const uint32_t *runlist = frame->runlist;
+  if (link == frame->emission.link ||
+      !link_differs(runlist, link, runlist, frame->emission.link))
+    return;
+  buf_str(out, "\x1b]8;;"); /* OSC 8, no parameters */
+  if (link)
+    buf_put(out, (const char *)&runlist[link + 1], (int)runlist[link]);
+  buf_str(out, "\x1b\\"); /* ST */
+  frame->emission.link = link;
+}
+
 /**
  * Diff the current frame's cells against the last frame and emit changed cells
  * using absolute CUP positioning (\x1b[row;colH). Unchanged cells are
  * skipped, making this efficient for subsequent frames where most of
  * the screen is static. Derived from termbox2 tb_present.
  */
-static void present_cups(struct Clayterm *ct, int row) {
+static inline __attribute__((always_inline)) void
+present_cups(struct Clayterm *ct, int row, bool check_links) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
   CaretState *caret = &frame->caret;
@@ -410,6 +508,8 @@ static void present_cups(struct Clayterm *ct, int row) {
   /* Body start: the no-op check below compares against this so the BSU
    * itself never counts as frame content. */
   int body = out->length;
+  const uint32_t *runlist = frame->runlist;
+  const uint32_t *front_runlist = ct->frames.previous->runlist;
 
   for (int y = 0; y < ct->h; y++) {
     for (int x = 0; x < ct->w;) {
@@ -435,7 +535,12 @@ static void present_cups(struct Clayterm *ct, int row) {
         }
       }
 
-      if (cell_cmp(back, front)) {
+      /* Most cells carry no link in either frame; skip the comparison. */
+      if (cell_cmp(back, front) ||
+          (check_links && (back->link | front->link) &&
+           link_differs(runlist, back->link, front_runlist, front->link))) {
+        if (check_links)
+          emit_link(ct, back->link);
         emit_attr(ct, back->fg, back->bg);
 
         if (w > 1 && x >= ct->w - (w - 1)) {
@@ -457,11 +562,16 @@ static void present_cups(struct Clayterm *ct, int row) {
           tail->ch = 0xffffffff;
           tail->fg = 0xffffffff;
           tail->bg = 0xffffffff;
+          tail->link = 0;
         }
       }
       x += w;
     }
   }
+
+  /* Leave no link open past the frame's cell bytes (renderer-spec 7.13). */
+  if (check_links)
+    emit_link(ct, 0);
 
   /* Show a declared caret once its cell is resolved. Otherwise, hide the
    * cursor if the renderer previously showed it. */
@@ -494,8 +604,11 @@ static void present_lines(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
   for (int y = 0; y < ct->h; y++) {
-    if (y > 0)
+    if (y > 0) {
+      /* Each row stands alone: no link stays open across the newline. */
+      emit_link(ct, 0);
       buf_put(out, "\n", 1);
+    }
     for (int x = 0; x < ct->w;) {
       Cell *back = cell_at(ct, frame->cells, x, y);
 
@@ -518,6 +631,7 @@ static void present_lines(struct Clayterm *ct) {
         }
       }
 
+      emit_link(ct, back->link);
       emit_attr(ct, back->fg, back->bg);
 
       if (w > 1 && x >= ct->w - (w - 1)) {
@@ -536,11 +650,13 @@ static void present_lines(struct Clayterm *ct) {
           fw->ch = 0xffffffff;
           fw->fg = 0xffffffff;
           fw->bg = 0xffffffff;
+          fw->link = 0;
         }
       }
       x += w;
     }
   }
+  emit_link(ct, 0);
 }
 
 /* ── Color conversion ─────────────────────────────────────────────── */
@@ -561,7 +677,7 @@ static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   uint32_t bg = color(r->backgroundColor);
   for (int y = y0; y < y1; y++)
     for (int x = x0; x < x1; x++)
-      setcell(ct, x, y, ' ', ATTR_DEFAULT, bg);
+      setcell(ct, x, y, ' ', ATTR_DEFAULT, bg, 0);
 }
 
 /* Return the byte length of the first `cps` code points of `start`,
@@ -592,7 +708,17 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
                         Clay_RenderCommand *cmd) {
   CaretState *caret = &ct->frames.current->caret;
   Clay_TextRenderData *t = &cmd->renderData.text;
-  uint32_t bg = (uint32_t)(uintptr_t)cmd->userData;
+  /* userData points at this text's TextStyle in FrameContext.text_styles,
+   * resolved by the runlist walk. The scratch outlives the render pass within
+   * reduce(). Missing userData is a wire-format violation. */
+  const TextStyle *style = (const TextStyle *)cmd->userData;
+  if (style == NULL) {
+    __builtin_trap();
+  }
+  uint32_t bg = style->bg;
+  uint32_t link = style->link;
+  if (link)
+    ct->frames.current->has_links = true;
   uint32_t fg = color(t->textColor);
 
   /* text attrs are packed into the alpha channel by reduce() */
@@ -652,7 +778,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       uint32_t next;
       int n2 = utf8_decode(&next, p + n);
       if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
-        setcell(ct, x, y0, cp, fg, ATTR_DEFAULT);
+        setcell(ct, x, y0, cp, fg, ATTR_DEFAULT, link);
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -663,7 +789,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     if (cw < 0)
       cw = 1;
     if (cw > 0) {
-      last_x = setcell(ct, x, y0, cp, fg, bg) ? x : -1;
+      last_x = setcell(ct, x, y0, cp, fg, bg, link) ? x : -1;
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -722,29 +848,29 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   uint32_t br = b->cornerRadius.bottomRight > 0 ? 0x256f : 0x2518;
 
   if (top && left)
-    setcell(ct, x0, y0, tl, top_fg, top_bg);
+    setcell(ct, x0, y0, tl, top_fg, top_bg, 0);
   if (top && right)
-    setcell(ct, x1 - 1, y0, tr, top_fg, top_bg);
+    setcell(ct, x1 - 1, y0, tr, top_fg, top_bg, 0);
   if (bot && left)
-    setcell(ct, x0, y1 - 1, bl, bot_fg, bot_bg);
+    setcell(ct, x0, y1 - 1, bl, bot_fg, bot_bg, 0);
   if (bot && right)
-    setcell(ct, x1 - 1, y1 - 1, br, bot_fg, bot_bg);
+    setcell(ct, x1 - 1, y1 - 1, br, bot_fg, bot_bg, 0);
 
   /* horizontal edges */
   if (top)
     for (int x = x0 + left; x < x1 - right; x++)
-      setcell(ct, x, y0, 0x2500, top_fg, top_bg);
+      setcell(ct, x, y0, 0x2500, top_fg, top_bg, 0);
   if (bot)
     for (int x = x0 + left; x < x1 - right; x++)
-      setcell(ct, x, y1 - 1, 0x2500, bot_fg, bot_bg);
+      setcell(ct, x, y1 - 1, 0x2500, bot_fg, bot_bg, 0);
 
   /* vertical edges — excluding joined corner cells owned by top/bottom */
   if (left)
     for (int y = y0 + top; y < y1 - bot; y++)
-      setcell(ct, x0, y, 0x2502, left_fg, left_bg);
+      setcell(ct, x0, y, 0x2502, left_fg, left_bg, 0);
   if (right)
     for (int y = y0 + top; y < y1 - bot; y++)
-      setcell(ct, x1 - 1, y, 0x2502, right_fg, right_bg);
+      setcell(ct, x1 - 1, y, 0x2502, right_fg, right_bg, 0);
 }
 
 /* ── Command buffer helpers ───────────────────────────────────────── */
@@ -935,6 +1061,25 @@ static void report_clip_depth_exceeded(struct Clayterm *ct) {
   };
 }
 
+/* Surface an INVALID_HREF error once per frame (renderer-spec 7.13). */
+static void report_invalid_href(struct Clayterm *ct) {
+  Frame *frame = ct->frames.current;
+  if (frame->href_invalid)
+    return;
+  frame->href_invalid = true;
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
+    return;
+  static const char msg[] = "text href has a character outside U+0020-U+007E; "
+                            "the text is rendered without a link";
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)CLAYTERM_ERR_INVALID_HREF,
+      .errorText = {.isStaticallyAllocated = true,
+                    .length = (int32_t)(sizeof(msg) - 1),
+                    .chars = msg},
+      .userData = ct,
+  };
+}
+
 /* Surface a TITLE_TOO_LONG error (renderer-spec 7.12). */
 static void report_title_too_long(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
@@ -1000,9 +1145,13 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
   ct->h = h;
   ct->frames.frames[0].cells = (Cell *)base;
   ct->frames.frames[1].cells = (Cell *)(base + cell_bytes);
-  ct->frames.output =
-      (Buffer){base + cell_bytes * 2, 0,
-               cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD};
+  ct->frames.output_fixed = base + cell_bytes * 2;
+  ct->frames.output_fixed_capacity =
+      cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD;
+  ct->frames.output = (Buffer){.data = ct->frames.output_fixed,
+                               .capacity = ct->frames.output_fixed_capacity,
+                               .grow = output_grow,
+                               .owner = ct};
 
   /* Discard results from the old layout. Traversal scratch is reset by
    * reduce() before use. */
@@ -1090,12 +1239,22 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
       i += props;
       break;
     }
-    case CLAYTERM_OP_TEXT: {
+    case CLAYTERM_OP_TEXT:
+    case CLAYTERM_OP_LINKED_TEXT: {
       if (end - i < 5)
         return CLAYTERM_REDUCE_INVALID;
       uint32_t bytes = buf[i + 4];
       i += 5;
       uint32_t words = bytes / 4 + (bytes % 4 != 0);
+      if (words > end - i)
+        return CLAYTERM_REDUCE_INVALID;
+      i += words;
+      if (op == CLAYTERM_OP_TEXT)
+        break;
+      if (i == end)
+        return CLAYTERM_REDUCE_INVALID;
+      bytes = buf[i++];
+      words = bytes / 4 + (bytes % 4 != 0);
       if (words > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += words;
@@ -1222,6 +1381,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t color_depth = 0;
   uint32_t color_overflow = 0;
   uint32_t border_count = 0;
+  uint32_t text_count = 0;
 
   Clay_BeginLayout();
 
@@ -1381,7 +1541,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       break;
     }
 
-    case CLAYTERM_OP_TEXT: {
+    case CLAYTERM_OP_TEXT:
+    case CLAYTERM_OP_LINKED_TEXT: {
       uint32_t col = rd(buf, len, &i);
       uint32_t bg = rd(buf, len, &i);
       uint32_t cfg = rd(buf, len, &i);
@@ -1393,6 +1554,31 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       Clay_String text = {.isStaticallyAllocated = false,
                           .length = (int32_t)str_len,
                           .chars = str_chars};
+
+      /* The href stays in the runlist; cells refer to it by the index of
+       * its length word (see Cell.link). Only a non-empty target of
+       * printable ASCII links: anything else could end the OSC 8 string
+       * early, and the target is never altered (renderer-spec 7.13). */
+      uint32_t link = i;
+      uint32_t href_len = op == CLAYTERM_OP_LINKED_TEXT ? rd(buf, len, &i) : 0;
+      const unsigned char *href = (const unsigned char *)&buf[i];
+      i += (href_len + 3) / 4;
+      if (href_len == 0)
+        link = 0;
+      for (uint32_t k = 0; k < href_len; k++) {
+        if (href[k] < 0x20 || href[k] > 0x7e) {
+          link = 0;
+          report_invalid_href(ct);
+          break;
+        }
+      }
+
+      /* Clay rejects elements past its limit, which is no higher than the
+       * style scratch, so a text without a slot would not be laid out. */
+      if (text_count == FRAME_ELEMENT_CAPACITY) {
+        report_element_capacity_exceeded(ct);
+        break;
+      }
 
       /* A caret on empty content is a rendering commitment the layout
        * engine cannot satisfy on its own — zero cells give render_text
@@ -1425,8 +1611,14 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
           wire_color(col & COLOR_MASK, (attrs & 0x80) != 0, parent);
       ColorValue fg = resolve_field(ct, own, 0);
 
+      /* Resolved bg and link reach render_text via userData. The runlist
+       * keeps the bg word unresolved for replay. */
+      TextStyle *style = &context->text_styles[text_count++];
+      style->bg = resolve_attr(ct, bg, 1, own);
+      style->link = link;
+
       Clay_TextElementConfig config = {0};
-      config.userData = (void *)(uintptr_t)resolve_attr(ct, bg, 1, own);
+      config.userData = style;
       config.textColor = unpack_color(cell_color(fg));
       config.fontSize = cfg & 0xff;
       config.fontId = (cfg >> 8) & 0xff;
@@ -1616,8 +1808,11 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
 
   if (mode == 1) {
     present_lines(ct);
+  } else if (frame->has_links || ct->frames.previous->has_links) {
+    /* A previous link may need clearing even when this frame is plain. */
+    present_cups(ct, row, true);
   } else {
-    present_cups(ct, row);
+    present_cups(ct, row, false);
   }
 
   if ((ct->caps & RENDER_CAP_POINTER_SHAPE) &&
@@ -1633,6 +1828,7 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
 
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer) {
+  ct->spill = align8((uint32_t)(uintptr_t)buf + ct->runlist_capacity);
 
   // set up the current frame's runlist
   int status = prepare_current_frame(ct, buf, len);
@@ -1650,6 +1846,16 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
 
   // perform diff and copy any changes to output buffer
   write_current_frame(ct, mode, row);
+
+  /* The output outgrew its storage and memory could not grow to hold it
+   * (see output_grow), so the bytes are incomplete. Fail the render and keep
+   * the completed frame as the diff baseline and replay source. Its lazy
+   * bounds are gone, because Clay now holds this frame's layout. */
+  if (ct->frames.output.overflow) {
+    ct->frames.output.length = 0;
+    ct->frames.previous->layout_valid = false;
+    return CLAYTERM_REDUCE_MEMORY;
+  }
 
   // render complete, current becomes previous
   frame_context_swap_frames(&ct->frames);
