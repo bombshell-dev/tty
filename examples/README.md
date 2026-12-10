@@ -169,6 +169,30 @@ Known v1 limitations (deferred upstream, see `specs/transitions-spec.md` §13):
   the upcoming raster rendering path is for; until then tiles stay aligned to
   whole cells and only slide and recolor.
 
+## Compositing
+
+Path: `examples/compositing-demo/index.ts`
+
+Run it with:
+
+```sh
+deno run --allow-read --allow-env examples/compositing-demo/index.ts
+```
+
+A mixed backdrop (alpha scrim tiles, a gradient, prose, a file-manager panel)
+with bouncing translucent boxes and a veil you move with the arrow keys, all
+composited per renderer-spec §7.16. `tab` and `-`/`+` change the veil's color
+and alpha, `t` toggles the full-bleed fields so the veil blends against the
+reported terminal background (OSC 11), and `1`/`2`/`3` fold a `colordepth` event
+to show narrowing of composited colors (color-encoding-spec §7.4).
+
+`examples/compositing-demo/capture.ts` renders the scene headless in each color
+tier and writes `compositing-demo.html` (gitignored):
+
+```sh
+deno run --allow-read --allow-write examples/compositing-demo/capture.ts
+```
+
 ## Inline Regions
 
 Path: `examples/inline-regions/index.ts`
