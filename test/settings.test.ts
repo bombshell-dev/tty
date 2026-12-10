@@ -1,6 +1,7 @@
 import { describe, expect, it } from "./suite.ts";
 import {
   alternateBuffer,
+  colorSchemeTracking,
   cursor,
   mouseTracking,
   progressiveInput,
@@ -75,6 +76,14 @@ describe("settings", () => {
       );
       expect(str(s.apply)).toBe("\x1b[?1049h\x1b[?25l\x1b[>3u");
       expect(str(s.revert)).toBe("\x1b[<u\x1b[?25h\x1b[?1049l");
+    });
+  });
+
+  describe("colorSchemeTracking", () => {
+    it("subscribes to mode 2031 on apply and unsubscribes on revert", () => {
+      let s = colorSchemeTracking();
+      expect(str(s.apply)).toBe("\x1b[?2031h");
+      expect(str(s.revert)).toBe("\x1b[?2031l");
     });
   });
 });

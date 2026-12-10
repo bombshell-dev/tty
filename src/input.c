@@ -1062,7 +1062,8 @@ static int parse_apc_response(struct InputState *st) {
 }
 
 /* CSI ? … replies: kitty keyboard flags (final 'u'), DECRPM (final 'y'
- * with '$' intermediate), DA1 device attributes (final 'c'). */
+ * with '$' intermediate), DECDSR reports (final 'n'), DA1 device
+ * attributes (final 'c'). */
 static int parse_csi_private(struct InputState *st) {
   if (st->len < 3)
     return PARSE_NEED_MORE;
@@ -1103,6 +1104,12 @@ static int parse_csi_private(struct InputState *st) {
           emit_cap_bool(st, CAP_SYNC_OUTPUT, v == 1 || v == 2 || v == 3);
         }
         /* other modes: consumed silently */
+      } else if (c == 'n' && intermediate == 0) {
+        if (nums[0] == 997 && ni >= 2 &&
+            (nums[1] == COLOR_SCHEME_DARK || nums[1] == COLOR_SCHEME_LIGHT)) {
+          emit_cap_color(st, CAP_COLOR_SCHEME, (uint32_t)nums[1]);
+        }
+        /* other reports and Ps values: consumed silently */
       } else if (c == 'c' && intermediate == 0) {
         /* DA1 fence: consumed silently, MUST NOT surface as CapabilityEvent */
         st->tcap = 0;

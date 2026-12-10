@@ -90,6 +90,7 @@ const PROBE = encoder.encode(
     "\x1bP+q53796e63\x1b\\" +
     "\x1b[?u" +
     "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" +
+    "\x1b[?996n" +
     "\x1b[c",
 );
 
