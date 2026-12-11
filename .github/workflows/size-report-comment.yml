@@ -1,0 +1,76 @@
+name: Size Report Comment
+
+on:
+  workflow_run:
+    workflows: [Size Report]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  queue: max
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/size-report.yml' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: download size report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: size-report-${{ github.event.workflow_run.run_attempt }}.json
+          path: ${{ runner.temp }}/size-report
+          skip-decompress: true
+
+      - name: post size report
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            const run = context.payload.workflow_run;
+            const file = `${process.env.RUNNER_TEMP}/size-report/size-report-${run.run_attempt}.json`;
+            const { pr, headTotal, baseTotal } = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (!Number.isSafeInteger(pr) || pr <= 0 ||
+                ![headTotal, baseTotal].every(n => Number.isSafeInteger(n) && n >= 0)) {
+              throw new Error('Invalid size report');
+            }
+
+            const delta = headTotal - baseTotal;
+            if (delta === 0) return;
+
+            // Fork runs can omit pull_requests. Verify the artifact's PR against GitHub's run.
+            const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: pr });
+            if (pull.state !== 'open' || !run.head_repository ||
+                pull.head.repo?.id !== run.head_repository.id ||
+                pull.head.ref !== run.head_branch || pull.head.sha !== run.head_sha) return;
+
+            const issue = { ...context.repo, issue_number: pr };
+            const comments = await github.paginate(github.rest.issues.listComments, issue);
+            const existing = comments.find(c =>
+              c.user?.login === 'github-actions[bot]' && c.body?.startsWith('<!-- size-report -->')
+            );
+            if (existing?.body.includes(`<!-- sizes:${headTotal} -->`)) return;
+
+            const fmt = n => `${(n / 1024).toFixed(1)} KB`;
+            const takeaway = delta < 0 ? 'Size Reduced' : 'Size Increased';
+            const body = [
+              '<!-- size-report -->',
+              `<!-- sizes:${headTotal} -->`,
+              `**${takeaway}** — ${delta > 0 ? '+' : ''}${fmt(delta)}`,
+              '',
+              `${fmt(headTotal)} unpacked`,
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ ...issue, body });
+            }

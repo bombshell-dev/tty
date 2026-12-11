@@ -5,7 +5,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -48,8 +47,8 @@ jobs:
       - name: find merge base
         id: base
         run: |
-          SHA=$(git merge-base HEAD origin/${{ github.base_ref }})
-          echo "sha=$SHA" >> $GITHUB_OUTPUT
+          SHA=$(git merge-base HEAD "origin/$GITHUB_BASE_REF")
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: checkout base commit
         run: |
@@ -62,62 +61,19 @@ jobs:
       - name: measure sizes (base)
         run: deno run --allow-read /tmp/measure-size.ts > /tmp/base-sizes.json
 
-      - name: post size report
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: prepare size report
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          jq -s --argjson pr "$PR_NUMBER" '
+            def total: map(.size) | add // 0;
+            {pr: $pr, headTotal: (.[0] | total), baseTotal: (.[1] | total)}
+          ' /tmp/head-sizes.json /tmp/base-sizes.json > "$RUNNER_TEMP/size-report-$GITHUB_RUN_ATTEMPT.json"
+
+      - name: upload size report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          script: |
-            const fs = require('fs');
-            const head = JSON.parse(fs.readFileSync('/tmp/head-sizes.json', 'utf8'));
-            const base = JSON.parse(fs.readFileSync('/tmp/base-sizes.json', 'utf8'));
-
-            const total = (arr) => arr.reduce((acc, f) => acc + f.size, 0);
-            const headTotal = total(head);
-            const baseTotal = total(base);
-
-            const delta = headTotal - baseTotal;
-
-            const fmt = (n) => `${(n / 1024).toFixed(1)} KB`;
-            const fmtDelta = (n) =>
-              `${n > 0 ? '+' : ''}${(n / 1024).toFixed(1)} KB`;
-
-            if (delta === 0) return;
-
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-            });
-
-            const existing = comments.find(c => c.body.startsWith('<!-- size-report -->'));
-
-            // Skip if the head sizes haven't changed since the last push
-            if (existing) {
-              const match = existing.body.match(/<!-- sizes:(\d+) -->/);
-              if (match && Number(match[1]) === headTotal) return;
-            }
-
-            const takeaway = delta < 0 ? 'Size Reduced' : 'Size Increased';
-
-            const body = [
-              '<!-- size-report -->',
-              `<!-- sizes:${headTotal} -->`,
-              `**${takeaway}** — ${fmtDelta(delta)}`,
-              '',
-              `${fmt(headTotal)} unpacked`,
-            ].join('\n');
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body,
-              });
-            }
+          path: ${{ runner.temp }}/size-report-${{ github.run_attempt }}.json
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
