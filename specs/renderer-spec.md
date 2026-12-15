@@ -623,59 +623,22 @@ ignore the sequences, so no capability gates them.
 
 ### 7.13 Hyperlinks
 
-A `text()` directive MAY declare an `href` string naming a link target. The
-directive's glyph cells become a terminal hyperlink to that target
-([OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)).
-The property does not affect layout, text measurement, or pointer events.
+A `text()` directive MAY declare an `href` string. The visible cells of that
+text link to the target, including spaces within the text and text on each
+wrapped row. Surrounding padding and borders are outside the link. Adding a
+link leaves layout, text measurement, and pointer events unchanged.
 
-**Resolved target.** A text directive resolves no link when `href` is absent or
-empty. An `href` whose code points all lie in U+0020–U+007E resolves to itself,
-unchanged. Any other `href` is invalid: it resolves no link, and the render MUST
-report an `"INVALID_HREF"` error (§12.3), at most once per frame. Control
-characters could end the OSC string early and inject other sequences, and the
-renderer never alters a target, because a cleaned or truncated target could name
-a different resource. Callers percent-encode other characters.
+An absent or empty `href` creates no link. Unicode targets are preserved as
+supplied. For example, `https://example.com/café` links to that exact target.
+If a target contains a control character that would interfere with terminal
+output, the text renders unlinked and the renderer reports `"INVALID_HREF"`
+(§12.3).
 
-**Linked cells.** Each cell carries one link target or none. A cell's link comes
-from the last write to that cell in the frame. A glyph cell written by a text
-directive that resolves a link carries that link. A cell written by anything
-else carries none, including a text directive without a link, an element
-background, or a border. Cells no directive writes carry none.
-
-- Both cells of a wide glyph carry its link. Combining marks belong to their
-  base cell.
-- When a linked text directive wraps, the glyph cells on every line carry the
-  same target. Whitespace dropped at a wrap boundary (§7.6) occupies no cell, so
-  it carries no link.
-- Cells suppressed by clipping (§7.5) are not written and take no link from the
-  directive.
-
-**Diffing.** A cell whose link target differs from the previous frame's cell is
-changed, even when its glyph and colors match. Targets compare by value. A
-render that changes only `href` re-emits exactly the cells that carry it.
-
-**Output.** The renderer opens a link with `ESC ] 8 ; ; <target> ST` and closes
-it with `ESC ] 8 ; ; ST`. It emits no OSC 8 parameters. Both sequences are
-zero-width: they occupy no cell and do not move the cursor. The terminal
-attaches the active link to each cell as it writes the glyph, so the output MUST
-leave every emitted cell linked to exactly its own target, or to none. An
-unlinked cell emitted after a linked cell is therefore written after a close.
-
-The byte-level path is implementation-defined. The renderer MAY keep a link open
-across cursor movement between cells that share its target, and MAY close and
-reopen it at any point. A render that emits no linked cell MUST NOT emit OSC 8.
-
-**Render boundaries.** A link the renderer opens MUST be closed before the
-frame's cell bytes end. That close precedes the caret sequences (§7.6), the End
-Synchronized Update (§7.9), and any pointer shape (§7.10) or title (§7.12)
-sequence. No render's output leaves a link active, so bytes the caller writes
-afterward, and the next render's output, start unlinked. In line mode (§8.2.2),
-no link is active at any row-separating newline, so each row stands alone.
-
-**No capability gate.** OSC 8 has no detection mechanism. Terminals that do not
-implement it ignore the sequences and show the text, so no capability gates
-them. Capability changes leave links unchanged. A resize redraws every cell
-(§7.7), each with its link.
+Changing a cell's resolved target counts as a cell change under §7.3. The
+renderer emits hyperlinks using [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
+without a capability gate. In line mode (§8.2.2), each row stands on its own,
+with no hyperlink active at a row-separating newline. No hyperlink remains
+active after a frame.
 
 ---
 
@@ -1276,9 +1239,7 @@ use a property mask to indicate which optional field groups (layout, border,
 corner radius, clip, floating, scroll) are present, followed by the data for
 each indicated group. Strings are encoded as length-prefixed UTF-8 byte
 sequences within the word stream. Floats are stored as bit-reinterpreted
-`Uint32` values. A text directive carries its content string. For a nonempty
-`href` (§7.13), a distinct packed opcode indicates that the target string
-follows.
+`Uint32` values.
 
 This encoding has been extended incrementally (floating, clip, and scroll groups
 were added after the initial protocol) but has never been restructured. It is
@@ -1528,9 +1489,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
   - `"TITLE_TOO_LONG"` — A render emitted a window title truncated to the
     renderer's length cap (see §7.12). Reported only by renders that emit a
     title sequence. The `message` SHOULD identify the cap.
-  - `"INVALID_HREF"` — A frame contained a text `href` with a code point outside
-    U+0020–U+007E. That text renders without a link (see §7.13). Reported at
-    most once per frame.
+  - `"INVALID_HREF"` — A text directive supplied a target containing a control
+  character that would interfere with terminal output (§7.13).
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
@@ -1624,27 +1584,17 @@ still attach and emit it.
 
 **Cell representation.** Each cell in the buffer stores a grapheme cluster — a
 base Unicode codepoint plus up to 8 combining-mark codepoints — together with a
-foreground color (packed ARGB with attribute flags in the high byte), a
-background color, and a link. The link is the position of the `href` string in
-the frame's retained directives, or zero for none, so a link costs one word per
-cell and the diff compares the target bytes of the two frames. The
-combining-mark slots are zero-terminated; a cell with no combining marks stores
-zero in every slot. When a text string produces more than 8 combining marks for
-a single base codepoint, the excess marks are truncated from the end (marks 1–8
-are kept, marks 9+ are discarded), ensuring that the first and most semantically
-significant marks always survive. The first truncation in a frame is reported as
-a `"COMBINING_MARKS_EXCEEDED"` error (§12.3); later truncations in the same
-frame are not reported again. Cell comparison for diffing considers combining
-marks: a cell is considered changed when any combining mark differs from the
-front buffer, not only when the base codepoint or color attributes differ.
-
-**Output buffer.** The output buffer starts each frame at a size fixed by the
-grid: a budget per cell that covers the worst-case cursor, SGR, and cluster
-bytes, plus an allowance for the sequences emitted once per frame. Hyperlink
-targets (§7.13) have no fixed size and one frame can emit a target many times,
-so a frame whose output needs more grows the buffer, growing WASM linear memory
-when required. Like a resize (§7.7), that growth detaches earlier output views
-and the memory is not reclaimed.
+foreground color (packed ARGB with attribute flags in the high byte) and a
+background color. The combining-mark slots are zero-terminated; a cell with no
+combining marks stores zero in every slot. When a text string produces more than
+8 combining marks for a single base codepoint, the excess marks are truncated
+from the end (marks 1–8 are kept, marks 9+ are discarded), ensuring that the
+first and most semantically significant marks always survive. The first
+truncation in a frame is reported as a `"COMBINING_MARKS_EXCEEDED"` error
+(§12.3); later truncations in the same frame are not reported again. Cell
+comparison for diffing considers combining marks: a cell is considered changed
+when any combining mark differs from the front buffer, not only when the base
+codepoint or color attributes differ.
 
 **Border junction resolution.** When bordered elements share edges, the renderer
 accumulates per-cell direction bitmasks and resolves them to correct box-drawing
