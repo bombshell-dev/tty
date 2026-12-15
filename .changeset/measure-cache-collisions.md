@@ -2,4 +2,4 @@
 "@bomb.sh/tty": patch
 ---
 
-Fixes text that could be measured and drawn as a different string. Two texts whose measurement-cache hashes collide now each keep their own width and wrapping, within one frame and across renders.
+Fix incorrect text widths and wrapping caused by cache collisions. The renderer now reuses a cached measurement only when the 128-bit xxHash fingerprint, text length, font ID, font size, and letter spacing all match.
