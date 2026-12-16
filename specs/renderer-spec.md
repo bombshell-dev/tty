@@ -625,17 +625,17 @@ ignore the sequences, so no capability gates them.
 
 A `text()` directive MAY declare an `href` string. The visible cells of that
 text link to the target, including spaces within the text and text on each
-wrapped row. Surrounding padding and borders are outside the link. Adding a
-link leaves layout, text measurement, and pointer events unchanged.
+wrapped row. Surrounding padding and borders are outside the link. Adding a link
+leaves layout, text measurement, and pointer events unchanged.
 
 An absent or empty `href` creates no link. Unicode targets are preserved as
-supplied. For example, `https://example.com/café` links to that exact target.
-If a target contains a control character that would interfere with terminal
-output, the text renders unlinked and the renderer reports `"INVALID_HREF"`
-(§12.3).
+supplied. For example, `https://example.com/café` links to that exact target. If
+a target contains a control character that would interfere with terminal output,
+the text renders unlinked and the renderer reports `"INVALID_HREF"` (§12.3).
 
 Changing a cell's resolved target counts as a cell change under §7.3. The
-renderer emits hyperlinks using [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
+renderer emits hyperlinks using
+[OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
 without a capability gate. In line mode (§8.2.2), each row stands on its own,
 with no hyperlink active at a row-separating newline. No hyperlink remains
 active after a frame.
@@ -1490,7 +1490,7 @@ the most recent `render()` call. Each error is a `ClayError` object with:
     renderer's length cap (see §7.12). Reported only by renders that emit a
     title sequence. The `message` SHOULD identify the cap.
   - `"INVALID_HREF"` — A text directive supplied a target containing a control
-  character that would interfere with terminal output (§7.13).
+    character that would interfere with terminal output (§7.13).
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
