@@ -1474,9 +1474,10 @@ static void commit_current_frame(struct Clayterm *ct, float px, float py,
   if (pointer) {
     Clay_SetPointerState((Clay_Vector2){px + 0.5f, py + 0.5f}, pointer == 2);
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
+    uint32_t container = ct->clay->layoutElements.internalArray[0].id;
     for (int i = 0; i < ids.length; i++) {
       Clay_String id = ids.internalArray[i].stringId;
-      if (!id.length)
+      if (!id.length || ids.internalArray[i].id == container)
         continue;
       if (frame->pointer_count == FRAME_ELEMENT_CAPACITY) {
         report_element_capacity_exceeded(ct);

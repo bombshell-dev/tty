@@ -140,6 +140,28 @@ describe("pointer events", () => {
     expect(leaves.some((e) => e.id === "left")).toBe(false);
   });
 
+  it("reports only elements from the directives", () => {
+    let enter = term.render(layout(), {
+      pointer: { x: 5, y: 5, down: true },
+    });
+    expect(enter.events).toEqual([
+      { type: "pointerenter", id: "root" },
+      { type: "pointerenter", id: "left" },
+    ]);
+    let click = term.render(layout(), {
+      pointer: { x: 5, y: 5, down: false },
+    });
+    expect(click.events).toEqual([
+      { type: "pointerclick", id: "root" },
+      { type: "pointerclick", id: "left" },
+    ]);
+    let leave = term.render(layout());
+    expect(leave.events).toEqual([
+      { type: "pointerleave", id: "root" },
+      { type: "pointerleave", id: "left" },
+    ]);
+  });
+
   it("includes parent element in enter/leave events", () => {
     let result = term.render(layout(), {
       pointer: { x: 5, y: 5, down: false },
