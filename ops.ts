@@ -44,6 +44,15 @@ const PROP_CURSOR = 0x80;
 const PROP_BG_SYMBOLIC = 0x100;
 const PROP_COLOR = 0x200;
 const PROP_COLOR_SYMBOLIC = 0x400;
+const PROP_TEXT = 0x800;
+const WHITE_SPACE = {
+  normal: 1,
+  pre: 2,
+  nowrap: 3,
+  "pre-wrap": 4,
+  "pre-line": 5,
+} as const;
+const TEXT_ALIGN = { left: 1, center: 2, right: 3 } as const;
 
 /* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
  * while rendering the frame, named by the low bits. */
@@ -205,6 +214,9 @@ export function pack(
         if (op.transition) mask |= PROP_TRANSITION;
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
+        let textWord = (op.whiteSpace ? WHITE_SPACE[op.whiteSpace] : 0) |
+          ((op.textAlign ? TEXT_ALIGN[op.textAlign] : 0) << 8);
+        if (textWord) mask |= PROP_TEXT;
         view.setUint32(o, mask, true);
         o += 4;
 
@@ -229,7 +241,9 @@ export function pack(
 
           view.setUint32(
             o,
-            (l.gap ?? 0) | ((l.direction === "ttb" ? 1 : 0) << 16),
+            ((l.gap ?? 0) | ((l.direction === "ttb" ? 1 : 0) << 16) |
+              (DISPLAY[l.display ?? "flex"] << 24) |
+              ((l.width === undefined ? 1 : 0) << 26)) >>> 0,
             true,
           );
           o += 4;
@@ -341,6 +355,11 @@ export function pack(
 
         if (cursor !== undefined) {
           view.setUint32(o, cursor, true);
+          o += 4;
+        }
+
+        if (textWord) {
+          view.setUint32(o, textWord, true);
           o += 4;
         }
         break;
@@ -473,6 +492,8 @@ export const percent = (value: number): SizingAxis => ({
 });
 export const fixed = (value: number): SizingAxis => ({ type: "fixed", value });
 
+const DISPLAY = { flex: 0, block: 1, inline: 2 } as const;
+
 export interface CloseElement {
   directive: typeof OP_CLOSE_ELEMENT;
 }
@@ -498,6 +519,7 @@ export interface OpenElement {
     padding?: { left?: number; right?: number; top?: number; bottom?: number };
     gap?: number;
     direction?: "ltr" | "ttb";
+    display?: "block" | "flex" | "inline";
     alignX?: "left" | "center" | "right";
     alignY?: "top" | "center" | "bottom";
   };
@@ -526,6 +548,10 @@ export interface OpenElement {
   };
   transition?: Transition;
   cursor?: PointerShape;
+  /** Inherited, like CSS `white-space`. Applies in block formatting contexts. */
+  whiteSpace?: "normal" | "pre" | "nowrap" | "pre-wrap" | "pre-line";
+  /** Inherited, like CSS `text-align`. Applies to a block's line boxes. */
+  textAlign?: "left" | "center" | "right";
 }
 
 export type AttachPoint =

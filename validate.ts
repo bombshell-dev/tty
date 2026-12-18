@@ -66,6 +66,13 @@ const Layout = Type.Object({
   direction: Type.Optional(
     Type.Union([Type.Literal("ltr"), Type.Literal("ttb")]),
   ),
+  display: Type.Optional(
+    Type.Union([
+      Type.Literal("block"),
+      Type.Literal("flex"),
+      Type.Literal("inline"),
+    ]),
+  ),
   alignX: Type.Optional(
     Type.Union([
       Type.Literal("left"),
@@ -205,6 +212,22 @@ const OpenElement = Type.Object({
   floating: Type.Optional(Floating),
   transition: Type.Optional(Transition),
   cursor: Type.Optional(PointerShape),
+  whiteSpace: Type.Optional(
+    Type.Union([
+      Type.Literal("normal"),
+      Type.Literal("pre"),
+      Type.Literal("nowrap"),
+      Type.Literal("pre-wrap"),
+      Type.Literal("pre-line"),
+    ]),
+  ),
+  textAlign: Type.Optional(
+    Type.Union([
+      Type.Literal("left"),
+      Type.Literal("center"),
+      Type.Literal("right"),
+    ]),
+  ),
 });
 
 const TextOp = Type.Object({

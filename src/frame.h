@@ -25,6 +25,43 @@ typedef struct {
   int x, y, w, h;
 } ClipRect;
 
+#define INLINE_TEXT_CAPACITY 65536
+#define INLINE_SPAN_CAPACITY 4096
+#define INLINE_RUN_FONT_ID 0xff
+
+typedef struct {
+  uint32_t end;
+  uint32_t fg;
+  uint32_t bg;
+  int32_t box;
+} InlineSpan;
+
+typedef struct {
+  Clay_ElementId id;
+  int32_t parent;
+  int x0, y0, x1, y1;
+  bool seen;
+} InlineBox;
+
+typedef struct {
+  int32_t box;
+  int x, y, w;
+} InlineFragment;
+
+enum {
+  WHITE_SPACE_NORMAL = 1,
+  WHITE_SPACE_PRE,
+  WHITE_SPACE_NOWRAP,
+  WHITE_SPACE_PRE_WRAP,
+  WHITE_SPACE_PRE_LINE,
+};
+
+typedef struct {
+  const char *base;
+  uint32_t first;
+  uint32_t count;
+} InlineRun;
+
 typedef struct FrameContext FrameContext;
 
 /* A color before or after field resolution (renderer-spec 8.5). Unresolved,
@@ -249,6 +286,23 @@ struct FrameContext {
    * bottom, left), referenced by Clay border commands during one render. The
    * runlist keeps the unresolved words so replays resolve afresh. */
   uint32_t border_colors[FRAME_ELEMENT_CAPACITY][8];
+
+  uint8_t open_block[FRAME_ELEMENT_CAPACITY];
+  uint8_t open_inline[FRAME_ELEMENT_CAPACITY];
+  uint32_t open_bg[FRAME_ELEMENT_CAPACITY];
+  int32_t open_box[FRAME_ELEMENT_CAPACITY];
+  uint8_t open_white_space[FRAME_ELEMENT_CAPACITY];
+  uint8_t open_text_align[FRAME_ELEMENT_CAPACITY];
+  InlineBox inline_boxes[INLINE_SPAN_CAPACITY];
+  uint32_t inline_box_count;
+  InlineFragment inline_fragments[INLINE_SPAN_CAPACITY];
+  uint32_t inline_fragment_count;
+  char inline_text[INLINE_TEXT_CAPACITY];
+  uint32_t inline_text_length;
+  InlineSpan inline_spans[INLINE_SPAN_CAPACITY];
+  uint32_t inline_span_count;
+  InlineRun inline_runs[INLINE_SPAN_CAPACITY];
+  uint32_t inline_run_count;
 
   /* Shared terminal bytes from the latest render; replaced by the next render.
    * Resize rebinds this buffer to the dimension-dependent storage. */

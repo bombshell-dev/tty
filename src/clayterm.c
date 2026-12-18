@@ -602,20 +602,26 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
   const char *slice = t->stringContents.chars;
   int slice_len = t->stringContents.length;
 
+  InlineRun *run =
+      t->fontId == INLINE_RUN_FONT_ID ? (InlineRun *)cmd->userData : NULL;
+  InlineSpan *spans =
+      run ? &ct->frames.current->context->inline_spans[run->first] : NULL;
+  uint32_t si = 0;
+
   /* Determine whether this slice belongs to the caret's text node and
    * whether the caret still needs to be placed. If so, resolve the cell
    * as a side effect of the walk instead of doing a separate pass. */
   const char *node_start = caret->text.chars;
   const char *node_end = node_start ? node_start + caret->text.length : NULL;
+  const char *target = node_start ? node_start + caret->byte_offset : NULL;
   int caret_relevant = (node_start != NULL && !caret->placed &&
-                        slice >= node_start && slice < node_end);
+                        slice < node_end && slice + slice_len > node_start);
 
   /* Pre-check: if the slice's first byte is already past the target,
    * whitespace at the wrap seam was dropped by the layout engine. Snap
    * the caret to this slice's origin. */
   if (caret_relevant) {
-    uint32_t slice_start_bytes = (uint32_t)(slice - node_start);
-    if (slice_start_bytes > caret->byte_offset) {
+    if (slice > target) {
       caret->x = x0;
       caret->y = y0;
       caret->placed = 1;
@@ -632,7 +638,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     /* Check at the top of each iteration: if the pointer we are about to
      * consume matches the target byte offset, the caret sits at the
      * current cell — right before this code point. */
-    if (caret_relevant && (uint32_t)(p - node_start) == caret->byte_offset) {
+    if (caret_relevant && p == target) {
       caret->x = x;
       caret->y = y0;
       caret->placed = 1;
@@ -644,6 +650,15 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     if (n <= 0) {
       n = 1;
       cp = 0xfffd;
+    }
+    if (run) {
+      uint32_t off = (uint32_t)(p - run->base);
+      while (si + 1 < run->count && off >= spans[si].end)
+        si++;
+      fg = spans[si].fg;
+      bg = spans[si].bg;
+      if (cp == 0xa0)
+        cp = ' ';
     }
     /* grapheme cluster: base codepoint + U+FE0F (variation selector-16)
      * forms a single emoji-presentation glyph of width 2. Place the base
@@ -1084,7 +1099,8 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
                        ((mask & CLAYTERM_PROP_CLIP) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_FLOATING) ? 7 : 0) +
                        ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
-                       ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0);
+                       ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
+                       ((mask & CLAYTERM_PROP_TEXT) ? 1 : 0);
       if (props > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += props;
@@ -1205,6 +1221,131 @@ static void record_close(struct Clayterm *ct, uint32_t end) {
   }
 }
 
+typedef struct {
+  int open;
+  uint32_t start;
+  uint32_t first;
+  uint32_t align;
+  int line_start;
+  uint32_t space_len;
+} PendingRun;
+
+static void inline_emit(FrameContext *c, PendingRun *run, const char *bytes,
+                        uint32_t n) {
+  memcpy(&c->inline_text[c->inline_text_length], bytes, n);
+  c->inline_text_length += n;
+  run->line_start = 0;
+  run->space_len = 0;
+}
+
+/* Remove a collapsible space that ends the run so far (CSS Text 3 4.1.1),
+ * trimming any span that already claimed it. */
+static void inline_drop_space(FrameContext *c, PendingRun *run) {
+  if (!run->space_len)
+    return;
+  c->inline_text_length -= run->space_len;
+  run->space_len = 0;
+  uint32_t end = c->inline_text_length - run->start;
+  for (uint32_t k = run->first; k < c->inline_span_count; k++)
+    if (c->inline_spans[k].end > end)
+      c->inline_spans[k].end = end;
+}
+
+static void inline_space(FrameContext *c, PendingRun *run, int collapse,
+                         int nobreak) {
+  if (collapse && (run->space_len || run->line_start))
+    return;
+  static const char nbsp[2] = {(char)0xc2, (char)0xa0};
+  if (nobreak)
+    inline_emit(c, run, nbsp, 2);
+  else
+    inline_emit(c, run, " ", 1);
+  if (collapse)
+    run->space_len = nobreak ? 2 : 1;
+}
+
+static void inline_break(FrameContext *c, PendingRun *run, int collapse) {
+  if (collapse)
+    inline_drop_space(c, run);
+  inline_emit(c, run, "\n", 1);
+  run->line_start = collapse;
+}
+
+/* Append text to the open run under its white-space mode and return where
+ * src's caret byte lands in the run buffer. */
+static uint32_t inline_append(FrameContext *c, PendingRun *run, const char *src,
+                              uint32_t n, uint32_t ws, uint32_t caret) {
+  int collapse = ws == WHITE_SPACE_NORMAL || ws == WHITE_SPACE_NOWRAP ||
+                 ws == WHITE_SPACE_PRE_LINE;
+  int newlines = ws != WHITE_SPACE_NORMAL && ws != WHITE_SPACE_NOWRAP;
+  int nobreak = ws == WHITE_SPACE_PRE || ws == WHITE_SPACE_NOWRAP;
+  uint32_t at = 0xFFFFFFFF;
+  for (uint32_t k = 0; k <= n; k++) {
+    if (k == caret)
+      at = c->inline_text_length;
+    if (k == n)
+      break;
+    uint8_t ch = (uint8_t)src[k];
+    if (ch == 0xe2 && k + 2 < n && (uint8_t)src[k + 1] == 0x80 &&
+        (uint8_t)src[k + 2] == 0xa8) {
+      inline_break(c, run, collapse);
+      k += 2;
+    } else if (ch == '\n' || ch == '\r') {
+      if (ch == '\r' && k + 1 < n && src[k + 1] == '\n')
+        continue;
+      if (newlines)
+        inline_break(c, run, collapse);
+      else
+        inline_space(c, run, collapse, nobreak);
+    } else if (ch == ' ' || ch == '\t') {
+      inline_space(c, run, collapse, nobreak);
+    } else {
+      inline_emit(c, run, &src[k], 1);
+    }
+  }
+  return at;
+}
+
+static void flush_inline_run(FrameContext *context, PendingRun *run) {
+  if (!run->open)
+    return;
+  run->open = 0;
+  inline_drop_space(context, run);
+  uint32_t count = context->inline_span_count - run->first;
+  uint32_t length = context->inline_text_length - run->start;
+  if (count == 0 || length == 0 ||
+      context->inline_run_count == INLINE_SPAN_CAPACITY)
+    return;
+  InlineRun *r = &context->inline_runs[context->inline_run_count++];
+  r->base = &context->inline_text[run->start];
+  r->first = run->first;
+  r->count = count;
+  Clay_String text = {.isStaticallyAllocated = false,
+                      .length = (int32_t)length,
+                      .chars = r->base};
+  Clay_TextElementConfig config = {0};
+  config.userData = r;
+  config.textColor = (Clay_Color){0, 0, 0, 255};
+  config.fontSize = 1;
+  config.fontId = INLINE_RUN_FONT_ID;
+  config.wrapMode = CLAY_TEXT_WRAP_WORDS;
+  if (run->align) {
+    config.textAlignment = (Clay_TextAlignment)run->align;
+    Clay__OpenElement();
+    Clay_ElementDeclaration decl = {0};
+    decl.layout.sizing.width =
+        (Clay_SizingAxis){.type = CLAY__SIZING_TYPE_GROW};
+    decl.layout.childAlignment.x = run->align == CLAY_TEXT_ALIGN_CENTER
+                                       ? CLAY_ALIGN_X_CENTER
+                                       : CLAY_ALIGN_X_RIGHT;
+    Clay__ConfigureOpenElement(decl);
+    Clay__OpenTextElement(text, config);
+    Clay__CloseElement();
+    return;
+  }
+  Clay__OpenTextElement(text, config);
+}
+
 static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
                                                        float deltaTime) {
   CaretState *caret = &ct->frames.current->caret;
@@ -1222,6 +1363,13 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t color_depth = 0;
   uint32_t color_overflow = 0;
   uint32_t border_count = 0;
+  uint32_t depth = 0;
+  PendingRun run = {0};
+  context->inline_text_length = 0;
+  context->inline_span_count = 0;
+  context->inline_run_count = 0;
+  context->inline_box_count = 0;
+  context->inline_fragment_count = 0;
 
   Clay_BeginLayout();
 
@@ -1237,17 +1385,41 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       char *id_chars = (char *)&buf[i];
       i += id_words;
 
-      Clay_ElementId eid = {0};
-      int open_depth = ct->clay->openLayoutElementStack.length;
-      if (id_len > 0) {
-        Clay_String str = {.length = (int32_t)id_len, .chars = id_chars};
-        eid = Clay__HashString(str, 0);
-        Clay__OpenElementWithId(eid);
-      } else {
-        Clay__OpenElement();
+      uint32_t display = 0;
+      {
+        uint32_t j = i;
+        uint32_t peek = rd(buf, len, &j);
+        if (peek & CLAYTERM_PROP_LAYOUT) {
+          j += (peek & CLAYTERM_PROP_COLOR) ? 8 : 7;
+          display = (rd(buf, len, &j) >> 24) & 0x3;
+        }
       }
-      int opened = ct->clay->openLayoutElementStack.length > open_depth;
-      record_open(ct, opened ? eid : (Clay_ElementId){0}, offset);
+      int in_flow = depth > 0 && depth <= FRAME_ELEMENT_CAPACITY &&
+                    context->open_block[depth - 1];
+      int inline_box = display == 2 && in_flow;
+      int block = display == 1 || (display == 2 && !in_flow);
+
+      Clay_ElementId eid = {0};
+      int opened = 0;
+      if (!inline_box) {
+        flush_inline_run(context, &run);
+        int open_depth = ct->clay->openLayoutElementStack.length;
+        if (id_len > 0) {
+          Clay_String str = {.length = (int32_t)id_len, .chars = id_chars};
+          eid = Clay__HashString(str, 0);
+          Clay__OpenElementWithId(eid);
+        } else {
+          Clay__OpenElement();
+        }
+        opened = ct->clay->openLayoutElementStack.length > open_depth;
+        record_open(ct, opened ? eid : (Clay_ElementId){0}, offset);
+      } else {
+        if (id_len > 0) {
+          Clay_String str = {.length = (int32_t)id_len, .chars = id_chars};
+          eid = Clay__HashString(str, 0);
+        }
+        record_open(ct, eid, offset);
+      }
 
       /* read property mask */
       uint32_t mask = rd(buf, len, &i);
@@ -1263,6 +1435,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       else
         color_overflow++;
 
+      int auto_width = 1;
       if (mask & CLAYTERM_PROP_LAYOUT) {
         decl.layout.sizing.width = decode_axis(buf, len, &i);
         decl.layout.sizing.height = decode_axis(buf, len, &i);
@@ -1275,12 +1448,23 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
 
         uint32_t gd = rd(buf, len, &i);
         decl.layout.childGap = gd & 0xffff;
-        decl.layout.layoutDirection = (gd >> 16) & 0xff;
+        decl.layout.layoutDirection = (gd >> 16) & 0x1;
+        auto_width = (gd >> 26) & 0x1;
 
         uint32_t al = rd(buf, len, &i);
         decl.layout.childAlignment.x = al & 0xff;
         decl.layout.childAlignment.y = (al >> 8) & 0xff;
       }
+      if (block) {
+        decl.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
+        decl.layout.childGap = 0;
+      }
+      if (auto_width && in_flow)
+        decl.layout.sizing.width =
+            (Clay_SizingAxis){.type = CLAY__SIZING_TYPE_GROW};
+      uint32_t inline_bg = inline_box && context->open_inline[depth - 1]
+                               ? context->open_bg[depth - 1]
+                               : BG_KEEP;
 
       if (mask & CLAYTERM_PROP_BG_COLOR) {
         uint32_t word = rd(buf, len, &i);
@@ -1289,6 +1473,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
             1);
         decl.backgroundColor = bg.symbolic ? unpack_terminal_color(bg.word)
                                            : unpack_color(bg.word);
+        if (inline_box)
+          inline_bg = cell_color(bg);
       }
 
       if (mask & CLAYTERM_PROP_CORNER_RADIUS) {
@@ -1372,6 +1558,38 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       if (mask & CLAYTERM_PROP_CURSOR)
         cursor = rd(buf, len, &i);
 
+      int has_parent = depth > 0 && depth <= FRAME_ELEMENT_CAPACITY;
+      uint32_t white_space = has_parent ? context->open_white_space[depth - 1]
+                                        : WHITE_SPACE_NORMAL;
+      uint32_t text_align =
+          has_parent ? context->open_text_align[depth - 1] : 1;
+      if (mask & CLAYTERM_PROP_TEXT) {
+        uint32_t tw = rd(buf, len, &i);
+        if (tw & 0x7)
+          white_space = tw & 0x7;
+        if ((tw >> 8) & 0x3)
+          text_align = (tw >> 8) & 0x3;
+      }
+      int32_t box = -1;
+      if (inline_box && context->inline_box_count < INLINE_SPAN_CAPACITY) {
+        box = (int32_t)context->inline_box_count++;
+        context->inline_boxes[box] = (InlineBox){
+            .id = eid,
+            .parent = context->open_inline[depth - 1]
+                          ? context->open_box[depth - 1]
+                          : -1,
+        };
+      }
+      if (depth < FRAME_ELEMENT_CAPACITY) {
+        context->open_block[depth] = (uint8_t)(block || inline_box);
+        context->open_inline[depth] = (uint8_t)inline_box;
+        context->open_bg[depth] = inline_bg;
+        context->open_box[depth] = box;
+        context->open_white_space[depth] = (uint8_t)white_space;
+        context->open_text_align[depth] = (uint8_t)text_align;
+      }
+      depth++;
+
       if (!opened)
         break;
       Clay__ConfigureOpenElement(decl);
@@ -1410,10 +1628,44 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
        * Convert the caller's code-point offset into a byte offset once
        * here so the render walk can identify the caret cell by simple
        * pointer arithmetic against the slice's chars pointer. */
+      int merge = depth > 0 && depth <= FRAME_ELEMENT_CAPACITY &&
+                  context->open_block[depth - 1] &&
+                  context->inline_text_length + 2 * (uint32_t)text.length <=
+                      INLINE_TEXT_CAPACITY &&
+                  context->inline_span_count < INLINE_SPAN_CAPACITY;
+      uint32_t caret_byte =
+          caret_offset == 0xFFFFFFFF
+              ? 0xFFFFFFFF
+              : utf8_bytes_for_cps(text.chars, caret_offset, text.length);
+      if (merge) {
+        if (!run.open) {
+          uint32_t d = depth - 1;
+          while (d > 0 && context->open_inline[d])
+            d--;
+          run = (PendingRun){
+              .open = 1,
+              .start = context->inline_text_length,
+              .first = context->inline_span_count,
+              .align = context->open_text_align[d] - 1u,
+              .line_start = 1,
+          };
+        }
+        uint32_t from = context->inline_text_length;
+        uint32_t at =
+            inline_append(context, &run, text.chars, (uint32_t)text.length,
+                          context->open_white_space[depth - 1], caret_byte);
+        if (at > context->inline_text_length)
+          at = context->inline_text_length;
+        if (from > context->inline_text_length)
+          from = context->inline_text_length;
+        text.chars = &context->inline_text[from];
+        text.length = (int32_t)(context->inline_text_length - from);
+        caret_byte = at == 0xFFFFFFFF ? at : at - from;
+      }
+
       if (caret_offset != 0xFFFFFFFF && !caret->declared) {
         caret->text = text;
-        caret->byte_offset =
-            utf8_bytes_for_cps(text.chars, caret_offset, text.length);
+        caret->byte_offset = caret_byte;
         caret->declared = true;
       }
 
@@ -1435,30 +1687,138 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
        * is ATTR_DEFAULT for a terminal-themed resolved fg. */
       config.textColor.a = (float)((attrs & 0x7f) | (fg.symbolic ? 0x80 : 0));
 
+      if (merge) {
+        if (text.length > 0) {
+          InlineSpan *span =
+              &context->inline_spans[context->inline_span_count++];
+          span->end = context->inline_text_length - run.start;
+          span->fg = color(config.textColor) |
+                     (((uint32_t)(uint8_t)config.textColor.a) << 24);
+          span->bg = (uint32_t)(uintptr_t)config.userData;
+          if (span->bg == BG_KEEP)
+            span->bg = context->open_bg[depth - 1];
+          span->box = context->open_inline[depth - 1]
+                          ? context->open_box[depth - 1]
+                          : -1;
+        }
+        break;
+      }
       Clay__OpenTextElement(text, config);
       break;
     }
 
-    case CLAYTERM_OP_CLOSE_ELEMENT:
-      Clay__CloseElement();
+    case CLAYTERM_OP_CLOSE_ELEMENT: {
+      int inline_box = depth > 0 && depth <= FRAME_ELEMENT_CAPACITY &&
+                       context->open_inline[depth - 1];
+      if (depth)
+        depth--;
+      if (!inline_box) {
+        flush_inline_run(context, &run);
+        Clay__CloseElement();
+      }
       record_close(ct, i * 4);
       if (color_overflow)
         color_overflow--;
       else if (color_depth)
         color_depth--;
       break;
+    }
 
     default:
       break;
     }
   }
 
+  flush_inline_run(context, &run);
   return Clay_EndLayout(deltaTime);
 }
 
-static void commit_current_frame(struct Clayterm *ct, float px, float py,
-                                 int pointer) {
+static void inline_fragment(FrameContext *c, int32_t box, int x, int y, int w) {
+  if (box < 0 || w <= 0)
+    return;
+  if (c->inline_fragment_count < INLINE_SPAN_CAPACITY)
+    c->inline_fragments[c->inline_fragment_count++] =
+        (InlineFragment){.box = box, .x = x, .y = y, .w = w};
+  for (int32_t b = box; b >= 0; b = c->inline_boxes[b].parent) {
+    InlineBox *ib = &c->inline_boxes[b];
+    if (!ib->seen) {
+      *ib = (InlineBox){.id = ib->id,
+                        .parent = ib->parent,
+                        .x0 = x,
+                        .y0 = y,
+                        .x1 = x + w,
+                        .y1 = y + 1,
+                        .seen = true};
+      continue;
+    }
+    if (x < ib->x0)
+      ib->x0 = x;
+    if (y < ib->y0)
+      ib->y0 = y;
+    if (x + w > ib->x1)
+      ib->x1 = x + w;
+    if (y + 1 > ib->y1)
+      ib->y1 = y + 1;
+  }
+}
+
+/* Lay out inline box fragments from merged text commands, cell by cell as
+ * render_text places them, so hit tests and bounds can see inline boxes. */
+static void layout_inline_boxes(FrameContext *c, Clay_RenderCommandArray cmds) {
+  if (!c->inline_box_count)
+    return;
+  for (int32_t j = 0; j < cmds.length; j++) {
+    Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
+    if (cmd->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT ||
+        cmd->renderData.text.fontId != INLINE_RUN_FONT_ID)
+      continue;
+    InlineRun *run = (InlineRun *)cmd->userData;
+    InlineSpan *spans = &c->inline_spans[run->first];
+    const char *p = cmd->renderData.text.stringContents.chars;
+    int rem = cmd->renderData.text.stringContents.length;
+    int x = cell_edge(cmd->boundingBox.x);
+    int y = cell_edge(cmd->boundingBox.y);
+    uint32_t si = 0;
+    int32_t box = -1;
+    int start = x;
+    while (rem > 0) {
+      uint32_t off = (uint32_t)(p - run->base);
+      while (si + 1 < run->count && off >= spans[si].end)
+        si++;
+      if (spans[si].box != box) {
+        inline_fragment(c, box, start, y, x - start);
+        box = spans[si].box;
+        start = x;
+      }
+      uint32_t cp;
+      int n = utf8_decode(&cp, p);
+      if (n <= 0) {
+        n = 1;
+        cp = 0xfffd;
+      }
+      int cw = wcwidth(cp);
+      if (rem - n > 0) {
+        uint32_t next;
+        int n2 = utf8_decode(&next, p + n);
+        if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
+          cw = 2;
+          n += n2;
+        }
+      }
+      x += cw < 0 ? 1 : cw;
+      p += n;
+      rem -= n;
+    }
+    inline_fragment(c, box, start, y, x - start);
+  }
+}
+
+static void commit_current_frame(struct Clayterm *ct,
+                                 Clay_RenderCommandArray cmds, float px,
+                                 float py, int pointer) {
   Frame *frame = ct->frames.current;
+  FrameContext *context = frame->context;
+  layout_inline_boxes(context, cmds);
   /* Clay skips layout and leaves old hit-test results on element overflow.
    * Those bounds and strings do not describe this frame. */
   if (ct->clay->booleanWarnings.maxElementsExceeded) {
@@ -1483,6 +1843,29 @@ static void commit_current_frame(struct Clayterm *ct, float px, float py,
         break;
       }
       frame->pointer_ids[frame->pointer_count++] = id;
+    }
+    int cx = (int)__builtin_floorf(px), cy = (int)__builtin_floorf(py);
+    for (uint32_t f = 0; f < context->inline_fragment_count; f++) {
+      InlineFragment *fr = &context->inline_fragments[f];
+      if (cy != fr->y || cx < fr->x || cx >= fr->x + fr->w)
+        continue;
+      int32_t chain[FRAME_CLIP_STACK_MAX * 4];
+      int n = 0;
+      for (int32_t b = fr->box;
+           b >= 0 && n < (int)(sizeof chain / sizeof *chain);
+           b = context->inline_boxes[b].parent)
+        chain[n++] = b;
+      while (n-- > 0) {
+        Clay_String id = context->inline_boxes[chain[n]].id.stringId;
+        if (!id.length)
+          continue;
+        if (frame->pointer_count == FRAME_ELEMENT_CAPACITY) {
+          report_element_capacity_exceeded(ct);
+          break;
+        }
+        frame->pointer_ids[frame->pointer_count++] = id;
+      }
+      break;
     }
   }
 }
@@ -1643,7 +2026,7 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
   Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
 
   // compute final book keeping
-  commit_current_frame(ct, px, py, pointer);
+  commit_current_frame(ct, commands, px, py, pointer);
 
   // draw the cells for this frame
   draw_current_frame(ct, commands);
@@ -1707,7 +2090,16 @@ int get_element_info(struct Clayterm *ct, const char *name, int name_len,
   const ElementInfo *info = &frame->elements[index];
   Clay_ElementData data = Clay_GetElementData(info->id);
   if (!data.found) {
-    return 0;
+    FrameContext *c = frame->context;
+    uint32_t b = 0;
+    while (b < c->inline_box_count && c->inline_boxes[b].id.id != eid.id)
+      b++;
+    if (b == c->inline_box_count || !c->inline_boxes[b].seen)
+      return 0;
+    InlineBox *ib = &c->inline_boxes[b];
+    data.boundingBox =
+        (Clay_BoundingBox){(float)ib->x0, (float)ib->y0,
+                           (float)(ib->x1 - ib->x0), (float)(ib->y1 - ib->y0)};
   }
   memcpy(out, &data.boundingBox, sizeof(data.boundingBox));
   out[4] = info->offset;
