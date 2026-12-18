@@ -11,7 +11,7 @@ void cells_fill(Cell *buf, int w, int h, uint32_t ch, uint32_t fg,
 }
 
 int cell_cmp(Cell *a, Cell *b) {
-  if (a->ch != b->ch || a->fg != b->fg || a->bg != b->bg)
+  if (a->ch != b->ch || a->fg != b->fg || a->bg != b->bg || a->ul != b->ul)
     return 1;
   for (int i = 0; i < CELL_MAX_COMBINING; i++) {
     if (a->combining[i] != b->combining[i])

@@ -13,6 +13,7 @@ struct Clayterm;
 #define RENDER_CAP_SYNC_OUTPUT (1u << 0)
 #define RENDER_CAP_POINTER_SHAPE (1u << 1)
 #define RENDER_CAP_TRUE_COLOR (1u << 2)
+#define RENDER_CAP_STYLED_UNDERLINE (1u << 3)
 
 /* Packed directives and their property-group masks. */
 #define CLAYTERM_OP_OPEN_ELEMENT 0x02
@@ -29,7 +30,8 @@ struct Clayterm;
 #define CLAYTERM_PROP_TRANSITION 0x40
 #define CLAYTERM_PROP_CURSOR 0x80
 #define CLAYTERM_PROP_COLOR 0x200
-#define CLAYTERM_PROP_MASK 0x2ffu
+#define CLAYTERM_PROP_UNDERLINE 0x800
+#define CLAYTERM_PROP_MASK 0xaffu
 
 /* Symbolic color words, resolved while rendering the frame (renderer-spec
  * 8.5, 12.1). A zero alpha byte with these low bits marks the word symbolic. */

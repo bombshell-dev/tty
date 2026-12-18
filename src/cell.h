@@ -15,6 +15,10 @@ typedef struct {
   uint32_t bg; /* 0xAARRGGBB — upper byte: attribute flags */
   uint32_t combining[CELL_MAX_COMBINING]; /* zero-terminated combining-mark
                                              codepoints */
+  /* Underline style and color (renderer-spec 7.14): the UL_STYLE_* code in
+   * bits 24-26 over a cell color word, the underline color. 0 when the cell
+   * has no underline. */
+  uint32_t ul;
   /* Hyperlink target (renderer-spec 7.13): word index of the href's length
    * word in the owning frame's runlist, or 0 for no link. Compared by target
    * bytes, never by index, because each frame has its own runlist. */
@@ -33,6 +37,16 @@ typedef struct {
 #define ATTR_PALETTE 0x00000100 /* with ATTR_DEFAULT: low byte is the index */
 
 #define ATTR_STYLE 0x7F000000 /* the style flags above */
+
+/* Underline styles in Cell.ul, numbered as the kitty SGR 4:N subparameters. */
+#define UL_STYLE_SHIFT 24
+#define UL_STYLE_MASK 0x07000000
+#define UL_SOLID 1
+#define UL_DOUBLE 2
+#define UL_WAVY 3
+#define UL_DOTTED 4
+#define UL_DASHED 5
+
 #define ATTR_MASK 0xFF000000
 #define COLOR_MASK 0x00FFFFFF
 

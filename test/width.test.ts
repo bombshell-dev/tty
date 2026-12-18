@@ -170,6 +170,7 @@ describe("width", () => {
       pointerShape: false,
       colors: 256,
       trueColor: false,
+      styledUnderline: false,
     });
 
     // TextEncoder never produces surrogate bytes, so pack a placeholder

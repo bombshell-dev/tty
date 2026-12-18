@@ -193,6 +193,14 @@ const PointerShape = Type.Union(POINTER_SHAPES.map((s) => Type.Literal(s)));
 
 const CloseElement = Type.Object({ directive: Type.Literal(0x04) });
 
+const UnderlineStyle = Type.Union([
+  Type.Literal("solid"),
+  Type.Literal("double"),
+  Type.Literal("dotted"),
+  Type.Literal("dashed"),
+  Type.Literal("wavy"),
+]);
+
 const OpenElement = Type.Object({
   directive: Type.Literal(0x02),
   id: Type.String(),
@@ -205,6 +213,8 @@ const OpenElement = Type.Object({
   floating: Type.Optional(Floating),
   transition: Type.Optional(Transition),
   cursor: Type.Optional(PointerShape),
+  underline: Type.Optional(UnderlineStyle),
+  underlineColor: Type.Optional(color),
 });
 
 const TextOp = Type.Object({
@@ -216,6 +226,8 @@ const TextOp = Type.Object({
   fontId: Type.Optional(u8),
   wrap: Type.Optional(u8),
   attrs: Type.Optional(u8),
+  underline: Type.Optional(UnderlineStyle),
+  underlineColor: Type.Optional(color),
   href: Type.Optional(Type.String()),
 });
 
