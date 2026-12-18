@@ -472,7 +472,7 @@ The renderer consumes the read-only capability snapshot maintained by
 `Term.update()`. A protocol that changes emitted bytes MUST define its gating
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
-shape (§7.10), window title (§7.12), and color encoding
+shape (§7.10), window title (§7.12), hyperlinks (§7.13), and color encoding
 ([Color Encoding Specification](color-encoding-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
@@ -621,6 +621,25 @@ caller renders a frame without `title` and writes the result's `output`.
 **No capability gate.** Terminals that do not implement OSC 2 or the title stack
 ignore the sequences, so no capability gates them.
 
+### 7.13 Hyperlinks
+
+A `text()` directive MAY declare an `href` string. The visible cells of that
+text link to the target, including spaces within the text and text on each
+wrapped row. Surrounding padding and borders are outside the link. Adding a link
+leaves layout, text measurement, and pointer events unchanged.
+
+An absent or empty `href` creates no link. Unicode targets are preserved as
+supplied. For example, `https://example.com/café` links to that exact target. If
+a target contains a control character that would interfere with terminal output,
+the text renders unlinked and the renderer reports `"INVALID_HREF"` (§12.3).
+
+Changing a cell's resolved target counts as a cell change under §7.3. The
+renderer emits hyperlinks using
+[OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
+without a capability gate. In line mode (§8.2.2), each row stands on its own,
+with no hyperlink active at a row-separating newline. No hyperlink remains
+active after a frame.
+
 ---
 
 ## 8. Public Rendering API
@@ -746,6 +765,9 @@ not occupied by emitted glyphs. When `props.bg` is omitted, text rendering MUST
 NOT override the background already present in each glyph cell; element
 backgrounds established by `open({ bg })` remain in effect, and the terminal
 default remains in effect where no element background applies.
+
+When `props.href` is provided, the glyph cells emitted by that text directive
+link to it (§7.13).
 
 **Grapheme cluster preservation.** When `content` contains grapheme clusters — a
 base codepoint followed by one or more combining marks (Unicode codepoints with
@@ -1155,9 +1177,9 @@ terminal-management operations:
 
 These are the caller's responsibility. The renderer's output contains only the
 escape sequences needed to render the frame content (cursor positioning for cell
-writes, SGR attributes for styling, and UTF-8 text) and, when a `caret`
-declaration is present, the cursor-positioning and cursor-visibility sequences
-specified in §7.6.
+writes, SGR attributes for styling, OSC 8 for linked text (§7.13), and UTF-8
+text) and, when a `caret` declaration is present, the cursor-positioning and
+cursor-visibility sequences specified in §7.6.
 
 Capability-specific output modes are not terminal-state management owned by the
 foundation renderer. Each capability section of §7 defines its own state
@@ -1327,8 +1349,8 @@ input or lets it pass through, `clipTo` controls inherited clipping, and
 
 The `text()` constructor accepts: `color`, `bg`, `fontSize`, `letterSpacing`,
 `lineHeight`, and attribute flags (`bold`, `italic`, `underline`,
-`strikethrough`). The `color` and `bg` fields accept the color values of §8.5
-(packed ARGB number or CSS color string).
+`strikethrough`), and `href` (§7.13). The `color` and `bg` fields accept the
+color values of §8.5 (packed ARGB number or CSS color string).
 
 These property groups represent the current implementation surface. New groups
 and fields have been added incrementally and more may follow.
@@ -1463,7 +1485,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
 
 - `type`: a string identifying the error category. The following types are
   defined. Most mirror Clay's error taxonomy; `"CLIP_DEPTH_EXCEEDED"`,
-  `"COMBINING_MARKS_EXCEEDED"`, and `"TITLE_TOO_LONG"` are Clayterm-specific.
+  `"COMBINING_MARKS_EXCEEDED"`, `"TITLE_TOO_LONG"`, and `"INVALID_HREF"` are
+  Clayterm-specific.
   - `"TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED"`
   - `"ARENA_CAPACITY_EXCEEDED"`
   - `"ELEMENTS_CAPACITY_EXCEEDED"`
@@ -1483,6 +1506,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
   - `"TITLE_TOO_LONG"` — A render emitted a window title truncated to the
     renderer's length cap (see §7.12). Reported only by renders that emit a
     title sequence. The `message` SHOULD identify the cap.
+  - `"INVALID_HREF"` — A text directive supplied a target containing a control
+    character that would interfere with terminal output (§7.13).
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
@@ -1517,8 +1542,8 @@ acknowledged gaps, and the approach may evolve.
 
 **`validate(ops)`** — A public API function that checks a directive array for
 structural errors (unbalanced open/close pairs, invalid field types — including
-color fields, which must be a packed ARGB number or a §8.5 CSS color string).
-Exported and used in tests.
+color fields, which must be a packed ARGB number or a §8.5 CSS color string, and
+`href`, which must be a string). Exported and used in tests.
 
 **`validated(term)`** — An optional wrapper that validates directives before
 rendering, including rejecting expired replay directives. These diagnostics are

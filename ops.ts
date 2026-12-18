@@ -31,6 +31,7 @@ const OP_OPEN_ELEMENT = 0x02;
 const OP_TEXT = 0x03;
 const OP_CLOSE_ELEMENT = 0x04;
 const OP_REPLAY = 0x05;
+const PACKED_LINKED_TEXT = 0x06;
 
 /* Property group masks for OPEN_ELEMENT */
 const PROP_LAYOUT = 0x01;
@@ -355,7 +356,7 @@ export function pack(
       }
 
       case OP_TEXT: {
-        view.setUint32(o, OP_TEXT, true);
+        view.setUint32(o, op.href ? PACKED_LINKED_TEXT : OP_TEXT, true);
         o += 4;
         // The fg word's bit 31 travels in the attrs byte (0x80). An omitted
         // color packs as currentcolor, which inherits (§8.5).
@@ -388,6 +389,11 @@ export function pack(
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
+
+        // Only linked text carries a target in the packed stream.
+        if (op.href) {
+          o = packString(view, bytes, op.href, o, end, "text href");
+        }
         break;
       }
     }
@@ -602,6 +608,11 @@ export interface Text {
   wrap?: number;
   attrs?: number;
   caret?: number;
+  /**
+   * Link target for this text's glyph cells (renderer-spec §7.13). Printable
+   * ASCII only; percent-encode anything else.
+   */
+  href?: string;
 }
 
 interface Replay {

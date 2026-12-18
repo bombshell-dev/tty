@@ -59,6 +59,8 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   frame->metadata_exceeded = false;
   frame->clip_depth_exceeded = false;
   frame->combining_exceeded = false;
+  frame->href_invalid = false;
+  frame->has_links = false;
   frame->animating_count = 0;
   frame->hover_shape = 0;
   frame->clip.depth = 0;
@@ -66,7 +68,11 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   frame->clip.enabled = false;
   frame->emission.lastfg = frame->emission.lastbg = 0xffffffff;
   frame->emission.lastx = frame->emission.lasty = -1;
+  frame->emission.link = 0;
+  frame->context->output.data = frame->context->output_fixed;
+  frame->context->output.capacity = frame->context->output_fixed_capacity;
   frame->context->output.length = 0;
+  frame->context->output.overflow = 0;
   frame_reset_caret(frame);
   frame->pointer_shape = previous_frame->pointer_shape;
   frame->cursor_visible = previous_frame->cursor_visible;

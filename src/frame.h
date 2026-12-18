@@ -27,6 +27,15 @@ typedef struct {
 
 typedef struct FrameContext FrameContext;
 
+/* Per-text values resolved by the runlist walk and read back by the text
+ * render command. */
+typedef struct {
+  /* Resolved background cell word, or BG_KEEP. */
+  uint32_t bg;
+  /* Cell link for a valid href (see Cell.link), or 0. */
+  uint32_t link;
+} TextStyle;
+
 /* A color before or after field resolution (renderer-spec 8.5). Unresolved,
  * a symbolic word is a palette entry or a default keyword; resolved, it is a
  * cell word (ATTR_DEFAULT, optionally with ATTR_PALETTE). Otherwise word is
@@ -170,6 +179,12 @@ typedef struct {
   /* Whether combining-mark overflow has been reported this render. */
   bool combining_exceeded;
 
+  /* Whether an invalid text href has been reported this render. */
+  bool href_invalid;
+
+  /* A rendered text command had a link, even if clipped or overdrawn. */
+  bool has_links;
+
   /* Number of transition callbacks that reported unfinished work this render.
    * A nonzero count sets the host's animating result. */
   uint32_t animating_count;
@@ -224,6 +239,10 @@ typedef struct {
 
     /* Last character position used to elide CUP; -1 forces positioning. */
     int lastx, lasty;
+
+    /* Hyperlink the output stream has open (renderer-spec 7.13), as an
+     * index into this frame's runlist; 0 when none is open. */
+    uint32_t link;
   } emission;
 } Frame;
 
@@ -249,10 +268,19 @@ struct FrameContext {
    * bottom, left), referenced by Clay border commands during one render. The
    * runlist keeps the unresolved words so replays resolve afresh. */
   uint32_t border_colors[FRAME_ELEMENT_CAPACITY][8];
+  /* Resolved style of each text directive, referenced by Clay text commands
+   * during one render. Clay's element limit is no higher, so every text Clay
+   * accepts has a slot. */
+  TextStyle text_styles[FRAME_ELEMENT_CAPACITY];
 
   /* Shared terminal bytes from the latest render; replaced by the next render.
-   * Resize rebinds this buffer to the dimension-dependent storage. */
+   * Every render starts in the fixed storage below and leaves it only when
+   * its bytes outgrow it (see output_grow in clayterm.c). */
   Buffer output;
+
+  /* Dimension-dependent output storage, rebound by resize. */
+  char *output_fixed;
+  int output_fixed_capacity;
 };
 
 /* Initialize both frames and shared scratch in place. base provides two

@@ -55,6 +55,33 @@ describe("pack", () => {
       .toThrow(/transfer buffer capacity exceeded while packing text content/);
   });
 
+  it("packs a text href as length-prefixed UTF-8 after the content", () => {
+    let encoder = new TextEncoder();
+    let memory = new ArrayBuffer(256);
+    let href = "https://example.com";
+
+    let plain = pack([text("docs")], memory, 0, memory.byteLength) * 4;
+    expect(pack([text("docs", { href: "" })], memory, 0) * 4).toBe(plain);
+    let linked = pack([text("docs", { href })], memory, 0, memory.byteLength) *
+      4;
+    let expected = encoder.encode(href);
+    expect(linked - plain).toBe(4 + Math.ceil(expected.length / 4) * 4);
+    expect(new DataView(memory).getUint32(plain, true)).toBe(
+      expected.length,
+    );
+    expect(new Uint8Array(memory, plain + 4, expected.length)).toEqual(
+      expected,
+    );
+  });
+
+  it("throws a descriptive RangeError when a text href exceeds the transfer buffer", () => {
+    let memory = new ArrayBuffer(64);
+    expect(() => pack([text("docs", { href: "x".repeat(128) })], memory, 0, 64))
+      .toThrow(RangeError);
+    expect(() => pack([text("docs", { href: "x".repeat(128) })], memory, 0, 64))
+      .toThrow(/transfer buffer capacity exceeded while packing text href/);
+  });
+
   it("throws a descriptive RangeError when an element id exceeds the transfer buffer", () => {
     let memory = new ArrayBuffer(16);
     let error: unknown;

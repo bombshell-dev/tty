@@ -1,12 +1,16 @@
-/* buffer.c — fixed-capacity byte buffer */
+/* buffer.c — byte buffer with a fixed capacity its owner may grow */
 
 #include "buffer.h"
 #include "mem.h"
 #include "utf8.h"
 
 void buf_put(Buffer *b, const char *s, int n) {
-  if (b->length + n > b->capacity)
-    return;
+  if (n > b->capacity - b->length) {
+    if (b->overflow || !b->grow || !b->grow(b, n)) {
+      b->overflow = 1;
+      return;
+    }
+  }
   memcpy(b->data + b->length, s, n);
   b->length += n;
 }
