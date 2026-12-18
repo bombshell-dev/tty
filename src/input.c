@@ -1097,7 +1097,15 @@ static int parse_csi_private(struct InputState *st) {
       i++;
 
       if (c == 'u' && intermediate == 0) {
-        emit_cap_bool(st, CAP_KITTY_KEYBOARD, 1);
+        /* A flags value past the parameter limit is malformed: consume the
+         * reply and emit nothing (terminfo-spec section 6.3). */
+        if (nums[0] <= MAX_CSI_PARAM) {
+          emit_cap_bool(st, CAP_KITTY_KEYBOARD, 1);
+          struct InputEvent *ev = emit(st);
+          ev->type = EVENT_CAPABILITY;
+          ev->key = CAP_KITTY_KEYBOARD_FLAGS;
+          ev->ch = nums[0] > 0 ? (uint32_t)nums[0] & KITTY_FLAGS_MASK : 0;
+        }
       } else if (c == 'y' && intermediate == '$') {
         if (nums[0] == 2026 && ni >= 2) {
           int v = nums[1];
@@ -1111,8 +1119,10 @@ static int parse_csi_private(struct InputState *st) {
         }
         /* other reports and Ps values: consumed silently */
       } else if (c == 'c' && intermediate == 0) {
-        /* DA1 fence: consumed silently, MUST NOT surface as CapabilityEvent */
+        /* DA1 fence: surfaces as a ProbeCompleteEvent, never as a
+         * CapabilityEvent (terminfo-spec section 9.2). */
         st->tcap = 0;
+        emit(st)->type = EVENT_PROBE_COMPLETE;
       } else {
         return PARSE_ERR;
       }

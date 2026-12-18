@@ -1204,6 +1204,37 @@ hi
       term.update([{ type: "capability", key: "color-scheme", value: "dark" }]);
       expect(term.capabilities.theme.scheme).toBe("dark");
     });
+
+    it("starts with no kitty keyboard flags", () => {
+      expect(term.capabilities.kittyKeyboardFlags).toEqual([]);
+    });
+
+    it("holds the flags of the latest kitty-keyboard-flags event", () => {
+      let flags: InputEvent[] = [
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes"],
+        },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["report-event-types", "report-all-keys-as-escape-codes"],
+        },
+      ];
+      term.update(flags);
+      expect(term.capabilities.kittyKeyboardFlags).toEqual([
+        "report-event-types",
+        "report-all-keys-as-escape-codes",
+      ]);
+      expect(Object.isFrozen(term.capabilities.kittyKeyboardFlags)).toBe(true);
+    });
+
+    it("treats probe-complete as a no-op", () => {
+      let before = term.capabilities;
+      term.update([{ type: "probe-complete" }]);
+      expect(term.capabilities).toEqual(before);
+    });
   });
 
   describe("update", () => {

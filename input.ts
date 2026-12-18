@@ -14,6 +14,7 @@ import {
   CAP_FOREGROUND_COLOR,
   CAP_KITTY_GRAPHICS,
   CAP_KITTY_KEYBOARD,
+  CAP_KITTY_KEYBOARD_FLAGS,
   CAP_POINTER_SHAPE,
   CAP_SYNC_OUTPUT,
   COLOR_SCHEME_DARK,
@@ -23,6 +24,7 @@ import {
   EVENT_CURSOR,
   EVENT_KEY,
   EVENT_MOUSE,
+  EVENT_PROBE_COMPLETE,
   EVENT_RESIZE,
   KEY_ALT_LEFT,
   KEY_ALT_RIGHT,
@@ -388,6 +390,43 @@ export interface CursorEvent {
 export type ColorDepth = "truecolor" | "256" | "16";
 
 /**
+ * A kitty keyboard progressive-enhancement flag, as reported by a
+ * `CSI ? flags u` reply.
+ * @see https://sw.kovidgoyal.net/kitty/keyboard-protocol/#progressive-enhancement
+ */
+export type KittyKeyboardFlag =
+  | "disambiguate-escape-codes"
+  | "report-event-types"
+  | "report-alternate-keys"
+  | "report-all-keys-as-escape-codes"
+  | "report-associated-text"
+  | "report-serials";
+
+/** Flag names in ascending bit order: index i names bit `1 << i`. */
+const KITTY_KEYBOARD_FLAGS: readonly KittyKeyboardFlag[] = [
+  "disambiguate-escape-codes",
+  "report-event-types",
+  "report-alternate-keys",
+  "report-all-keys-as-escape-codes",
+  "report-associated-text",
+  "report-serials",
+];
+
+function kittyKeyboardFlags(bits: number): readonly KittyKeyboardFlag[] {
+  return Object.freeze(
+    KITTY_KEYBOARD_FLAGS.filter((_, index) => bits & (1 << index)),
+  );
+}
+
+/**
+ * Emitted by scan() when the DA1 reply that fences a probe batch arrives.
+ * Every reply to that batch has been reported before it.
+ */
+export interface ProbeCompleteEvent {
+  readonly type: "probe-complete";
+}
+
+/**
  * A probe-response event emitted by scan() when the terminal answers one
  * of the capability queries in TerminalInfo.probe. Route to term.update().
  */
@@ -429,6 +468,11 @@ export type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "kitty-keyboard-flags";
+    readonly value: readonly KittyKeyboardFlag[];
+  }
+  | {
+    readonly type: "capability";
     readonly key: "kitty-graphics";
     readonly value: boolean;
   }
@@ -451,6 +495,7 @@ export type InputEvent =
   | ResizeEvent
   | CursorEvent
   | CapabilityEvent
+  | ProbeCompleteEvent
   | PointerEvent;
 
 /**
@@ -743,6 +788,12 @@ function mapCapEvent(
         key: "kitty-keyboard",
         value: native.ch !== 0,
       };
+    case CAP_KITTY_KEYBOARD_FLAGS:
+      return {
+        type: "capability",
+        key: "kitty-keyboard-flags",
+        value: kittyKeyboardFlags(native.ch),
+      };
     case CAP_KITTY_GRAPHICS:
       return {
         type: "capability",
@@ -817,6 +868,9 @@ function mapEvent(
     }
     case EVENT_CURSOR: {
       return { type: "cursor", row: native.y, column: native.x };
+    }
+    case EVENT_PROBE_COMPLETE: {
+      return { type: "probe-complete" };
     }
     default: {
       return mapKeyEvent(native);
