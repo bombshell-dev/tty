@@ -73,5 +73,8 @@ int get_element_info(struct Clayterm *ct, const char *name, int name_len,
 int pointer_over_count(struct Clayterm *ct);
 int pointer_over_id_string_length(struct Clayterm *ct, int index);
 int pointer_over_id_string_ptr(struct Clayterm *ct, int index);
+int hit_test(struct Clayterm *ct, int x, int y);
+int hit_id_string_length(struct Clayterm *ct, int index);
+int hit_id_string_ptr(struct Clayterm *ct, int index);
 
 #endif

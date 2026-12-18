@@ -8,6 +8,8 @@
  *   output          — pointer to output byte buffer
  *   length          — length of output byte buffer
  *   measure         — Clay text measurement callback
+ *   hit_test, hit_id_string_length, hit_id_string_ptr
+ *                   — ids at a cell in the last layout, topmost first
  *   error_count, error_type, error_message_length, error_message_ptr
  *                   — per-render Clay error accessors
  */
@@ -1731,6 +1733,74 @@ int pointer_over_id_string_ptr(struct Clayterm *ct, int index) {
   if (index < 0 || index >= frame->pointer_count)
     return 0;
   return (int)frame->pointer_ids[index].chars;
+}
+
+/* Clay lists hits root by root, topmost first, each root in preorder.
+ * Replaying the same preorder walk finds where each root's hits end, so each
+ * run can be reversed to put descendants before ancestors. */
+static int order_hits(Clay_Context *clay) {
+  Clay_ElementIdArray *ids = &clay->pointerOverIds;
+  Clay__int32_tArray dfs = clay->layoutElementChildrenBuffer;
+  int pos = 0;
+  for (int r = clay->layoutElementTreeRoots.length - 1;
+       r >= 0 && pos < ids->length; r--) {
+    int start = pos;
+    dfs.length = 0;
+    Clay__int32_tArray_Add(
+        &dfs, (int32_t)clay->layoutElementTreeRoots.internalArray[r]
+                  .layoutElementIndex);
+    while (dfs.length > 0 && pos < ids->length) {
+      Clay_LayoutElement *el =
+          &clay->layoutElements.internalArray[dfs.internalArray[--dfs.length]];
+      if (el->id == ids->internalArray[pos].id)
+        pos++;
+      if (el->isTextElement)
+        continue;
+      for (int i = el->children.length - 1; i >= 0; i--)
+        Clay__int32_tArray_Add(&dfs, el->children.elements[i]);
+    }
+    for (int a = start, b = pos - 1; a < b; a++, b--) {
+      Clay_ElementId t = ids->internalArray[a];
+      ids->internalArray[a] = ids->internalArray[b];
+      ids->internalArray[b] = t;
+    }
+  }
+  uint32_t container = clay->layoutElements.internalArray[0].id;
+  int count = 0;
+  for (int i = 0; i < ids->length; i++) {
+    if (ids->internalArray[i].stringId.length &&
+        ids->internalArray[i].id != container)
+      ids->internalArray[count++] = ids->internalArray[i];
+  }
+  ids->length = count;
+  return count;
+}
+
+int hit_test(struct Clayterm *ct, int x, int y) {
+  if (!ct->frames.previous->layout_valid || x < 0 || y < 0 || x >= ct->w ||
+      y >= ct->h)
+    return 0;
+  Clay_SetCurrentContext(ct->clay);
+  Clay_PointerData pointer = ct->clay->pointerInfo;
+  uint8_t shape = ct->frames.current->hover_shape;
+  Clay_SetPointerState((Clay_Vector2){x + 0.5f, y + 0.5f}, false);
+  ct->clay->pointerInfo = pointer;
+  ct->frames.current->hover_shape = shape;
+  return order_hits(ct->clay);
+}
+
+int hit_id_string_length(struct Clayterm *ct, int index) {
+  Clay_ElementIdArray *ids = &ct->clay->pointerOverIds;
+  if (index < 0 || index >= ids->length)
+    return 0;
+  return ids->internalArray[index].stringId.length;
+}
+
+int hit_id_string_ptr(struct Clayterm *ct, int index) {
+  Clay_ElementIdArray *ids = &ct->clay->pointerOverIds;
+  if (index < 0 || index >= ids->length)
+    return 0;
+  return (int)ids->internalArray[index].stringId.chars;
 }
 
 void measure(int ret, int txt) {

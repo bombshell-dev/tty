@@ -107,6 +107,7 @@ export interface Native {
   output(ct: number): number;
   length(ct: number): number;
   getPointerOverIds(): string[];
+  hitTest(x: number, y: number): string[];
   getElementInfo(id: string): { bounds: BoundingBox; replay: Op } | undefined;
   animating(ct: number): number;
   errorCount(ct: number): number;
@@ -179,6 +180,9 @@ export async function createTermNative(
     pointer_over_count(ct: number): number;
     pointer_over_id_string_length(ct: number, index: number): number;
     pointer_over_id_string_ptr(ct: number, index: number): number;
+    hit_test(ct: number, x: number, y: number): number;
+    hit_id_string_length(ct: number, index: number): number;
+    hit_id_string_ptr(ct: number, index: number): number;
     get_element_info(
       ct: number,
       name: number,
@@ -306,6 +310,17 @@ export async function createTermNative(
         let len = ct.pointer_over_id_string_length(statePtr!, i);
         if (len === 0) continue;
         let ptr = ct.pointer_over_id_string_ptr(statePtr!, i);
+        ids.push(decoder.decode(new Uint8Array(memory.buffer, ptr, len)));
+      }
+      return ids;
+    },
+    hitTest(x: number, y: number): string[] {
+      let decoder = new TextDecoder();
+      let count = ct.hit_test(statePtr!, x, y);
+      let ids: string[] = [];
+      for (let i = 0; i < count; i++) {
+        let len = ct.hit_id_string_length(statePtr!, i);
+        let ptr = ct.hit_id_string_ptr(statePtr!, i);
         ids.push(decoder.decode(new Uint8Array(memory.buffer, ptr, len)));
       }
       return ids;

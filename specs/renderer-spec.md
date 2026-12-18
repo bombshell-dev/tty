@@ -1415,6 +1415,7 @@ The `info` field implements `RenderInfo`, a read-only lookup keyed by element id
 ```
 interface RenderInfo {
   get(id: string): ElementInfo | undefined;
+  at(x: number, y: number): string[];
 }
 
 interface ElementInfo {
@@ -1440,6 +1441,22 @@ result's `info` MUST NOT return metadata belonging to a later render.
 
 Querying an element with an empty-string id or an id not present in the frame
 returns `undefined`.
+
+`at(x, y)` returns the ids of the elements the pointer would be over at cell
+`(x, y)` in this result's frame, using the hit test behind pointer events
+(§12.4): cell coverage (§7.11), clip (§7.5), floating `zIndex`, and
+`pointerCaptureMode`. Replayed elements and their descendants are reported as
+direct directives would be. Elements without an id are omitted. The array is
+ordered topmost first: floating layers from highest to lowest, and within a
+layer, descendants before their ancestors and later siblings before earlier
+ones. A layer in `"capture"` mode that covers the cell hides the layers beneath
+it; one in `"passthrough"` mode does not.
+
+`at()` performs no layout, produces no output, and does not affect any render:
+the next render's pointer events and pointer shape (§7.10) are the same whether
+or not `at()` was called. `at()` returns `[]` when no element covers the cell,
+when `(x, y)` lies outside the viewport, after the next render completes, and
+after an `update()` that resizes the Term.
 
 The `errors` field contains any errors reported by the Clay layout engine during
 the most recent `render()` call. Each error is a `ClayError` object with:
