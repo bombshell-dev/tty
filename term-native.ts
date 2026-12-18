@@ -55,11 +55,13 @@ export interface RenderCapabilities {
   pointerShape: boolean;
   colors: number;
   trueColor: boolean;
+  styledUnderline: boolean;
 }
 
 const RENDER_CAP_SYNC_OUTPUT = 1 << 0;
 const RENDER_CAP_POINTER_SHAPE = 1 << 1;
 const RENDER_CAP_TRUE_COLOR = 1 << 2;
+const RENDER_CAP_STYLED_UNDERLINE = 1 << 3;
 
 /** Pointer passed to reduce(): absent, up, or down. */
 export const POINTER_ABSENT = 0;
@@ -207,7 +209,8 @@ export async function createTermNative(
   function setCaps(next: RenderCapabilities): void {
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
       (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0) |
-      (next.trueColor ? RENDER_CAP_TRUE_COLOR : 0);
+      (next.trueColor ? RENDER_CAP_TRUE_COLOR : 0) |
+      (next.styledUnderline ? RENDER_CAP_STYLED_UNDERLINE : 0);
     ct.set_capabilities(statePtr!, flags, next.colors);
   }
 

@@ -388,6 +388,16 @@ export function pack(
         view.setUint32(o, op.caret ?? 0xFFFFFFFF, true);
         o += 4;
 
+        // Underline word (§12.1): the style code in bits 24-26 over the
+        // underline color's attribute word. An omitted color packs as
+        // currentcolor, which resolves to the terminal's own underline color.
+        let underline = underlineStyleCode(op.underline);
+        let underlineColor = op.underlineColor === undefined
+          ? SYMBOLIC | CURRENT
+          : attrWord(op.underlineColor);
+        view.setUint32(o, ((underline << 24) | underlineColor) >>> 0, true);
+        o += 4;
+
         o = packString(view, bytes, op.content, o, end, "text content");
 
         // Only linked text carries a target in the packed stream.
@@ -613,6 +623,35 @@ export interface Text {
    * ASCII only; percent-encode anything else.
    */
   href?: string;
+  underline?: UnderlineStyle;
+  underlineColor?: Color;
+}
+
+/** The CSS `text-decoration-style` keywords (renderer-spec §7.14). */
+export type UnderlineStyle = "solid" | "double" | "dotted" | "dashed" | "wavy";
+
+/*
+ * Underline style codes on the wire, in bits 24-26 of the underline word.
+ * 0 means absent. They are the kitty SGR 4:N subparameters, so the renderer
+ * emits them as is.
+ */
+const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
+  solid: 1,
+  double: 2,
+  wavy: 3,
+  dotted: 4,
+  dashed: 5,
+};
+
+function underlineStyleCode(style: UnderlineStyle | undefined): number {
+  if (style === undefined) return 0;
+  let code = Object.hasOwn(UNDERLINE_STYLES, style)
+    ? UNDERLINE_STYLES[style]
+    : undefined;
+  if (code === undefined) {
+    throw new TypeError(`invalid underline style: "${style}"`);
+  }
+  return code;
 }
 
 interface Replay {
@@ -692,7 +731,8 @@ type CheckedColor<T> = T extends number ? T
 
 /* Applies CheckedColor to the color fields only; other fields pass through. */
 type CheckedColors<T> = {
-  [K in keyof T]: K extends "bg" | "color" ? CheckedColor<T[K]>
+  [K in keyof T]: K extends "bg" | "color" | "underlineColor"
+    ? CheckedColor<T[K]>
     : T[K] extends object ? CheckedColors<T[K]>
     : T[K];
 };

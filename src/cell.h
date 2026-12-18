@@ -19,6 +19,10 @@ typedef struct {
    * word in the owning frame's runlist, or 0 for no link. Compared by target
    * bytes, never by index, because each frame has its own runlist. */
   uint32_t link;
+  /* Underline style and color (renderer-spec 7.14): the UL_STYLE_* code in
+   * bits 24-26 over a cell color word, the underline color. 0 when the cell
+   * has no underline. */
+  uint32_t ul;
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */
@@ -34,6 +38,15 @@ typedef struct {
 
 /* Wire-only bg word: keep the existing cell bg. Never stored in a cell. */
 #define BG_KEEP 0x40000000
+
+/* Underline styles in Cell.ul, numbered as the kitty SGR 4:N subparameters. */
+#define UL_STYLE_SHIFT 24
+#define UL_STYLE_MASK 0x07000000
+#define UL_SOLID 1
+#define UL_DOUBLE 2
+#define UL_WAVY 3
+#define UL_DOTTED 4
+#define UL_DASHED 5
 
 #define ATTR_MASK 0xFF000000
 #define COLOR_MASK 0x00FFFFFF
