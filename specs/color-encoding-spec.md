@@ -122,16 +122,22 @@ indices 8–15. Standard red (index 1) emits `\x1b[31m` foreground and `\x1b[41m
 background.
 
 **Underline color.** An underline color (renderer-spec §7.14) is emitted with
-SGR `58`, the same parameters as SGR `38`, in every tier that has them:
+SGR `58` in the ITU T.416 colon form:
 
 | Tier          | Underline                 |
 | ------------- | ------------------------- |
-| `"truecolor"` | `\x1b[58;2;R;G;Bm`        |
-| `"256"`       | `\x1b[58;5;Nm`, N ∈ 0–255 |
-| `"16"`        | `\x1b[58;5;Nm`, N ∈ 0–15  |
+| `"truecolor"` | `\x1b[58:2::R:G:Bm`       |
+| `"256"`       | `\x1b[58:5:Nm`, N ∈ 0–255 |
+| `"16"`        | `\x1b[58:5:Nm`, N ∈ 0–15  |
+
+The colons keep the color inside one SGR parameter. A terminal that does not
+implement SGR `58` then ignores the whole parameter, where the semicolon form
+would let it read `2`, `5`, or the color components as other attributes, such as
+dim, blink, or reverse. Some terminals that do implement SGR `58` accept only
+the colon form.
 
 SGR `58` has no 4-bit form, so the `"16"` tier emits the nearest nominal palette
-index (§7) with the 256-color syntax. A palette entry `n` emits `\x1b[58;5;nm`
+index (§7) with the 256-color syntax. A palette entry `n` emits `\x1b[58:5:nm`
 in every tier, as CI-6 requires.
 
 ---
