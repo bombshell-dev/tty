@@ -25,7 +25,7 @@ creation or probe responses folded through `update()`.
 
 - How `trueColor` and `colors` in the capability snapshot select the encoding
   tier
-- The SGR format for foreground and background colors in each tier
+- The SGR format for foreground, background, and underline colors in each tier
 - The mapping from 24-bit RGB to the 256-color and 16-color palettes
 - Output when the tier changes between renders
 
@@ -78,7 +78,7 @@ terminal's theme, unlike a terminal-themed color (renderer-spec §8.5).
 - **CI-6 — Terminal-themed colors are tier-independent.** Terminal default and
   palette colors emit as renderer-spec §8.5 specifies, identically in every
   tier. Style attributes (bold, dim, italic, underline, blink, reverse,
-  strikeout) also emit identically in every tier.
+  strikeout) and underline styles also emit identically in every tier.
 
 ---
 
@@ -120,6 +120,19 @@ For a non-default foreground or background under each tier:
 In the `"16"` tier, `N` is the palette index for indices 0–7 and `index − 8` for
 indices 8–15. Standard red (index 1) emits `\x1b[31m` foreground and `\x1b[41m`
 background.
+
+**Underline color.** An underline color (renderer-spec §7.14) is emitted with
+SGR `58`, the same parameters as SGR `38`, in every tier that has them:
+
+| Tier          | Underline                 |
+| ------------- | ------------------------- |
+| `"truecolor"` | `\x1b[58;2;R;G;Bm`        |
+| `"256"`       | `\x1b[58;5;Nm`, N ∈ 0–255 |
+| `"16"`        | `\x1b[58;5;Nm`, N ∈ 0–15  |
+
+SGR `58` has no 4-bit form, so the `"16"` tier emits the nearest nominal palette
+index (§7) with the 256-color syntax. A palette entry `n` emits `\x1b[58;5;nm`
+in every tier, as CI-6 requires.
 
 ---
 
