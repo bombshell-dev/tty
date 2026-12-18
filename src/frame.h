@@ -30,20 +30,11 @@ typedef struct FrameContext FrameContext;
 /* Per-text values resolved by the runlist walk and read back by the text
  * render command. */
 typedef struct {
-  /* Resolved background cell word, or BG_KEEP. */
+  /* Resolved background paint (renderer-spec 12.1). */
   uint32_t bg;
   /* Cell link for a valid href (see Cell.link), or 0. */
   uint32_t link;
 } TextStyle;
-
-/* A color before or after field resolution (renderer-spec 8.5). Unresolved,
- * a symbolic word is a palette entry or a default keyword; resolved, it is a
- * cell word (ATTR_DEFAULT, optionally with ATTR_PALETTE). Otherwise word is
- * packed ARGB. */
-typedef struct {
-  uint32_t word;
-  bool symbolic;
-} ColorValue;
 
 /* A named element's identity and packed subtree range within its frame.
  * Duplicate IDs keep the first declaration's entry, matching Clay's lookup.
@@ -263,8 +254,8 @@ struct FrameContext {
   int open_elements[FRAME_ELEMENT_CAPACITY];
   /* Own color of each open element in directive nesting order, before field
    * resolution. Reused by current while walking its runlist. */
-  ColorValue open_colors[FRAME_ELEMENT_CAPACITY];
-  /* Resolved fg/bg cell words for each bordered element's sides (top, right,
+  uint32_t open_colors[FRAME_ELEMENT_CAPACITY];
+  /* Resolved fg/bg paints for each bordered element's sides (top, right,
    * bottom, left), referenced by Clay border commands during one render. The
    * runlist keeps the unresolved words so replays resolve afresh. */
   uint32_t border_colors[FRAME_ELEMENT_CAPACITY][8];

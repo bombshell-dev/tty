@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "./suite.ts";
 import { createTerm, type Term } from "../term.ts";
-import { close, grow, open, text } from "../ops.ts";
+import { close, grow, open, rgba, text } from "../ops.ts";
 import { assert, validate, validated } from "../validate.ts";
 import { print } from "./print.ts";
 
@@ -517,10 +517,10 @@ describe("validated", () => {
         open("box", {
           layout: { width: grow(), height: grow() },
           border: {
-            color: 0xFFFFFF,
-            top: { width: 1, color: 0xFF0000 },
+            color: rgba(255, 255, 255),
+            top: { width: 1, color: rgba(255, 0, 0) },
             right: 1,
-            bottom: { width: 1, bg: 0x0000FF },
+            bottom: { width: 1, bg: rgba(0, 0, 255) },
             left: { width: 1 },
           },
         }),

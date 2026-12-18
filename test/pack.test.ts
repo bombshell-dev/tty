@@ -327,6 +327,41 @@ describe("system colors", () => {
       packed(border(rgba(0, 1, 4), rgba(0, 1, 3))),
     );
   });
+
+  it("never collides with a transparent sRGB color", () => {
+    expect(packed([text("Hi", { color: "-ansi-blue" })])).not.toEqual(
+      packed([text("Hi", { color: rgba(0, 1, 4, 0) })]),
+    );
+    expect(packed(box("-ansi-blue"))).not.toEqual(packed(box(0x000104)));
+  });
+});
+
+describe("transparent colors", () => {
+  function packed(ops: Parameters<typeof pack>[0]): Uint8Array {
+    let memory = new ArrayBuffer(512);
+    let n = pack(ops, memory, 0);
+    return new Uint8Array(memory, 0, n * 4);
+  }
+
+  let border = (color: string | number, bg?: string | number) => [
+    open("box", { border: { color, bg, top: 1 } }),
+    close(),
+  ];
+
+  it("packs every alpha-0 color like an omitted bg", () => {
+    for (let bg of [0xff0000, rgba(1, 2, 3, 0), "transparent", "#ff000000"]) {
+      expect(packed([text("Hi", { bg })])).toEqual(packed([text("Hi")]));
+    }
+  });
+
+  it("packs every alpha-0 color identically", () => {
+    expect(packed([text("Hi", { color: 0xff0000 })])).toEqual(
+      packed([text("Hi", { color: "transparent" })]),
+    );
+    expect(packed(border(0x00ff00, rgba(0, 0, 255, 0)))).toEqual(
+      packed(border("transparent", "transparent")),
+    );
+  });
 });
 
 describe("render-time colors", () => {

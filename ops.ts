@@ -42,18 +42,16 @@ const PROP_CLIP = 0x10;
 const PROP_FLOATING = 0x20;
 const PROP_TRANSITION = 0x40;
 const PROP_CURSOR = 0x80;
-const PROP_BG_SYMBOLIC = 0x100;
 const PROP_COLOR = 0x200;
-const PROP_COLOR_SYMBOLIC = 0x400;
 
-/* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
- * while rendering the frame, named by the low bits. */
-const SYMBOLIC = 0x80000000;
+/* Color words (§12.1) are read by their alpha byte: nonzero is packed ARGB,
+ * 0 is transparent, and zero alpha with low bits set names a symbolic color
+ * the renderer resolves while rendering the frame. */
+const TRANSPARENT = 0;
 const PALETTE = 0x100;
 const FG_DEFAULT = 0x200;
 const BG_DEFAULT = 0x400;
 const CURRENT = 0x800;
-const BG_KEEP = 0x40000000;
 
 const encoder = new TextEncoder();
 
@@ -104,7 +102,7 @@ function sideFg(side: BorderSide | undefined, shared: Color): number {
   let color = typeof side === "object" && side.color !== undefined
     ? side.color
     : shared;
-  return attrWord(color);
+  return colorWord(color);
 }
 
 function sideBg(
@@ -112,7 +110,7 @@ function sideBg(
   shared: Color | undefined,
 ): number {
   let bg = typeof side === "object" && side.bg !== undefined ? side.bg : shared;
-  return bg === undefined ? BG_KEEP : attrWord(bg);
+  return bg === undefined ? TRANSPARENT : colorWord(bg);
 }
 
 function packString(
@@ -189,16 +187,14 @@ export function pack(
         // §8.5: currentcolor as an element's own color inherits, exactly
         // like omitting it, so neither writes a color group.
         let color = op.color === undefined ? undefined : colorWord(op.color);
-        if (color !== undefined && color.word === (SYMBOLIC | CURRENT)) {
+        if (color === CURRENT) {
           color = undefined;
         }
         let bg = op.bg === undefined ? undefined : colorWord(op.bg);
         let mask = 0;
         if (color !== undefined) mask |= PROP_COLOR;
-        if (color?.symbolic) mask |= PROP_COLOR_SYMBOLIC;
         if (op.layout) mask |= PROP_LAYOUT;
         if (bg !== undefined) mask |= PROP_BG_COLOR;
-        if (bg?.symbolic) mask |= PROP_BG_SYMBOLIC;
         if (op.cornerRadius) mask |= PROP_CORNER_RADIUS;
         if (op.border) mask |= PROP_BORDER;
         if (op.clip) mask |= PROP_CLIP;
@@ -210,7 +206,7 @@ export function pack(
         o += 4;
 
         if (color !== undefined) {
-          view.setUint32(o, color.word, true);
+          view.setUint32(o, color, true);
           o += 4;
         }
 
@@ -248,7 +244,7 @@ export function pack(
         }
 
         if (bg !== undefined) {
-          view.setUint32(o, bg.word, true);
+          view.setUint32(o, bg, true);
           o += 4;
         }
 
@@ -358,18 +354,17 @@ export function pack(
       case OP_TEXT: {
         view.setUint32(o, op.href ? PACKED_LINKED_TEXT : OP_TEXT, true);
         o += 4;
-        // The fg word's bit 31 travels in the attrs byte (0x80). An omitted
-        // color packs as currentcolor, which inherits (§8.5).
-        let color = op.color === undefined
-          ? { word: SYMBOLIC | CURRENT, symbolic: true }
-          : colorWord(op.color);
-        let symbolic = color.symbolic;
-        view.setUint32(o, color.word & 0x00FFFFFF, true);
+        // An omitted color packs as currentcolor, which inherits (§8.5).
+        view.setUint32(
+          o,
+          op.color === undefined ? CURRENT : colorWord(op.color),
+          true,
+        );
         o += 4;
 
         view.setUint32(
           o,
-          op.bg === undefined ? BG_KEEP : attrWord(op.bg),
+          op.bg === undefined ? TRANSPARENT : colorWord(op.bg),
           true,
         );
         o += 4;
@@ -379,7 +374,7 @@ export function pack(
           (op.fontSize ?? 1) |
             ((op.fontId ?? 0) << 8) |
             ((op.wrap ?? 0) << 16) |
-            (((op.attrs ?? 0) | (symbolic ? 0x80 : 0)) << 24),
+            ((op.attrs ?? 0) << 24),
           true,
         );
         o += 4;
@@ -422,39 +417,25 @@ export function rgba(r: number, g: number, b: number, a = 255): number {
  */
 export type Color = number | string;
 
-interface ColorWord {
-  word: number;
-  symbolic: boolean;
-}
-
 /**
  * Encodes a color value as its §12.1 color word, independent of where the
  * directive sits and of the terminal theme. Numbers pass through as packed
- * ARGB; strings resolve through the CSS color grammar, with system colors
- * and `currentcolor` packed symbolically. Invalid strings throw rather than
+ * ARGB, with every alpha-0 color folded to the transparent word; strings
+ * resolve through the CSS color grammar, with system colors and
+ * `currentcolor` packed symbolically. Invalid strings throw rather than
  * decoding to a garbage color.
  */
-function colorWord(color: Color): ColorWord {
-  if (typeof color === "number") return { word: color, symbolic: false };
-  let value = resolveColor(color);
+function colorWord(color: Color): number {
+  let value = typeof color === "number" ? color : resolveColor(color);
   if (value === undefined) throw new TypeError(`invalid color: "${color}"`);
-  if (typeof value === "number") return { word: value, symbolic: false };
-  if (isCurrentColor(value)) {
-    return { word: SYMBOLIC | CURRENT, symbolic: true };
-  }
+  if (typeof value === "number") return value >>> 24 ? value : TRANSPARENT;
+  if (isCurrentColor(value)) return CURRENT;
   let { ansi } = value;
-  let tag = typeof ansi === "number"
+  return typeof ansi === "number"
     ? PALETTE | ansi
     : ansi === "fg-default"
     ? FG_DEFAULT
     : BG_DEFAULT;
-  return { word: SYMBOLIC | tag, symbolic: true };
-}
-
-/* The color word text bg and border attributes carry; alpha is dropped. */
-function attrWord(color: Color): number {
-  let { word, symbolic } = colorWord(color);
-  return symbolic ? word : word & 0x00FFFFFF;
 }
 
 export type SizingAxis =
