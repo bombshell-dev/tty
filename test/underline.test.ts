@@ -101,12 +101,12 @@ describe("underline style and color", () => {
   describe("color", () => {
     it("emits an sRGB underline color as SGR 58", async () => {
       expect(await sgr({ underline: "wavy", underlineColor: "#ff8000" }))
-        .toBe("\x1b[0m\x1b[4:3m\x1b[58;2;255;128;0m");
+        .toBe("\x1b[0m\x1b[4:3m\x1b[58:2::255:128:0m");
     });
 
     it("emits a palette underline color as its index", async () => {
       expect(await sgr({ underline: "solid", underlineColor: "-ansi-red" }))
-        .toBe("\x1b[0m\x1b[4m\x1b[58;5;1m");
+        .toBe("\x1b[0m\x1b[4m\x1b[58:5:1m");
     });
 
     it("leaves an omitted or currentcolor underline to the terminal", async () => {
@@ -123,7 +123,7 @@ describe("underline style and color", () => {
             underlineColor,
           })], { mode: "line" }).output,
         );
-        expect(ansi).not.toContain("58;");
+        expect(ansi).not.toContain("\x1b[58");
       }
     });
 
@@ -139,8 +139,8 @@ describe("underline style and color", () => {
             mode: "line",
           }).output,
         );
-      expect(frame("CanvasText")).not.toContain("58;");
-      expect(frame("Canvas")).not.toContain("58;");
+      expect(frame("CanvasText")).not.toContain("\x1b[58");
+      expect(frame("Canvas")).not.toContain("\x1b[58");
 
       term.update([
         {
@@ -154,8 +154,8 @@ describe("underline style and color", () => {
           value: { r: 40, g: 50, b: 60 },
         },
       ]);
-      expect(frame("CanvasText")).toContain("\x1b[58;2;10;20;30m");
-      expect(frame("Canvas")).toContain("\x1b[58;2;40;50;60m");
+      expect(frame("CanvasText")).toContain("\x1b[58:2::10:20:30m");
+      expect(frame("Canvas")).toContain("\x1b[58:2::40:50:60m");
     });
 
     it("re-emits a cell whose only change is its underline", async () => {
@@ -169,7 +169,7 @@ describe("underline style and color", () => {
       frame({ underline: "solid", underlineColor: "red" });
       expect(frame({ underline: "solid", underlineColor: "red" })).toBe("");
       expect(frame({ underline: "solid", underlineColor: "blue" })).toContain(
-        "\x1b[58;2;0;0;255m",
+        "\x1b[58:2::0:0:255m",
       );
       expect(frame({ underline: "wavy", underlineColor: "blue" })).toContain(
         "\x1b[4:3m",
