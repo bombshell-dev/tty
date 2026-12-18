@@ -703,6 +703,30 @@ the preceding reset leaves the default in effect.
 Changing a cell's resolved underline style or underline color counts as a cell
 change under §7.3. Resolution and output are identical in line mode (§8.2.2).
 
+### 7.15 Element underline
+
+An `open()` directive MAY declare an `underline` style and an `underlineColor`
+(§12.2). They take the values, validation, color resolution, gate, and output of
+§7.14. Neither property affects layout, text measurement, or pointer events: an
+element underline occupies no cells of its own. It is the terminal's only line
+thinner than a cell, which makes it a bottom border that reserves no space.
+
+The underline covers every cell of the element's bottom row, from its left edge
+to its right edge, including padding and border cells, after clipping (§7.5). It
+is painted with the element's background, before the element's children, so:
+
+- A child's background fill on that row replaces the underline in the cells it
+  fills, as it replaces any background.
+- A text directive with its own underline (§7.14) replaces the element underline
+  in its glyph cells. A text directive without one keeps the underline already
+  in its glyph cells, the way an omitted `bg` keeps the cell background, so text
+  on the bottom row reads as underlined edge to edge.
+- An element without a background still draws its underline over whatever the
+  cells already hold, keeping their characters, colors, and attributes.
+
+An element whose height is zero has no bottom row and draws no underline. An
+`underlineColor` without an `underline` has no effect.
+
 ---
 
 ## 8. Public Rendering API
@@ -1327,9 +1351,11 @@ text directive's `underlineColor` travels as one more attribute word, where an
 omitted `underlineColor` packs as `currentcolor`, and its `underline` style as a
 small integer alongside it, where 0 means absent. An `underlineColor` with alpha
 0 packs as an absent style, with the underline attribute flag cleared (§7.14).
-Element backgrounds and an element's own `color` keep their full packed ARGB
-word, because alpha 0 suppresses the fill; a symbolic one sets an additional
-property-mask bit that marks the word as a color word.
+An element's `underline` and `underlineColor` pack into one word of the same
+shape, present when an additional property-mask bit is set. Element backgrounds
+and an element's own `color` keep their full packed ARGB word, because alpha 0
+suppresses the fill; a symbolic one sets an additional property-mask bit that
+marks the word as a color word.
 
 Packing depends on neither the enclosing directives nor the theme, so a
 directive packs to the same words wherever it appears; that is what lets a
@@ -1369,6 +1395,9 @@ The `open()` constructor currently accepts the following property groups in its
   target, z-index)
 - **`scroll`** — scroll container configuration
 - **`cursor`** — mouse pointer shape while hovered (§7.10)
+- **`underline`** and **`underlineColor`** — an underline across the element's
+  bottom row that takes no layout space (§7.15). `underline` accepts the styles
+  of §7.14 and `underlineColor` the color values of §8.5.
 
 The `floating` object shape is:
 
