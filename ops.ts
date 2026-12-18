@@ -48,6 +48,7 @@ const PROP_CURSOR = 0x80;
 const PROP_BG_SYMBOLIC = 0x100;
 const PROP_COLOR = 0x200;
 const PROP_COLOR_SYMBOLIC = 0x400;
+const PROP_UNDERLINE = 0x800;
 
 /* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
  * while rendering the frame, named by the low bits. */
@@ -209,6 +210,8 @@ export function pack(
         if (op.transition) mask |= PROP_TRANSITION;
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
+        let underline = underlineStyleCode(op.underline);
+        if (underline !== 0) mask |= PROP_UNDERLINE;
         view.setUint32(o, mask, true);
         o += 4;
 
@@ -347,6 +350,12 @@ export function pack(
           view.setUint32(o, cursor, true);
           o += 4;
         }
+
+        // Element underline word (§7.15), shaped like a text's (§12.1).
+        if (underline !== 0) {
+          view.setUint32(o, underlineWord(underline, op.underlineColor), true);
+          o += 4;
+        }
         break;
       }
 
@@ -402,11 +411,14 @@ export function pack(
         // Underline word (§12.1): the style code in bits 24-26 over the
         // underline color's attribute word. An omitted color packs as
         // currentcolor, which resolves to the terminal's own underline color.
-        let underline = hidesUnderline ? 0 : underlineStyleCode(op.underline);
-        let underlineWord = underlineColor.symbolic
-          ? underlineColor.word
-          : underlineColor.word & 0x00FFFFFF;
-        view.setUint32(o, ((underline << 24) | underlineWord) >>> 0, true);
+        view.setUint32(
+          o,
+          underlineWord(
+            hidesUnderline ? 0 : underlineStyleCode(op.underline),
+            op.underlineColor,
+          ),
+          true,
+        );
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
@@ -553,6 +565,9 @@ export interface OpenElement {
   };
   transition?: Transition;
   cursor?: PointerShape;
+  /** An underline across the bottom row that takes no layout space (§7.15). */
+  underline?: UnderlineStyle;
+  underlineColor?: Color;
 }
 
 export type AttachPoint =
@@ -653,6 +668,11 @@ const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
   dotted: 4,
   dashed: 5,
 };
+
+function underlineWord(code: number, color: Color | undefined): number {
+  let word = color === undefined ? SYMBOLIC | CURRENT : attrWord(color);
+  return ((code << 24) | word) >>> 0;
+}
 
 function underlineStyleCode(style: UnderlineStyle | undefined): number {
   if (style === undefined) return 0;

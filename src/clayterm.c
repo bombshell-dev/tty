@@ -736,12 +736,37 @@ static uint32_t color(Clay_Color c) {
 
 /* ── Clay render backend ──────────────────────────────────────────── */
 
+/* Underline the cells of an element's bottom row (renderer-spec 7.15),
+ * keeping their characters and colors. */
+static void render_underline(struct Clayterm *ct, int x0, int x1, int y1,
+                             const ElementPaint *paint) {
+  if (paint == NULL || paint->ul == 0 || y1 <= 0)
+    return;
+  Frame *frame = ct->frames.current;
+  int y = y1 - 1;
+  for (int x = x0; x < x1; x++) {
+    if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
+      continue;
+    if (frame->clip.enabled &&
+        (x < frame->clip.active.x ||
+         x >= frame->clip.active.x + frame->clip.active.w ||
+         y < frame->clip.active.y ||
+         y >= frame->clip.active.y + frame->clip.active.h))
+      continue;
+    Cell *c = cell_at(ct, frame->cells, x, y);
+    c->fg |= ATTR_UNDERLINE;
+    c->ul = paint->ul;
+  }
+}
+
 static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
-                        Clay_RectangleRenderData *r) {
-  uint32_t bg = color(r->backgroundColor);
+                        Clay_RenderCommand *cmd) {
+  uint32_t bg = color(cmd->renderData.rectangle.backgroundColor);
   for (int y = y0; y < y1; y++)
     for (int x = x0; x < x1; x++)
       setcell(ct, x, y, ' ', ATTR_DEFAULT, bg, 0);
+  if (y1 > y0)
+    render_underline(ct, x0, x1, y1, cmd->userData);
 }
 
 /* Return the byte length of the first `cps` code points of `start`,
@@ -766,6 +791,16 @@ static uint32_t utf8_bytes_for_cps(const char *start, uint32_t cps,
     rem -= n;
   }
   return consumed;
+}
+
+/* The underline a text without its own keeps in a glyph cell: an element
+ * underline painted there (renderer-spec 7.15), the way an omitted bg keeps
+ * the cell background. 0 when the text has its own or the cell has none. */
+static uint32_t kept_underline(struct Clayterm *ct, int x, int y, uint32_t ul) {
+  if (ul != 0 || x < 0 || x >= ct->w || y < 0 || y >= ct->h)
+    return 0;
+  const Cell *c = cell_at(ct, ct->frames.current->cells, x, y);
+  return (c->fg & ATTR_UNDERLINE) ? c->ul : 0;
 }
 
 static void render_text(struct Clayterm *ct, int x0, int y0,
@@ -843,8 +878,10 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       uint32_t next;
       int n2 = utf8_decode(&next, p + n);
       if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
-        if (setcell(ct, x, y0, cp, fg, ATTR_DEFAULT, link))
-          cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul;
+        uint32_t kept = kept_underline(ct, x, y0, ul);
+        if (setcell(ct, x, y0, cp, kept ? fg | ATTR_UNDERLINE : fg,
+                    ATTR_DEFAULT, link))
+          cell_at(ct, ct->frames.current->cells, x, y0)->ul = kept ? kept : ul;
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -855,9 +892,12 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     if (cw < 0)
       cw = 1;
     if (cw > 0) {
-      last_x = setcell(ct, x, y0, cp, fg, bg, link) ? x : -1;
+      uint32_t kept = kept_underline(ct, x, y0, ul);
+      last_x = setcell(ct, x, y0, cp, kept ? fg | ATTR_UNDERLINE : fg, bg, link)
+                   ? x
+                   : -1;
       if (last_x >= 0)
-        cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul;
+        cell_at(ct, ct->frames.current->cells, x, y0)->ul = kept ? kept : ul;
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -882,16 +922,17 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
                           Clay_RenderCommand *cmd) {
   Clay_BorderRenderData *b = &cmd->renderData.border;
   /* Must match border packing in ops.ts.
-   * userData points at eight cell words in FrameContext.border_colors: fg/bg
+   * userData points at the element's ElementPaint, whose border holds fg/bg
    * pairs in top, right, bottom, left order, resolved by the runlist walk.
    * Fallback between shared and side values happens on the TypeScript side.
    * The scratch outlives the render pass within reduce(). Missing userData is
    * a wire-format violation.
    */
-  const uint32_t *s = (const uint32_t *)cmd->userData;
-  if (s == NULL) {
+  const ElementPaint *paint = (const ElementPaint *)cmd->userData;
+  if (paint == NULL) {
     __builtin_trap();
   }
+  const uint32_t *s = paint->border;
 
   uint32_t top_fg = s[0];
   uint32_t top_bg = s[1];
@@ -1324,7 +1365,8 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
                        ((mask & CLAYTERM_PROP_CLIP) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_FLOATING) ? 7 : 0) +
                        ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
-                       ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0);
+                       ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
+                       ((mask & CLAYTERM_PROP_UNDERLINE) ? 1 : 0);
       if (props > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += props;
@@ -1472,7 +1514,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   ColorValue *colors = context->open_colors;
   uint32_t color_depth = 0;
   uint32_t color_overflow = 0;
-  uint32_t border_count = 0;
+  uint32_t paint_count = 0;
   uint32_t text_count = 0;
 
   Clay_BeginLayout();
@@ -1568,11 +1610,12 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         /* Per-side fg/bg attribute words (top, right, bottom, left),
          * resolved into context scratch and routed to render_border via
          * userData. The runlist keeps them unresolved for replay. */
-        if (border_count < FRAME_ELEMENT_CAPACITY) {
-          uint32_t *sides = context->border_colors[border_count++];
+        if (paint_count < FRAME_ELEMENT_CAPACITY) {
+          ElementPaint *paint = &context->element_paints[paint_count++];
           for (int k = 0; k < 8; k++)
-            sides[k] = resolve_attr(ct, rd(buf, len, &i), k & 1, own);
-          decl.userData = sides;
+            paint->border[k] = resolve_attr(ct, rd(buf, len, &i), k & 1, own);
+          paint->ul = 0;
+          decl.userData = paint;
         } else {
           i += 8;
           decl.border.width = (Clay_BorderWidth){0};
@@ -1623,6 +1666,31 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       uint32_t cursor = POINTER_SHAPE_COUNT;
       if (mask & CLAYTERM_PROP_CURSOR)
         cursor = rd(buf, len, &i);
+
+      /* An element underline (renderer-spec 7.15) rides the element's paint
+       * slot, shared with its border. The custom config only makes Clay emit a
+       * command for an element that has no background to carry it. */
+      if (mask & CLAYTERM_PROP_UNDERLINE) {
+        uint32_t ul_word = rd(buf, len, &i);
+        uint32_t ul_style = (ul_word & UL_STYLE_MASK) >> UL_STYLE_SHIFT;
+        if (ul_style > UL_DASHED)
+          ul_style = 0;
+        if (ul_style) {
+          ElementPaint *paint = decl.userData;
+          if (paint == NULL && paint_count < FRAME_ELEMENT_CAPACITY) {
+            paint = &context->element_paints[paint_count++];
+            for (int k = 0; k < 8; k++)
+              paint->border[k] = 0;
+            decl.userData = paint;
+          }
+          if (paint != NULL) {
+            paint->ul = resolve_underline(ct, ul_word, ul_style);
+            decl.custom.customData = paint;
+          } else {
+            report_element_capacity_exceeded(ct);
+          }
+        }
+      }
 
       if (!opened)
         break;
@@ -1801,7 +1869,13 @@ static void draw_current_frame(struct Clayterm *ct,
 
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
-      render_rect(ct, x0, y0, x1, y1, &cmd->renderData.rectangle);
+      render_rect(ct, x0, y0, x1, y1, cmd);
+      break;
+    case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
+      /* Only an element underline sets custom data. With a background, the
+       * rectangle that follows paints it over its own fill instead. */
+      if (cmd->renderData.custom.backgroundColor.a <= 0 && y1 > y0)
+        render_underline(ct, x0, x1, y1, cmd->userData);
       break;
     case CLAY_RENDER_COMMAND_TYPE_TEXT:
       render_text(ct, x0, y0, cmd);
