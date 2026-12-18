@@ -17,8 +17,8 @@ terminal do?** The renderer receives a read-only runtime snapshot. Focused
 renderer features decide how to consume that snapshot (color encoding, erase
 strategy, synchronized-output frame wrapping, or protocol-specific output). The
 input parser uses the raw key-sequence material from the terminfo entry to seed
-its trie, and surfaces probe responses as `CapabilityEvent` values in the normal
-event stream.
+its trie, and surfaces probe responses in the normal event stream: capability
+answers as `CapabilityEvent` values and the fence as a `ProbeCompleteEvent`.
 
 ---
 
@@ -63,9 +63,13 @@ returns. No WASM backing.
 key-sequence bytes the input parser needs to seed its trie (`keys`).
 
 **`CapabilityEvent`.** A discriminated union in the input event stream. The
-input parser emits one `CapabilityEvent` for each probe response it recognizes.
-Each event carries a `key` (a string literal identifying the capability) and a
-`value` (an `Rgb` color or a `boolean`).
+input parser emits at least one `CapabilityEvent` for each probe response it
+recognizes, except the fence. Each event carries a `key` (a string literal
+identifying the capability) and a `value` (an `Rgb` color, a `ColorDepth`, a
+`boolean`, or a list of `KittyKeyboardFlag` names).
+
+**`ProbeCompleteEvent`.** The event the input parser emits for the fence
+response (§9.2).
 
 **`RuntimeCapabilities`.** The renderer's merged view: the static `Capabilities`
 fields plus all `CapabilityEvent` values folded in by `update()` calls. Exposed
@@ -73,7 +77,7 @@ as a read-only property on `Term`.
 
 **Probe.** A batch of terminal query sequences emitted as bytes by the caller,
 whose responses arrive on the input stream and surface as `CapabilityEvent`
-values from `scan()`.
+values from `scan()`, followed by a `ProbeCompleteEvent` for the fence.
 
 **Fence.** The final query in a probe batch, chosen because every terminal
 answers it. Its response marks the probe complete. DA1 (`CSI c`) is the fence.
@@ -167,9 +171,10 @@ conditions degrade to the §7.1 baseline. The only rejection is caller error
 invoke `render()` to see the effects.
 
 **TINV-6. Event-only probe surface.** The input parser MUST NOT write to any
-shared state when it recognizes a probe response. It surfaces the result as a
-`CapabilityEvent` in the `scan()` return value. The host loop is responsible for
-routing the event to `term.update()`.
+shared state when it recognizes a probe response. It surfaces the result as an
+event in the `scan()` return value: a `CapabilityEvent` for a capability answer,
+a `ProbeCompleteEvent` for the fence. The host loop is responsible for routing
+the events to `term.update()`.
 
 ---
 
@@ -355,20 +360,23 @@ type KittyKeyboardFlag =
   | "report-event-types" // 0b10
   | "report-alternate-keys" // 0b100
   | "report-all-keys-as-escape-codes" // 0b1000
-  | "report-associated-text"; // 0b10000
+  | "report-associated-text" // 0b10000
+  | "report-serials"; // 0b100000
 ```
 
-The list is in ascending bit order and holds no duplicates. Bits above `0b10000`
-are discarded. A reply with no `flags` parameter, or `flags` of `0`, emits an
-empty list. A `flags` value that overflows the parser's numeric parameter limit
-is treated as malformed: the reply is consumed and emits neither event. Names
-follow the
+The list is in ascending bit order and holds no duplicates. Bits above
+`0b100000` are discarded. A reply with no `flags` parameter, or `flags` of `0`,
+emits an empty list. A `flags` value that overflows the parser's numeric
+parameter limit is treated as malformed: the reply is consumed and emits neither
+event. Names follow the
 [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#progressive-enhancement).
 
 The reply reports the flags in effect when the terminal answered. A terminal
-that implements only part of the protocol reports only the flags it honors, so
+that implements only part of the protocol reports only the flags it honors.
 `"report-event-types"` in the list is the evidence that the terminal reports key
-releases and repeats.
+releases and repeats, except for Enter, Tab and Backspace: those report releases
+only when `"report-all-keys-as-escape-codes"` is also in the list. Both flags
+together are the evidence that every key reports its release.
 
 **DA1.** The DA1 reply is the probe fence. It MUST NOT surface as a
 `CapabilityEvent`. The parser emits a `ProbeCompleteEvent` for it (§9.2).
@@ -544,7 +552,7 @@ by the renderer section that consumes that capability (Renderer Specification
 §7.8).
 
 Keyboard protocol modes are host state: the renderer never pushes or pops kitty
-keyboard flags. A host that pushes flags (for example `CSI > 3 u`) and needs to
+keyboard flags. A host that pushes flags (for example `CSI > 11 u`) and needs to
 know which ones the terminal honors writes the probe again after the push. The
 `kitty-keyboard-flags` event from that batch reports the flags in effect, and
 its `ProbeCompleteEvent` marks the point after which no reply will arrive.
