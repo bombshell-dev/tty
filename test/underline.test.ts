@@ -46,6 +46,12 @@ describe("underline style and color", () => {
       expect(await sgr({ attrs: 0x08 })).toBe("\x1b[0m\x1b[4m");
     });
 
+    it("underlines linked text", async () => {
+      expect(
+        await sgr({ underline: "wavy", href: "https://example.com" }),
+      ).toBe("\x1b]8;;https://example.com\x1b\\\x1b[0m\x1b[4:3m");
+    });
+
     it("lets the style decide when the attribute flag is also set", async () => {
       expect(await sgr({ attrs: 0x08, underline: "wavy" })).toBe(
         "\x1b[0m\x1b[4:3m",
