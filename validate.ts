@@ -305,6 +305,9 @@ export function validated(term: Term): Term {
               : { ...element.replay, [replayFrame]: frame },
           };
         },
+        at(x, y) {
+          return source.at(x, y);
+        },
       };
       return result;
     },

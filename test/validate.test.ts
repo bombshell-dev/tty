@@ -477,6 +477,16 @@ describe("validated", () => {
     expect(result.errors).toEqual([]);
   });
 
+  it("answers hit tests from the wrapped render's info", () => {
+    let first = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      close(),
+    ]);
+    expect(first.info.at(1, 1)).toEqual(["root"]);
+    term.render([open("root"), close()]);
+    expect(first.info.at(1, 1)).toEqual([]);
+  });
+
   it("does not accept an untagged replay before the first render", () => {
     expect(() => term.render([{ directive: 0x05, offset: 0, length: 20 }]))
       .toThrow(/latest completed render/);

@@ -143,10 +143,16 @@ export interface ClayError {
 
 export interface RenderInfo {
   get(id: string): ElementInfo | undefined;
+  /** Ids at cell (x, y) in this frame, topmost first (renderer-spec §12.3). */
+  at(x: number, y: number): string[];
 }
 
 function expiredLookup(): undefined {
   return undefined;
+}
+
+function expiredHitTest(): string[] {
+  return [];
 }
 
 export interface RenderResult {
@@ -288,11 +294,18 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         if (currentInfo !== info) return undefined;
         return native.getElementInfo(id);
       };
+      let hitTest = (x: number, y: number): string[] => {
+        if (currentInfo !== info) return [];
+        return native.hitTest(x, y);
+      };
       let info: RenderInfo = {
         // Expiry is observable without mutating metadata handed to callers.
         // The lookup itself also guards callers that saved the function.
         get get() {
           return currentInfo === info ? lookup : expiredLookup;
+        },
+        get at() {
+          return currentInfo === info ? hitTest : expiredHitTest;
         },
       };
       currentInfo = info;
