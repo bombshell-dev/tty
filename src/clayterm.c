@@ -1696,7 +1696,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
             decl.userData = paint;
           }
           if (paint != NULL) {
-            paint->ul = resolve_underline(ct, ul_word, ul_style);
+            /* Unlike a text's, an element underline resolves like a border
+             * color, so currentcolor is the element's own foreground. */
+            paint->ul = (ul_style << UL_STYLE_SHIFT) |
+                        resolve_attr(ct, ul_word & ~UL_STYLE_MASK, 0, own);
             decl.custom.customData = paint;
           } else {
             report_element_capacity_exceeded(ct);

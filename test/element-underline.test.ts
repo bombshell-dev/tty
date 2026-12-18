@@ -43,6 +43,22 @@ describe("element underline", () => {
     expect(bottom).toBe("\x1b[0m\x1b[4:3m\x1b[58;2;255;0;0m    \x1b[0m  ");
   });
 
+  it("takes the element's own foreground for currentcolor", async () => {
+    let [, bottom] = await rows([
+      open("root", {
+        layout: { width: grow(), height: grow() },
+        color: "#00ff00",
+      }),
+      open("box", {
+        layout: { width: fixed(2), height: fixed(2) },
+        underline: "solid",
+      }),
+      close(),
+      close(),
+    ]);
+    expect(bottom).toBe("\x1b[0m\x1b[4m\x1b[58;2;0;255;0m  \x1b[0m    ");
+  });
+
   it("paints over its own background", async () => {
     let [, bottom] = await rows(box({
       layout: { width: fixed(2), height: fixed(2) },
