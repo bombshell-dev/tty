@@ -1776,14 +1776,15 @@ static int order_hits(Clay_Context *clay) {
   return count;
 }
 
-int hit_test(struct Clayterm *ct, int x, int y) {
-  if (!ct->frames.previous->layout_valid || x < 0 || y < 0 || x >= ct->w ||
-      y >= ct->h)
+int hit_test(struct Clayterm *ct, float x, float y) {
+  float sx = x + 0.5f, sy = y + 0.5f;
+  if (!ct->frames.previous->layout_valid ||
+      !(sx >= 0 && sx < ct->w && sy >= 0 && sy < ct->h))
     return 0;
   Clay_SetCurrentContext(ct->clay);
   Clay_PointerData pointer = ct->clay->pointerInfo;
   uint8_t shape = ct->frames.current->hover_shape;
-  Clay_SetPointerState((Clay_Vector2){x + 0.5f, y + 0.5f}, false);
+  Clay_SetPointerState((Clay_Vector2){sx, sy}, false);
   ct->clay->pointerInfo = pointer;
   ct->frames.current->hover_shape = shape;
   return order_hits(ct->clay);

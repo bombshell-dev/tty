@@ -108,6 +108,10 @@ describe("RenderInfo.at", () => {
     expect(info.at(40, 0)).toEqual([]);
     expect(info.at(0, 10)).toEqual([]);
     expect(info.at(100, 100)).toEqual([]);
+    expect(info.at(-0.6, 0)).toEqual([]);
+    expect(info.at(2 ** 32 + 1, 0)).toEqual([]);
+    expect(info.at(NaN, 0)).toEqual([]);
+    expect(info.at(0, Infinity)).toEqual([]);
   });
 
   it("returns [] after the next render", () => {
