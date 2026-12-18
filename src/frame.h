@@ -34,6 +34,8 @@ typedef struct {
   uint32_t bg;
   /* Cell link for a valid href (see Cell.link), or 0. */
   uint32_t link;
+  /* Underline word for each glyph cell (see Cell.ul). */
+  uint32_t ul;
 } TextStyle;
 
 /* A color before or after field resolution (renderer-spec 8.5). Unresolved,
@@ -235,7 +237,7 @@ typedef struct {
   /* Bookkeeping within this frame's output stream, reset on every render. */
   struct {
     /* Last emitted attributes; 0xffffffff forces the initial SGR. */
-    uint32_t lastfg, lastbg;
+    uint32_t lastfg, lastbg, lastul;
 
     /* Last character position used to elide CUP; -1 forces positioning. */
     int lastx, lasty;

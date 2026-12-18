@@ -201,6 +201,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     pointerShape: currentCaps.pointerShape,
     colors: currentCaps.colors,
     trueColor: currentCaps.trueColor,
+    styledUnderline: currentCaps.styledUnderline,
   });
   let { memory } = native;
 
@@ -356,13 +357,15 @@ export async function createTerm(options: TermOptions): Promise<Term> {
           next.syncOutput !== currentCaps.syncOutput ||
           next.pointerShape !== currentCaps.pointerShape ||
           next.colors !== currentCaps.colors ||
-          next.trueColor !== currentCaps.trueColor
+          next.trueColor !== currentCaps.trueColor ||
+          next.styledUnderline !== currentCaps.styledUnderline
         ) {
           native.setCapabilities({
             syncOutput: next.syncOutput,
             pointerShape: next.pointerShape,
             colors: next.colors,
             trueColor: next.trueColor,
+            styledUnderline: next.styledUnderline,
           });
         }
         if (
