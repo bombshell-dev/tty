@@ -40,7 +40,7 @@ describe("element underline", () => {
       underlineColor: "#ff0000",
     }));
     expect(top).toBe("\x1b[0m      ");
-    expect(bottom).toBe("\x1b[0m\x1b[4:3m\x1b[58;2;255;0;0m    \x1b[0m  ");
+    expect(bottom).toBe("\x1b[0m\x1b[4:3m\x1b[58:2::255:0:0m    \x1b[0m  ");
   });
 
   it("takes the element's own foreground for currentcolor", async () => {
@@ -56,7 +56,7 @@ describe("element underline", () => {
       close(),
       close(),
     ]);
-    expect(bottom).toBe("\x1b[0m\x1b[4m\x1b[58;2;0;255;0m  \x1b[0m    ");
+    expect(bottom).toBe("\x1b[0m\x1b[4m\x1b[58:2::0:255:0m  \x1b[0m    ");
   });
 
   it("paints over its own background", async () => {
