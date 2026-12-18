@@ -629,10 +629,11 @@ text link to the target, including spaces within the text and text on each
 wrapped row. Surrounding padding and borders are outside the link. Adding a link
 leaves layout, text measurement, and pointer events unchanged.
 
-An absent or empty `href` creates no link. Unicode targets are preserved as
-supplied. For example, `https://example.com/café` links to that exact target. If
-a target contains a control character that would interfere with terminal output,
-the text renders unlinked and the renderer reports `"INVALID_HREF"` (§12.3).
+An absent or empty `href` creates no link. A target MUST be printable ASCII
+(U+0020 through U+007E), and the caller percent-encodes anything else, so
+`https://example.com/café` is passed as `https://example.com/caf%C3%A9`. The
+renderer emits a valid target unchanged. A target with any other character
+renders the text unlinked, and the renderer reports `"INVALID_HREF"` (§12.3).
 
 Changing a cell's resolved target counts as a cell change under §7.3. The
 renderer emits hyperlinks using
@@ -1577,8 +1578,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
   - `"TITLE_TOO_LONG"` — A render emitted a window title truncated to the
     renderer's length cap (see §7.12). Reported only by renders that emit a
     title sequence. The `message` SHOULD identify the cap.
-  - `"INVALID_HREF"` — A text directive supplied a target containing a control
-    character that would interfere with terminal output (§7.13).
+  - `"INVALID_HREF"` — A text directive supplied a target with a character
+    outside printable ASCII (§7.13).
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
