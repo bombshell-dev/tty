@@ -701,10 +701,13 @@ change under §7.3. Resolution and output are identical in line mode (§8.2.2).
 ### 7.15 Element underline
 
 An `open()` directive MAY declare an `underline` style and an `underlineColor`
-(§12.2). They take the values, validation, color resolution, gate, and output of
-§7.14. Neither property affects layout, text measurement, or pointer events: an
-element underline occupies no cells of its own. It is the terminal's only line
-thinner than a cell, which makes it a bottom border that reserves no space.
+(§12.2). They take the values, validation, gate, and output of §7.14.
+`underlineColor` resolves like a border color instead: an absent
+`underlineColor`, or `currentcolor`, is the element's own foreground (§8.5),
+because the cells it underlines need not hold the element's text. Neither
+property affects layout, text measurement, or pointer events: an element
+underline occupies no cells of its own. It is the terminal's only line thinner
+than a cell, which makes it a bottom border that reserves no space.
 
 The underline covers every cell of the element's bottom row, from its left edge
 to its right edge, including padding and border cells, after clipping (§7.5). It
