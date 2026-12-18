@@ -142,6 +142,12 @@ current variants are:
 - **`ResizeEvent`** (`type: "resize"`) — A terminal resize notification. Fields
   include `columns` and `rows`.
 
+- **`CapabilityEvent`** (`type: "capability"`) — A probe response. Defined in
+  Terminfo Specification §6.3.
+
+- **`ProbeCompleteEvent`** (`type: "probe-complete"`) — The probe fence (DA1
+  reply) arrived. Defined in Terminfo Specification §9.2.
+
 The discriminant values and the type splits are deliberate design decisions.
 However, the field sets within each variant are expected to grow when Kitty
 progressive enhancement types are surfaced in the TypeScript layer (the C struct
@@ -178,9 +184,11 @@ reports, kitty keyboard flag reports, kitty graphics APC replies, and the DA1
 device attributes report.
 
 For each recognized response the parser MUST emit a `CapabilityEvent` in the
-`scan()` return value, per Terminfo Specification §6.3 and TINV-6. Responses are
-consumed silently: they MUST NOT surface as `InputEvent`s, and bytes belonging
-to a recognized response MUST NOT leak into adjacent events.
+`scan()` return value, per Terminfo Specification §6.3 and TINV-6. The DA1
+device attributes report emits a `ProbeCompleteEvent` instead, per Terminfo
+Specification §9.2. Responses are consumed silently: they MUST NOT surface as
+any `InputEvent` other than these, and bytes belonging to a recognized response
+MUST NOT leak into adjacent events.
 
 When the parser is standalone (no `terminfo`), responses are still recognized
 and consumed so stray replies never corrupt the event stream.

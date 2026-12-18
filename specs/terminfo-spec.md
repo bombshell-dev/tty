@@ -278,6 +278,11 @@ type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "kitty-keyboard-flags";
+    readonly value: readonly KittyKeyboardFlag[];
+  }
+  | {
+    readonly type: "capability";
     readonly key: "kitty-graphics";
     readonly value: boolean;
   }
@@ -292,16 +297,17 @@ Each variant maps to at least one probe query. The `key` identifies the
 capability; the `value` is the terminal's answer. Capability references per
 [terminfo.dev](https://terminfo.dev):
 
-| `key`              | Query                              | terminfo.dev slug                                                                               |
-| ------------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `foreground-color` | OSC 10                             | [`osc-10-fg-color-query`](https://terminfo.dev/extensions/osc-10-fg-color-query)                |
-| `background-color` | OSC 11                             | [`osc-11-bg-color-query`](https://terminfo.dev/extensions/osc-11-bg-color-query)                |
-| `cursor-color`     | OSC 12 or OSC 21                   | [`osc-12-cursor-color`](https://terminfo.dev/extensions/osc-12-cursor-color)                    |
-| `colordepth`       | XTGETTCAP `RGB`/`Tc`               | [`24-bit-truecolor`](https://terminfo.dev/extensions/24-bit-truecolor)                          |
-| `sync-output`      | DECRPM mode 2026; XTGETTCAP `Sync` | [`decset-2026-synchronized-output`](https://terminfo.dev/modes/decset-2026-synchronized-output) |
-| `kitty-keyboard`   | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
-| `kitty-graphics`   | APC `_G…`                          | [`kitty-graphics-protocol`](https://terminfo.dev/extensions/kitty-graphics-protocol)            |
-| `pointer-shape`    | OSC 22                             | [`osc-22-pointer-shape`](https://terminfo.dev/extensions/osc-22-pointer-shape)                  |
+| `key`                  | Query                              | terminfo.dev slug                                                                               |
+| ---------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `foreground-color`     | OSC 10                             | [`osc-10-fg-color-query`](https://terminfo.dev/extensions/osc-10-fg-color-query)                |
+| `background-color`     | OSC 11                             | [`osc-11-bg-color-query`](https://terminfo.dev/extensions/osc-11-bg-color-query)                |
+| `cursor-color`         | OSC 12 or OSC 21                   | [`osc-12-cursor-color`](https://terminfo.dev/extensions/osc-12-cursor-color)                    |
+| `colordepth`           | XTGETTCAP `RGB`/`Tc`               | [`24-bit-truecolor`](https://terminfo.dev/extensions/24-bit-truecolor)                          |
+| `sync-output`          | DECRPM mode 2026; XTGETTCAP `Sync` | [`decset-2026-synchronized-output`](https://terminfo.dev/modes/decset-2026-synchronized-output) |
+| `kitty-keyboard`       | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
+| `kitty-keyboard-flags` | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
+| `kitty-graphics`       | APC `_G…`                          | [`kitty-graphics-protocol`](https://terminfo.dev/extensions/kitty-graphics-protocol)            |
+| `pointer-shape`        | OSC 22                             | [`osc-22-pointer-shape`](https://terminfo.dev/extensions/osc-22-pointer-shape)                  |
 
 **Color values.** `Rgb` values in probe responses MUST be recognized in at least
 the `rgb:RR/GG/BB` (1–4 hex digits per channel) and `#`-hash forms.
@@ -338,8 +344,34 @@ output; it does not reset the pointer to `default`. Terminals that implement OSC
 itself from the known-support table (§6.1), and a caller may still override it
 with `term.update([{ type: "capability", key: "pointer-shape", value: true }])`.
 
-**DA1.** The DA1 reply is recognized internally as the probe fence and MUST NOT
-surface as a `CapabilityEvent`.
+**Kitty keyboard flags.** A `CSI ? flags u` reply emits two events, in order:
+`{ key: "kitty-keyboard", value: true }`, then
+`{ key: "kitty-keyboard-flags", value }`, where `value` lists the
+progressive-enhancement flags set in `flags`:
+
+```ts
+type KittyKeyboardFlag =
+  | "disambiguate-escape-codes" // 0b1
+  | "report-event-types" // 0b10
+  | "report-alternate-keys" // 0b100
+  | "report-all-keys-as-escape-codes" // 0b1000
+  | "report-associated-text"; // 0b10000
+```
+
+The list is in ascending bit order and holds no duplicates. Bits above `0b10000`
+are discarded. A reply with no `flags` parameter, or `flags` of `0`, emits an
+empty list. A `flags` value that overflows the parser's numeric parameter limit
+is treated as malformed: the reply is consumed and emits neither event. Names
+follow the
+[kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#progressive-enhancement).
+
+The reply reports the flags in effect when the terminal answered. A terminal
+that implements only part of the protocol reports only the flags it honors, so
+`"report-event-types"` in the list is the evidence that the terminal reports key
+releases and repeats.
+
+**DA1.** The DA1 reply is the probe fence. It MUST NOT surface as a
+`CapabilityEvent`. The parser emits a `ProbeCompleteEvent` for it (§9.2).
 
 ### 6.4 `RuntimeCapabilities` — merged view
 
@@ -347,6 +379,7 @@ surface as a `CapabilityEvent`.
 interface RuntimeCapabilities extends Capabilities {
   readonly syncOutput: boolean;
   readonly kittyKeyboard: boolean;
+  readonly kittyKeyboardFlags: readonly KittyKeyboardFlag[];
   readonly kittyGraphics: boolean;
   readonly theme: {
     readonly foreground?: Rgb;
@@ -355,6 +388,9 @@ interface RuntimeCapabilities extends Capabilities {
   };
 }
 ```
+
+`kittyKeyboardFlags` starts as an empty list and holds the value of the latest
+`kitty-keyboard-flags` event.
 
 `RuntimeCapabilities` is the renderer's current merged view: the static
 `Capabilities` fields (including `pointerShape`, which starts from the
@@ -464,12 +500,16 @@ order:
 | 8  | Sync terminfo cap   | `DCS + q 53796e63 ST` (XTGETTCAP `Sync`)             | `sync-output`         |
 | 9  | Kitty keyboard      | `CSI ? u`                                            | `kitty-keyboard`      |
 | 10 | Kitty graphics      | `APC _G i=31,s=1,v=1,a=q,t=d,f=24 ; AAAA ST`         | `kitty-graphics`      |
-| 11 | **Fence:** DA1      | `CSI c`                                              | (internal only)       |
+| 11 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
 
 Terminals answer queries in order and ignore queries they do not understand. DA1
 is answered by every terminal, so its response marks the probe complete. Any of
 queries 1–10 not yet answered when the DA1 reply arrives will never be answered,
 and the renderer keeps their current values.
+
+The parser cannot time out: it performs no IO and has no clock. A host that
+waits for the fence MUST bound the wait itself, because a stream that is not
+connected to a terminal never answers.
 
 The batch is safe to emit unconditionally: every query is either answered or
 ignored; none changes terminal state.
@@ -482,6 +522,19 @@ with user input. The input parser recognizes and consumes them during its normal
 or more `CapabilityEvent` values in the `scan()` result, interleaved with key
 and mouse events in arrival order. The host loop routes them to `term.update()`.
 
+The DA1 reply produces a `ProbeCompleteEvent` in the same position:
+
+```ts
+interface ProbeCompleteEvent {
+  readonly type: "probe-complete";
+}
+```
+
+Every `CapabilityEvent` produced by replies to one probe batch precedes that
+batch's `ProbeCompleteEvent`. A host that writes the probe more than once
+receives one `ProbeCompleteEvent` per batch, in the order written. A DA1 reply
+the host elicited by other means is indistinguishable and also produces one.
+
 ### 9.3 Capability change over time
 
 A capability event can arrive after the renderer has already emitted frames.
@@ -489,6 +542,12 @@ A capability event can arrive after the renderer has already emitted frames.
 renders consume that snapshot. Any renderer-side output invalidation is defined
 by the renderer section that consumes that capability (Renderer Specification
 §7.8).
+
+Keyboard protocol modes are host state: the renderer never pushes or pops kitty
+keyboard flags. A host that pushes flags (for example `CSI > 3 u`) and needs to
+know which ones the terminal honors writes the probe again after the push. The
+`kitty-keyboard-flags` event from that batch reports the flags in effect, and
+its `ProbeCompleteEvent` marks the point after which no reply will arrive.
 
 ---
 
@@ -582,13 +641,13 @@ interface Term {
 ```
 
 `update()` accepts an array of `InputEvent` values. Events other than
-`ResizeEvent` and `CapabilityEvent` are no-op steps, so the full `events` array
-from `scan()` can be passed without filtering. Events are folded in order: each
-resize updates the Term's dimensions and each capability event updates its
-`RuntimeCapabilities`. These changes take effect before `update()` returns. The
-method returns `void`; the caller must invoke `render()` to see the effects
-(TINV-5). Multiple calls contribute to the next render as defined in Renderer
-Specification §7.7.
+`ResizeEvent` and `CapabilityEvent` (including `ProbeCompleteEvent`) are no-op
+steps, so the full `events` array from `scan()` can be passed without filtering.
+Events are folded in order: each resize updates the Term's dimensions and each
+capability event updates its `RuntimeCapabilities`. These changes take effect
+before `update()` returns. The method returns `void`; the caller must invoke
+`render()` to see the effects (TINV-5). Multiple calls contribute to the next
+render as defined in Renderer Specification §7.7.
 
 `term.capabilities` is a frozen snapshot of the current `RuntimeCapabilities`.
 
