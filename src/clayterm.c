@@ -379,37 +379,38 @@ static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
   }
 }
 
-/* Emit the underline color in a cell's underline word with SGR 58, in the
- * parameters of SGR 38 for the active tier (color-encoding-spec §6). The
- * "16" tier has no 4-bit form, so it sends its nearest index as 58;5;N. */
+/* Emit the underline color in a cell's underline word with SGR 58 in the
+ * colon form for the active tier (color-encoding-spec §6), so a terminal
+ * without SGR 58 skips it as one parameter. The "16" tier has no 4-bit form,
+ * so it sends its nearest index as 58:5:N. */
 static void emit_underline_color(struct Clayterm *ct, uint32_t ul) {
   Buffer *out = &ct->frames.current->context->output;
   uint32_t c = ul & ~UL_STYLE_MASK;
   if (c & ATTR_DEFAULT) {
     if (!(c & ATTR_PALETTE))
       return; /* the default underline color, left by the reset */
-    buf_str(out, "\x1b[58;5;");
+    buf_str(out, "\x1b[58:5:");
     buf_num(out, (int)(c & 0xff));
     buf_put(out, "m", 1);
     return;
   }
   switch (ct->frames.current->color_tier) {
   case TIER_16:
-    buf_str(out, "\x1b[58;5;");
+    buf_str(out, "\x1b[58:5:");
     buf_num(out, map_16(c & COLOR_MASK));
     buf_put(out, "m", 1);
     break;
   case TIER_256:
-    buf_str(out, "\x1b[58;5;");
+    buf_str(out, "\x1b[58:5:");
     buf_num(out, map_256(c & COLOR_MASK));
     buf_put(out, "m", 1);
     break;
   default: /* TIER_TRUECOLOR */
-    buf_str(out, "\x1b[58;2;");
+    buf_str(out, "\x1b[58:2::");
     buf_num(out, (c >> 16) & 0xff);
-    buf_put(out, ";", 1);
+    buf_put(out, ":", 1);
     buf_num(out, (c >> 8) & 0xff);
-    buf_put(out, ";", 1);
+    buf_put(out, ":", 1);
     buf_num(out, c & 0xff);
     buf_put(out, "m", 1);
   }
