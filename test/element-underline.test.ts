@@ -84,6 +84,32 @@ describe("element underline", () => {
     expect(line).toBe("\x1b[0m\x1b[4:2ma\x1b[0m\x1b[4:4m  ");
   });
 
+  it("covers the border cells of the bottom row", async () => {
+    let [, bottom] = await rows(
+      box({
+        layout: { width: fixed(3), height: fixed(2) },
+        border: { left: 1, bottom: 1 },
+        underline: "solid",
+      }),
+      3,
+    );
+    expect(bottom).toBe("\x1b[0m\x1b[4m└──");
+    let [, sides] = await rows([
+      open("box", {
+        layout: { width: fixed(3), height: fixed(2) },
+        border: { left: 1, right: 1 },
+        underline: "solid",
+      }),
+      open("chip", {
+        layout: { width: fixed(1), height: grow() },
+        bg: "-ansi-red",
+      }),
+      close(),
+      close(),
+    ], 3);
+    expect(sides).toBe("\x1b[0m\x1b[4m│\x1b[0m\x1b[41m \x1b[0m\x1b[4m│");
+  });
+
   it("gives way to a child's background fill", async () => {
     let [line] = await rows(
       [

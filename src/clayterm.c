@@ -980,6 +980,18 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   if (right)
     for (int y = y0 + top; y < y1 - bot; y++)
       setcell(ct, x1 - 1, y, 0x2502, right_fg, right_bg, 0);
+
+  /* The element underline (renderer-spec 7.15) covers the border cells of the
+   * bottom row too. Clay draws borders after children, so put it back in just
+   * the cells this border drew. */
+  if (y1 > y0 && bot)
+    render_underline(ct, x0, x1, y1, paint);
+  else if (y1 > y0) {
+    if (left)
+      render_underline(ct, x0, x0 + 1, y1, paint);
+    if (right)
+      render_underline(ct, x1 - 1, x1, y1, paint);
+  }
 }
 
 /* ── Command buffer helpers ───────────────────────────────────────── */
