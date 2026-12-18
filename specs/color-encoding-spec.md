@@ -177,8 +177,10 @@ resolution of renderer-spec §8.5 (foreground inheritance, `currentcolor`, and
 system colors). A resolved color is one of:
 
 - **sRGB.** Encoded for the active tier by §6 and §7. This includes a
-  cross-field `Canvas` or `CanvasText` resolved to a probed theme color, and a
-  `currentcolor` or inherited color that resolves to sRGB.
+  cross-field `Canvas` or `CanvasText` resolved to a probed theme color, a
+  `currentcolor` or inherited color that resolves to sRGB, and the result of
+  color compositing (renderer-spec §7.16), which happens on 24-bit RGB before
+  the tier applies.
 - **Terminal default or palette entry.** Not downmapped. It emits as
   renderer-spec §8.5 specifies, in every tier (CI-6).
 
