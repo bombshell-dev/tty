@@ -169,6 +169,7 @@ static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
   Cell *c = cell_at(ct, frame->cells, x, y);
   c->ch = ch;
   c->fg = fg;
+  c->ul = 0;
   if (!(bg & BG_KEEP)) {
     c->bg = bg;
   }
@@ -378,10 +379,70 @@ static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
   }
 }
 
-static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
+/* Emit the underline color in a cell's underline word with SGR 58 in the
+ * colon form for the active tier (color-encoding-spec §6), so a terminal
+ * without SGR 58 skips it as one parameter. The "16" tier has no 4-bit form,
+ * so it sends its nearest index as 58:5:N. */
+static void emit_underline_color(struct Clayterm *ct, uint32_t ul) {
+  Buffer *out = &ct->frames.current->context->output;
+  uint32_t c = ul & ~UL_STYLE_MASK;
+  if (c & ATTR_DEFAULT) {
+    if (!(c & ATTR_PALETTE))
+      return; /* the default underline color, left by the reset */
+    buf_str(out, "\x1b[58:5:");
+    buf_num(out, (int)(c & 0xff));
+    buf_put(out, "m", 1);
+    return;
+  }
+  switch (ct->frames.current->color_tier) {
+  case TIER_16:
+    buf_str(out, "\x1b[58:5:");
+    buf_num(out, map_16(c & COLOR_MASK));
+    buf_put(out, "m", 1);
+    break;
+  case TIER_256:
+    buf_str(out, "\x1b[58:5:");
+    buf_num(out, map_256(c & COLOR_MASK));
+    buf_put(out, "m", 1);
+    break;
+  default: /* TIER_TRUECOLOR */
+    buf_str(out, "\x1b[58:2::");
+    buf_num(out, (c >> 16) & 0xff);
+    buf_put(out, ":", 1);
+    buf_num(out, (c >> 8) & 0xff);
+    buf_put(out, ":", 1);
+    buf_num(out, c & 0xff);
+    buf_put(out, "m", 1);
+  }
+}
+
+/* Emit a cell's underline (renderer-spec 7.14). Without the styledUnderline
+ * capability every style is a plain SGR 4 and no color is sent, because a
+ * terminal that does not know 4:N or 58 may read their parameters as other
+ * attributes. */
+static void emit_underline(struct Clayterm *ct, uint32_t ul) {
+  Buffer *out = &ct->frames.current->context->output;
+  uint32_t style = (ul & UL_STYLE_MASK) >> UL_STYLE_SHIFT;
+  if (!(ct->caps & RENDER_CAP_STYLED_UNDERLINE)) {
+    buf_str(out, "\x1b[4m");
+    return;
+  }
+  if (style > UL_SOLID && style <= UL_DASHED) {
+    buf_str(out, "\x1b[4:");
+    buf_num(out, (int)style);
+    buf_put(out, "m", 1);
+  } else {
+    buf_str(out, "\x1b[4m");
+  }
+  emit_underline_color(ct, ul);
+}
+
+static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg,
+                      uint32_t ul) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
-  if (fg == frame->emission.lastfg && bg == frame->emission.lastbg)
+  if (fg == frame->emission.lastfg && bg == frame->emission.lastbg &&
+      ul == frame->emission.lastul)
     return;
 
   /* SGR reset */
@@ -395,7 +456,7 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   if (fg & ATTR_ITALIC)
     buf_str(out, "\x1b[3m");
   if (fg & ATTR_UNDERLINE)
-    buf_str(out, "\x1b[4m");
+    emit_underline(ct, ul);
   if (fg & ATTR_BLINK)
     buf_str(out, "\x1b[5m");
   if (fg & ATTR_REVERSE)
@@ -421,6 +482,7 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
 
   frame->emission.lastfg = fg;
   frame->emission.lastbg = bg;
+  frame->emission.lastul = ul;
 }
 
 /** Emit CUP sequence. `row` is the 1-based terminal row of the region. */
@@ -543,7 +605,7 @@ present_cups(struct Clayterm *ct, int row, bool check_links) {
            link_differs(runlist, back->link, front_runlist, front->link))) {
         if (check_links)
           emit_link(ct, back->link);
-        emit_attr(ct, back->fg, back->bg);
+        emit_attr(ct, back->fg, back->bg, back->ul);
 
         if (w > 1 && x >= ct->w - (w - 1)) {
           /* wide char doesn't fit, send spaces */
@@ -634,7 +696,7 @@ static void present_lines(struct Clayterm *ct) {
       }
 
       emit_link(ct, back->link);
-      emit_attr(ct, back->fg, back->bg);
+      emit_attr(ct, back->fg, back->bg, back->ul);
 
       if (w > 1 && x >= ct->w - (w - 1)) {
         for (int i = x; i < ct->w; i++) {
@@ -721,6 +783,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
   uint32_t link = style->link;
   if (link)
     ct->frames.current->has_links = true;
+  uint32_t ul = style->ul;
   uint32_t fg = color(t->textColor);
 
   /* text attrs are packed into the alpha channel by reduce() */
@@ -780,7 +843,8 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       uint32_t next;
       int n2 = utf8_decode(&next, p + n);
       if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
-        setcell(ct, x, y0, cp, fg, ATTR_DEFAULT, link);
+        if (setcell(ct, x, y0, cp, fg, ATTR_DEFAULT, link))
+          cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul;
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -792,6 +856,8 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       cw = 1;
     if (cw > 0) {
       last_x = setcell(ct, x, y0, cp, fg, bg, link) ? x : -1;
+      if (last_x >= 0)
+        cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul;
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -954,6 +1020,29 @@ static uint32_t resolve_attr(struct Clayterm *ct, uint32_t word, int bg,
   ColorValue c = wire_color(word & COLOR_MASK,
                             (word & CLAYTERM_COLOR_SYMBOLIC) != 0, current);
   return cell_color(resolve_field(ct, c, bg));
+}
+
+/* Resolve a text's underline word (renderer-spec 7.14) to its Cell.ul word.
+ * currentcolor, the omitted color, resolves to the terminal's own underline
+ * color, which follows the foreground. Both default keywords take the probed
+ * theme color, or that default until the theme reports it. */
+static uint32_t resolve_underline(struct Clayterm *ct, uint32_t word,
+                                  uint32_t style) {
+  if (style == 0)
+    return 0;
+  uint32_t c = word & ~UL_STYLE_MASK;
+  uint32_t resolved = ATTR_DEFAULT;
+  if (!(c & CLAYTERM_COLOR_SYMBOLIC)) {
+    resolved = c & COLOR_MASK;
+  } else if (c & CLAYTERM_COLOR_PALETTE) {
+    resolved = ATTR_DEFAULT | ATTR_PALETTE | (c & 0xff);
+  } else if (c & (CLAYTERM_COLOR_FG_DEFAULT | CLAYTERM_COLOR_BG_DEFAULT)) {
+    uint32_t probed =
+        (c & CLAYTERM_COLOR_BG_DEFAULT) ? ct->theme_bg : ct->theme_fg;
+    if (probed & CLAYTERM_THEME_KNOWN)
+      resolved = probed & COLOR_MASK;
+  }
+  return (style << UL_STYLE_SHIFT) | resolved;
 }
 
 static Clay_SizingAxis decode_axis(uint32_t *buf, uint32_t len, uint32_t *i) {
@@ -1243,10 +1332,11 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
     }
     case CLAYTERM_OP_TEXT:
     case CLAYTERM_OP_LINKED_TEXT: {
-      if (end - i < 5)
+      /* color, bg, cfg, caret, underline, then the string length */
+      if (end - i < 6)
         return CLAYTERM_REDUCE_INVALID;
-      uint32_t bytes = buf[i + 4];
-      i += 5;
+      uint32_t bytes = buf[i + 5];
+      i += 6;
       uint32_t words = bytes / 4 + (bytes % 4 != 0);
       if (words > end - i)
         return CLAYTERM_REDUCE_INVALID;
@@ -1549,6 +1639,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       uint32_t bg = rd(buf, len, &i);
       uint32_t cfg = rd(buf, len, &i);
       uint32_t caret_offset = rd(buf, len, &i);
+      uint32_t ul_word = rd(buf, len, &i);
       uint32_t str_len = rd(buf, len, &i);
       uint32_t str_words = (str_len + 3) / 4;
       char *str_chars = (char *)&buf[i];
@@ -1613,10 +1704,21 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
           wire_color(col & COLOR_MASK, (attrs & 0x80) != 0, parent);
       ColorValue fg = resolve_field(ct, own, 0);
 
-      /* Resolved bg and link reach render_text via userData. The runlist
-       * keeps the bg word unresolved for replay. */
+      /* An underline style without the underline attribute bit sets it, and
+       * the bit alone means solid, so the two always agree in a cell. */
+      uint32_t ul_style = (ul_word & UL_STYLE_MASK) >> UL_STYLE_SHIFT;
+      if (ul_style > UL_DASHED)
+        ul_style = 0;
+      if (ul_style)
+        attrs |= ATTR_UNDERLINE >> 24;
+      else if (attrs & (ATTR_UNDERLINE >> 24))
+        ul_style = UL_SOLID;
+
+      /* Resolved bg, underline, and link reach render_text via userData. The
+       * runlist keeps the bg and underline words unresolved for replay. */
       TextStyle *style = &context->text_styles[text_count++];
       style->bg = resolve_attr(ct, bg, 1, own);
+      style->ul = resolve_underline(ct, ul_word, ul_style);
       style->link = link;
 
       Clay_TextElementConfig config = {0};

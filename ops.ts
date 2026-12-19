@@ -33,6 +33,9 @@ const OP_CLOSE_ELEMENT = 0x04;
 const OP_REPLAY = 0x05;
 const PACKED_LINKED_TEXT = 0x06;
 
+/* The underline bit of the text attribute byte (§12.2). */
+const ATTR_UNDERLINE = 0x08;
+
 /* Property group masks for OPEN_ELEMENT */
 const PROP_LAYOUT = 0x01;
 const PROP_BG_COLOR = 0x02;
@@ -364,6 +367,13 @@ export function pack(
           ? { word: SYMBOLIC | CURRENT, symbolic: true }
           : colorWord(op.color);
         let symbolic = color.symbolic;
+        // An underline color with alpha 0 draws no underline at all (§7.14):
+        // a terminal can't draw one transparent, so it would come out opaque.
+        let underlineColor = op.underlineColor === undefined
+          ? { word: SYMBOLIC | CURRENT, symbolic: true }
+          : colorWord(op.underlineColor);
+        let hidesUnderline = !underlineColor.symbolic &&
+          underlineColor.word >>> 24 === 0;
         view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
@@ -379,13 +389,24 @@ export function pack(
           (op.fontSize ?? 1) |
             ((op.fontId ?? 0) << 8) |
             ((op.wrap ?? 0) << 16) |
-            (((op.attrs ?? 0) | (symbolic ? 0x80 : 0)) << 24),
+            ((((op.attrs ?? 0) & (hidesUnderline ? ~ATTR_UNDERLINE : 0xFF)) |
+              (symbolic ? 0x80 : 0)) << 24),
           true,
         );
         o += 4;
 
         // Caret offset (code points), or 0xFFFFFFFF when absent.
         view.setUint32(o, op.caret ?? 0xFFFFFFFF, true);
+        o += 4;
+
+        // Underline word (§12.1): the style code in bits 24-26 over the
+        // underline color's attribute word. An omitted color packs as
+        // currentcolor, which resolves to the terminal's own underline color.
+        let underline = hidesUnderline ? 0 : underlineStyleCode(op.underline);
+        let underlineWord = underlineColor.symbolic
+          ? underlineColor.word
+          : underlineColor.word & 0x00FFFFFF;
+        view.setUint32(o, ((underline << 24) | underlineWord) >>> 0, true);
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
@@ -613,6 +634,35 @@ export interface Text {
    * ASCII only; percent-encode anything else.
    */
   href?: string;
+  underline?: UnderlineStyle;
+  underlineColor?: Color;
+}
+
+/** The CSS `text-decoration-style` keywords (renderer-spec §7.14). */
+export type UnderlineStyle = "solid" | "double" | "dotted" | "dashed" | "wavy";
+
+/*
+ * Underline style codes on the wire, in bits 24-26 of the underline word.
+ * 0 means absent. They are the kitty SGR 4:N subparameters, so the renderer
+ * emits them as is.
+ */
+const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
+  solid: 1,
+  double: 2,
+  wavy: 3,
+  dotted: 4,
+  dashed: 5,
+};
+
+function underlineStyleCode(style: UnderlineStyle | undefined): number {
+  if (style === undefined) return 0;
+  let code = Object.hasOwn(UNDERLINE_STYLES, style)
+    ? UNDERLINE_STYLES[style]
+    : undefined;
+  if (code === undefined) {
+    throw new TypeError(`invalid underline style: "${style}"`);
+  }
+  return code;
 }
 
 interface Replay {
@@ -692,7 +742,8 @@ type CheckedColor<T> = T extends number ? T
 
 /* Applies CheckedColor to the color fields only; other fields pass through. */
 type CheckedColors<T> = {
-  [K in keyof T]: K extends "bg" | "color" ? CheckedColor<T[K]>
+  [K in keyof T]: K extends "bg" | "color" | "underlineColor"
+    ? CheckedColor<T[K]>
     : T[K] extends object ? CheckedColors<T[K]>
     : T[K];
 };

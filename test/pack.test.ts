@@ -115,6 +115,7 @@ describe("pack", () => {
       pointerShape: false,
       colors: 256,
       trueColor: false,
+      styledUnderline: false,
     });
     let overhead = pack([open(""), close()], new ArrayBuffer(64), 0) * 4;
     let id = "x".repeat(native.opsCapacity - overhead);

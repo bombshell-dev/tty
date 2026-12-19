@@ -217,6 +217,16 @@ const TextOp = Type.Object({
   wrap: Type.Optional(u8),
   attrs: Type.Optional(u8),
   href: Type.Optional(Type.String()),
+  underline: Type.Optional(
+    Type.Union([
+      Type.Literal("solid"),
+      Type.Literal("double"),
+      Type.Literal("dotted"),
+      Type.Literal("dashed"),
+      Type.Literal("wavy"),
+    ]),
+  ),
+  underlineColor: Type.Optional(color),
 });
 
 const Replay = Type.Object({

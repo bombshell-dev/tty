@@ -472,7 +472,8 @@ The renderer consumes the read-only capability snapshot maintained by
 `Term.update()`. A protocol that changes emitted bytes MUST define its gating
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
-shape (§7.10), window title (§7.12), hyperlinks (§7.13), and color encoding
+shape (§7.10), window title (§7.12), hyperlinks (§7.13), underline style and
+color (§7.14), and color encoding
 ([Color Encoding Specification](color-encoding-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
@@ -640,6 +641,67 @@ without a capability gate. In line mode (§8.2.2), each row stands on its own,
 with no hyperlink active at a row-separating newline. No hyperlink remains
 active after a frame.
 
+### 7.14 Underline style and color
+
+A `text()` directive MAY declare an `underline` style and an `underlineColor`.
+Values of `underline` are the CSS `text-decoration-style` keywords: `"solid"`,
+`"double"`, `"dotted"`, `"dashed"`, and `"wavy"`; any other value is invalid
+directive input (§9.1), which `validate()` reports and the packer rejects with a
+`TypeError`. `underlineColor` accepts the color values of §8.5. Neither property
+affects layout, text measurement, or pointer events.
+
+The underline covers the glyph cells emitted by that text directive, including
+spaces within the text and text on each wrapped row, the same cells that
+`props.bg` paints (§8.3.3). An absent `underline` draws no underline, unless the
+directive sets the underline attribute flag (§12.2), which draws `"solid"`. When
+both are present, `underline` decides the style. An `underlineColor` without an
+underline has no effect.
+
+**Color resolution.** `underlineColor` resolves like a foreground field (§8.5),
+with the terminal's own underline color as its default: the terminal draws an
+underline in the cell's foreground color unless told otherwise. So:
+
+- An absent `underlineColor`, or `currentcolor`, resolves to that default. The
+  underline follows the text's resolved foreground, and the renderer emits no
+  underline color.
+- A palette keyword resolves to that palette entry.
+- `CanvasText` and `Canvas` resolve to the probed theme foreground and
+  background (terminfo-spec §6.4) as opaque sRGB colors, using the theme in
+  effect when the frame renders. When the theme has not reported that color,
+  they resolve to the default.
+- A color with alpha 0, such as `transparent`, draws no underline. The
+  directive's cells are not underlined, whatever its `underline` style or
+  underline attribute flag says, because a terminal cannot draw a transparent
+  underline and would draw it opaque.
+- Any other color resolves to sRGB. Its alpha is ignored.
+
+**Gate.** The gate is the static `styledUnderline` capability (terminfo-spec
+§6.1). While it is `false`, every underline style renders as `"solid"` and the
+renderer MUST NOT emit SGR `58` or `59`. A terminal without styled underlines
+may read the parameters of SGR `4:N` or `58` as other attributes, so nothing
+beyond SGR `4` reaches it.
+
+**Output.** Underline attributes are part of a cell's SGR attributes and follow
+the SGR reset that precedes them (§7.3). For each cell:
+
+| Resolved underline | Emitted                                       |
+| ------------------ | --------------------------------------------- |
+| none               | nothing                                       |
+| `"solid"`          | `CSI 4 m`                                     |
+| `"double"`         | `CSI 4:2 m` (`CSI 4 m` while the gate is off) |
+| `"wavy"`           | `CSI 4:3 m` (`CSI 4 m` while the gate is off) |
+| `"dotted"`         | `CSI 4:4 m` (`CSI 4 m` while the gate is off) |
+| `"dashed"`         | `CSI 4:5 m` (`CSI 4 m` while the gate is off) |
+
+While the gate is on, an underlined cell whose underline color resolves to a
+palette entry or an sRGB color also carries that color, encoded as SGR `58` for
+the active color tier ([Color Encoding Specification](color-encoding-spec.md)
+§6). A cell whose underline color resolves to the default carries no SGR `58`;
+the preceding reset leaves the default in effect.
+
+Changing a cell's resolved underline style or underline color counts as a cell
+change under §7.3. Resolution and output are identical in line mode (§8.2.2).
+
 ---
 
 ## 8. Public Rendering API
@@ -768,6 +830,10 @@ default remains in effect where no element background applies.
 
 When `props.href` is provided, the glyph cells emitted by that text directive
 link to it (§7.13).
+
+When `props.underline` is provided, the glyph cells emitted by that text
+directive are underlined in that style, in `props.underlineColor` when it is
+provided (§7.14).
 
 **Grapheme cluster preservation.** When `content` contains grapheme clusters — a
 base codepoint followed by one or more combining marks (Unicode codepoints with
@@ -1255,7 +1321,11 @@ entry `n` (0–15), `0x80000200` and `0x80000400` are the foreground- and
 background-default keywords, and `0x80000800` is `currentcolor`. Text foreground
 carries bit 31 in the text attribute byte rather than in the color word; an
 omitted text `color` packs as `currentcolor`. A background word of `0x40000000`
-means "keep the existing cell background" and is used for an omitted `bg`.
+means "keep the existing cell background" and is used for an omitted `bg`. A
+text directive's `underlineColor` travels as one more attribute word, where an
+omitted `underlineColor` packs as `currentcolor`, and its `underline` style as a
+small integer alongside it, where 0 means absent. An `underlineColor` with alpha
+0 packs as an absent style, with the underline attribute flag cleared (§7.14).
 Element backgrounds and an element's own `color` keep their full packed ARGB
 word, because alpha 0 suppresses the fill; a symbolic one sets an additional
 property-mask bit that marks the word as a color word.
@@ -1349,8 +1419,9 @@ input or lets it pass through, `clipTo` controls inherited clipping, and
 
 The `text()` constructor accepts: `color`, `bg`, `fontSize`, `letterSpacing`,
 `lineHeight`, and attribute flags (`bold`, `italic`, `underline`,
-`strikethrough`), and `href` (§7.13). The `color` and `bg` fields accept the
-color values of §8.5 (packed ARGB number or CSS color string).
+`strikethrough`), `href` (§7.13), and the `underline` style and `underlineColor`
+(§7.14). The `color`, `bg`, and `underlineColor` fields accept the color values
+of §8.5 (packed ARGB number or CSS color string).
 
 These property groups represent the current implementation surface. New groups
 and fields have been added incrementally and more may follow.

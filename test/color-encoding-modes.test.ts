@@ -383,4 +383,47 @@ describe("color encoding modes", () => {
       }
     });
   });
+
+  describe("underline color", () => {
+    /** The tiered evidence above with styledUnderline granted. */
+    function styled(colors: number, trueColor = false): TerminalInfo {
+      let base = info(colors, trueColor);
+      return {
+        ...base,
+        capabilities: { ...base.capabilities, styledUnderline: true },
+      };
+    }
+
+    async function underline(terminfo: TerminalInfo, color: string | number) {
+      let term = await createTerm({ width: 4, height: 1, terminfo });
+      let ansi = decode(
+        term.render([text("X", { underline: "solid", underlineColor: color })])
+          .output,
+      );
+      return beforeGlyph(ansi);
+    }
+
+    it("emits the exact color in the truecolor tier", async () => {
+      expect(await underline(styled(256, true), rgba(1, 2, 3)))
+        .toContain("\x1b[58:2::1:2:3m");
+    });
+
+    it("emits the 256-color index in the 256 tier", async () => {
+      let before = await underline(styled(256), rgba(255, 0, 0));
+      expect(before).toContain("\x1b[58:5:196m");
+      expect(before).not.toContain("58:2:");
+    });
+
+    it("emits the nearest nominal index with 256-color syntax in the 16 tier", async () => {
+      expect(await underline(styled(16), rgba(255, 0, 0)))
+        .toContain("\x1b[58:5:1m");
+    });
+
+    it("emits a palette entry identically in every tier", async () => {
+      for (let terminfo of [styled(256, true), styled(256), styled(16)]) {
+        expect(await underline(terminfo, "-ansi-bright-blue"))
+          .toContain("\x1b[58:5:12m");
+      }
+    });
+  });
 });

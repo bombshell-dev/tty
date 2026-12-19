@@ -67,6 +67,7 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   frame->clip.overflow = 0;
   frame->clip.enabled = false;
   frame->emission.lastfg = frame->emission.lastbg = 0xffffffff;
+  frame->emission.lastul = 0xffffffff;
   frame->emission.lastx = frame->emission.lasty = -1;
   frame->emission.link = 0;
   frame->context->output.data = frame->context->output_fixed;

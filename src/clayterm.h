@@ -13,6 +13,7 @@ struct Clayterm;
 #define RENDER_CAP_SYNC_OUTPUT (1u << 0)
 #define RENDER_CAP_POINTER_SHAPE (1u << 1)
 #define RENDER_CAP_TRUE_COLOR (1u << 2)
+#define RENDER_CAP_STYLED_UNDERLINE (1u << 3)
 
 /* Packed directives and their property-group masks. */
 #define CLAYTERM_OP_OPEN_ELEMENT 0x02
