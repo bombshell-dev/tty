@@ -715,7 +715,10 @@ resolved foreground color (§12.2), and its `bg` has no effect.
   every cell of the element's bottom row, in the side's resolved color, as the
   output of §7.14. A structured bottom side MAY declare a `style`, one of the
   §7.14 underline styles, defaulting to `"solid"`; any other value is invalid
-  directive input (§9.1). The underline is subject to the §7.14 gate.
+  directive input (§9.1). The underline is subject to the §7.14 gate. While the
+  gate is off, the terminal draws the underline in each cell's foreground, so
+  the renderer gives the side's resolved color to the bottom row's blank cells,
+  as for a thin top side.
 - A thin `top` side reserves no layout space. It draws as an overline (SGR `53`)
   across every cell of the element's top row. A terminal draws an overline in
   each cell's foreground, solid, and has no way to set either, so the renderer
@@ -724,8 +727,9 @@ resolved foreground color (§12.2), and its `bg` has no effect.
   effect. Terminals that do not support SGR `53` ignore it, so it is not gated.
 
 A thin side whose resolved color has alpha 0, such as `transparent`, draws
-nothing. Thin sides affect neither layout nor pointer events, and no corner
-glyph joins them (a corner needs both adjacent sides to take a cell).
+nothing, and a thin left or right side in such a color takes no cell. Thin sides
+affect neither layout nor pointer events, and no corner glyph joins them (a
+corner needs both adjacent sides to take a cell).
 
 A thin top or bottom line covers its row from the element's left edge to its
 right edge, including padding and border cells, after clipping (§7.5). It is
@@ -734,9 +738,10 @@ painted with the element's background, before the element's children, so:
 - A child's background fill on that row replaces the line in the cells it fills,
   as it replaces any background.
 - A text directive with its own underline (§7.14) replaces a thin bottom line in
-  its glyph cells. A text directive without one keeps the line already in its
-  glyph cells, the way an omitted `bg` keeps the cell background, so text on
-  that row reads as underlined or overlined edge to edge.
+  its glyph cells. A text directive without one keeps a thin bottom line already
+  in its glyph cells, but not another text's underline, the way an omitted `bg`
+  keeps the cell background, so text on that row reads as underlined or
+  overlined edge to edge.
 - An element without a background still draws its lines over whatever the cells
   already hold, keeping their characters and attributes.
 
