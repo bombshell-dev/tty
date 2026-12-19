@@ -98,6 +98,26 @@ describe("validate", () => {
     ])).toBe(false);
   });
 
+  it("accepts thin border sides and rejects a style outside the vocabulary", () => {
+    expect(validate([
+      open("x", {
+        border: {
+          top: "thin",
+          left: { width: "thin" },
+          bottom: { width: "thin", style: "dashed", color: "red" },
+        },
+      }),
+      close(),
+    ])).toBe(true);
+    expect(validate([
+      open("x", {
+        // deno-lint-ignore no-explicit-any
+        border: { bottom: { width: "thin", style: "squiggly" as any } },
+      }),
+      close(),
+    ])).toBe(false);
+  });
+
   it("rejects ops with wrong directive", () => {
     expect(validate([{ directive: 0xff }])).toBe(false);
   });

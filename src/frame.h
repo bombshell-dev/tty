@@ -27,6 +27,19 @@ typedef struct {
 
 typedef struct FrameContext FrameContext;
 
+/* Per-element cell words resolved by the runlist walk and read back by the
+ * element's render commands. */
+typedef struct {
+  /* fg/bg pairs for the border sides, in top, right, bottom, left order. */
+  uint32_t border[8];
+  /* Underline word of a thin bottom side (renderer-spec 7.15), or 0. */
+  uint32_t ul;
+  /* Whether a thin top side overlines the top row, and the foreground it
+   * gives that row's blank cells. */
+  uint32_t overline;
+  uint32_t overline_fg;
+} ElementPaint;
+
 /* Per-text values resolved by the runlist walk and read back by the text
  * render command. */
 typedef struct {
@@ -266,10 +279,10 @@ struct FrameContext {
   /* Own color of each open element in directive nesting order, before field
    * resolution. Reused by current while walking its runlist. */
   ColorValue open_colors[FRAME_ELEMENT_CAPACITY];
-  /* Resolved fg/bg cell words for each bordered element's sides (top, right,
-   * bottom, left), referenced by Clay border commands during one render. The
-   * runlist keeps the unresolved words so replays resolve afresh. */
-  uint32_t border_colors[FRAME_ELEMENT_CAPACITY][8];
+  /* Resolved paint of each bordered or underlined element, referenced by its
+   * Clay commands during one render. The runlist keeps the unresolved words so
+   * replays resolve afresh. */
+  ElementPaint element_paints[FRAME_ELEMENT_CAPACITY];
   /* Resolved style of each text directive, referenced by Clay text commands
    * during one render. Clay's element limit is no higher, so every text Clay
    * accepts has a slot. */

@@ -89,12 +89,27 @@ const CornerRadius = Type.Object({
   br: Type.Optional(u8),
 });
 
+const UnderlineStyle = Type.Union([
+  Type.Literal("solid"),
+  Type.Literal("double"),
+  Type.Literal("dotted"),
+  Type.Literal("dashed"),
+  Type.Literal("wavy"),
+]);
+
+const BorderWidth = Type.Union([u8, Type.Literal("thin")]);
+
+/* A border side's style. Only a thin bottom side draws one, as its underline
+ * (§7.15), so it takes the underline styles; every other side draws solid. */
+const BorderStyle = UnderlineStyle;
+
 const BorderSide = Type.Union([
-  u8,
+  BorderWidth,
   Type.Object({
-    width: u8,
+    width: BorderWidth,
     color: Type.Optional(color),
     bg: Type.Optional(color),
+    style: Type.Optional(BorderStyle),
   }),
 ]);
 
@@ -217,15 +232,7 @@ const TextOp = Type.Object({
   wrap: Type.Optional(u8),
   attrs: Type.Optional(u8),
   href: Type.Optional(Type.String()),
-  underline: Type.Optional(
-    Type.Union([
-      Type.Literal("solid"),
-      Type.Literal("double"),
-      Type.Literal("dotted"),
-      Type.Literal("dashed"),
-      Type.Literal("wavy"),
-    ]),
-  ),
+  underline: Type.Optional(UnderlineStyle),
   underlineColor: Type.Optional(color),
 });
 

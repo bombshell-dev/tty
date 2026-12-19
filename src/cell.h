@@ -20,8 +20,9 @@ typedef struct {
    * bytes, never by index, because each frame has its own runlist. */
   uint32_t link;
   /* Underline style and color (renderer-spec 7.14): the UL_STYLE_* code in
-   * bits 24-26 over a cell color word, the underline color. 0 when the cell
-   * has no underline. */
+   * bits 24-26 over a cell color word, the underline color, plus UL_OVERLINE
+   * for a thin top border line (renderer-spec 7.15). 0 when the cell has
+   * neither. */
   uint32_t ul;
 } Cell;
 
@@ -47,6 +48,11 @@ typedef struct {
 #define UL_WAVY 3
 #define UL_DOTTED 4
 #define UL_DASHED 5
+/* Cell.ul flag: the cell is overlined (SGR 53). */
+#define UL_OVERLINE 0x08000000
+/* Cell.ul flag: the underline is a thin bottom border's (renderer-spec 7.15),
+ * which text without its own underline keeps. */
+#define UL_THIN 0x10000000
 
 #define ATTR_MASK 0xFF000000
 #define COLOR_MASK 0x00FFFFFF

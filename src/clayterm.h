@@ -32,7 +32,9 @@ struct Clayterm;
 #define CLAYTERM_PROP_BG_SYMBOLIC 0x100
 #define CLAYTERM_PROP_COLOR 0x200
 #define CLAYTERM_PROP_COLOR_SYMBOLIC 0x400
-#define CLAYTERM_PROP_MASK 0x7ffu
+#define CLAYTERM_PROP_THIN_BOTTOM 0x800
+#define CLAYTERM_PROP_THIN_TOP 0x1000
+#define CLAYTERM_PROP_MASK 0x1fffu
 
 /* Symbolic color words, resolved while rendering the frame (renderer-spec
  * 8.5, 12.1). Bit 31 marks the word symbolic; the low bits name what. */

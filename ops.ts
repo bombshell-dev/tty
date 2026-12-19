@@ -48,6 +48,8 @@ const PROP_CURSOR = 0x80;
 const PROP_BG_SYMBOLIC = 0x100;
 const PROP_COLOR = 0x200;
 const PROP_COLOR_SYMBOLIC = 0x400;
+const PROP_THIN_BOTTOM = 0x800;
+const PROP_THIN_TOP = 0x1000;
 
 /* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
  * while rendering the frame, named by the low bits. */
@@ -99,15 +101,50 @@ function packAxis(view: DataView, offset: number, axis: SizingAxis): number {
   return o;
 }
 
-function sideWidth(side: BorderSide | undefined): number {
-  return typeof side === "number" ? side : side?.width ?? 0;
+/* A side's width in cells. A thin side (§7.15) takes a cell on the left and
+ * right, and none on the top and bottom, where it draws as a line instead. */
+function sideWidth(
+  side: BorderSide | undefined,
+  shared: Color,
+  horizontal: boolean,
+): number {
+  let width = typeof side === "object" ? side.width : side ?? 0;
+  if (width !== "thin") return width;
+  // A thin side in a color with alpha 0 draws nothing at all.
+  if (horizontal || hidesUnderlineColor(sideColor(side, shared))) return 0;
+  return 1;
+}
+
+function isThin(side: BorderSide | undefined): boolean {
+  return side === "thin" || (typeof side === "object" && side.width === "thin");
+}
+
+function sideColor(side: BorderSide | undefined, shared: Color): Color {
+  return typeof side === "object" && side.color !== undefined
+    ? side.color
+    : shared;
+}
+
+/* The underline word of a thin bottom side (§7.15), or 0 for none. */
+function thinBottomWord(border: OpenElement["border"]): number {
+  if (!border || !isThin(border.bottom)) return 0;
+  let color = sideColor(border.bottom, border.color ?? "currentcolor");
+  if (hidesUnderlineColor(color)) return 0;
+  let style = typeof border.bottom === "object"
+    ? border.bottom.style
+    : undefined;
+  return underlineWord(underlineStyleCode(style ?? "solid"), color);
+}
+
+/* The overline color word of a thin top side (§7.15), or undefined. */
+function thinTopWord(border: OpenElement["border"]): number | undefined {
+  if (!border || !isThin(border.top)) return undefined;
+  let color = sideColor(border.top, border.color ?? "currentcolor");
+  return hidesUnderlineColor(color) ? undefined : attrWord(color);
 }
 
 function sideFg(side: BorderSide | undefined, shared: Color): number {
-  let color = typeof side === "object" && side.color !== undefined
-    ? side.color
-    : shared;
-  return attrWord(color);
+  return attrWord(sideColor(side, shared));
 }
 
 function sideBg(
@@ -209,6 +246,10 @@ export function pack(
         if (op.transition) mask |= PROP_TRANSITION;
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
+        let thinBottom = thinBottomWord(op.border);
+        if (thinBottom !== 0) mask |= PROP_THIN_BOTTOM;
+        let thinTop = thinTopWord(op.border);
+        if (thinTop !== undefined) mask |= PROP_THIN_TOP;
         view.setUint32(o, mask, true);
         o += 4;
 
@@ -268,10 +309,13 @@ export function pack(
 
         if (op.border) {
           let b = op.border;
+          let shared: Color = b.color ?? "currentcolor";
           view.setUint32(
             o,
-            sideWidth(b.left) | (sideWidth(b.right) << 8) |
-              (sideWidth(b.top) << 16) | (sideWidth(b.bottom) << 24),
+            sideWidth(b.left, shared, false) |
+              (sideWidth(b.right, shared, false) << 8) |
+              (sideWidth(b.top, shared, true) << 16) |
+              (sideWidth(b.bottom, shared, true) << 24),
             true,
           );
           o += 4;
@@ -347,6 +391,17 @@ export function pack(
           view.setUint32(o, cursor, true);
           o += 4;
         }
+
+        // Thin border lines (§7.15): the bottom's underline word, shaped like
+        // a text's (§12.1), then the top's overline color word.
+        if (thinBottom !== 0) {
+          view.setUint32(o, thinBottom, true);
+          o += 4;
+        }
+        if (thinTop !== undefined) {
+          view.setUint32(o, thinTop, true);
+          o += 4;
+        }
         break;
       }
 
@@ -367,13 +422,7 @@ export function pack(
           ? { word: SYMBOLIC | CURRENT, symbolic: true }
           : colorWord(op.color);
         let symbolic = color.symbolic;
-        // An underline color with alpha 0 draws no underline at all (§7.14):
-        // a terminal can't draw one transparent, so it would come out opaque.
-        let underlineColor = op.underlineColor === undefined
-          ? { word: SYMBOLIC | CURRENT, symbolic: true }
-          : colorWord(op.underlineColor);
-        let hidesUnderline = !underlineColor.symbolic &&
-          underlineColor.word >>> 24 === 0;
+        let hidesUnderline = hidesUnderlineColor(op.underlineColor);
         view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
@@ -402,11 +451,14 @@ export function pack(
         // Underline word (§12.1): the style code in bits 24-26 over the
         // underline color's attribute word. An omitted color packs as
         // currentcolor, which resolves to the terminal's own underline color.
-        let underline = hidesUnderline ? 0 : underlineStyleCode(op.underline);
-        let underlineWord = underlineColor.symbolic
-          ? underlineColor.word
-          : underlineColor.word & 0x00FFFFFF;
-        view.setUint32(o, ((underline << 24) | underlineWord) >>> 0, true);
+        view.setUint32(
+          o,
+          underlineWord(
+            hidesUnderline ? 0 : underlineStyleCode(op.underline),
+            op.underlineColor,
+          ),
+          true,
+        );
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
@@ -504,12 +556,21 @@ export interface CloseElement {
   directive: typeof OP_CLOSE_ELEMENT;
 }
 
+/** A border side's style. Only a thin bottom side draws one, as its underline
+ * (§7.15), so it takes the underline styles; every other side draws solid. */
+export type BorderStyle = UnderlineStyle;
+
+/** A side's width in cells, or `"thin"`: a line thinner than a cell (§7.15). */
+export type BorderWidth = number | "thin";
+
 export type BorderSide =
-  | number
+  | BorderWidth
   | {
-    width: number;
+    width: BorderWidth;
     color?: Color;
     bg?: Color;
+    /** Only a thin bottom side draws a style, as its underline (§7.15). */
+    style?: BorderStyle;
   };
 
 export interface OpenElement {
@@ -653,6 +714,19 @@ const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
   dotted: 4,
   dashed: 5,
 };
+
+/* An underline color with alpha 0 draws no underline at all (§7.14, §7.15):
+ * a terminal can't draw one transparent, so it would come out opaque. */
+function hidesUnderlineColor(color: Color | undefined): boolean {
+  if (color === undefined) return false;
+  let { word, symbolic } = colorWord(color);
+  return !symbolic && word >>> 24 === 0;
+}
+
+function underlineWord(code: number, color: Color | undefined): number {
+  let word = color === undefined ? SYMBOLIC | CURRENT : attrWord(color);
+  return ((code << 24) | word) >>> 0;
+}
 
 function underlineStyleCode(style: UnderlineStyle | undefined): number {
   if (style === undefined) return 0;
