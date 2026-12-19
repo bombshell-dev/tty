@@ -33,6 +33,9 @@ const OP_CLOSE_ELEMENT = 0x04;
 const OP_REPLAY = 0x05;
 const PACKED_LINKED_TEXT = 0x06;
 
+/* The underline bit of the text attribute byte (§12.2). */
+const ATTR_UNDERLINE = 0x08;
+
 /* Property group masks for OPEN_ELEMENT */
 const PROP_LAYOUT = 0x01;
 const PROP_BG_COLOR = 0x02;
@@ -364,6 +367,13 @@ export function pack(
           ? { word: SYMBOLIC | CURRENT, symbolic: true }
           : colorWord(op.color);
         let symbolic = color.symbolic;
+        // An underline color with alpha 0 draws no underline at all (§7.14):
+        // a terminal can't draw one transparent, so it would come out opaque.
+        let underlineColor = op.underlineColor === undefined
+          ? { word: SYMBOLIC | CURRENT, symbolic: true }
+          : colorWord(op.underlineColor);
+        let hidesUnderline = !underlineColor.symbolic &&
+          underlineColor.word >>> 24 === 0;
         view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
@@ -379,7 +389,8 @@ export function pack(
           (op.fontSize ?? 1) |
             ((op.fontId ?? 0) << 8) |
             ((op.wrap ?? 0) << 16) |
-            (((op.attrs ?? 0) | (symbolic ? 0x80 : 0)) << 24),
+            ((((op.attrs ?? 0) & (hidesUnderline ? ~ATTR_UNDERLINE : 0xFF)) |
+              (symbolic ? 0x80 : 0)) << 24),
           true,
         );
         o += 4;
@@ -391,11 +402,11 @@ export function pack(
         // Underline word (§12.1): the style code in bits 24-26 over the
         // underline color's attribute word. An omitted color packs as
         // currentcolor, which resolves to the terminal's own underline color.
-        let underline = underlineStyleCode(op.underline);
-        let underlineColor = op.underlineColor === undefined
-          ? SYMBOLIC | CURRENT
-          : attrWord(op.underlineColor);
-        view.setUint32(o, ((underline << 24) | underlineColor) >>> 0, true);
+        let underline = hidesUnderline ? 0 : underlineStyleCode(op.underline);
+        let underlineWord = underlineColor.symbolic
+          ? underlineColor.word
+          : underlineColor.word & 0x00FFFFFF;
+        view.setUint32(o, ((underline << 24) | underlineWord) >>> 0, true);
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
