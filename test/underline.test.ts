@@ -1,4 +1,4 @@
-import { close, open, pack, text } from "../ops.ts";
+import { close, open, pack, rgba, text } from "../ops.ts";
 import { createTerm } from "../term.ts";
 import type { TerminalInfo } from "../terminfo.ts";
 import { TRUECOLOR_INFO } from "./caps.ts";
@@ -130,6 +130,27 @@ describe("underline style and color", () => {
   });
 
   describe("color", () => {
+    it("draws no underline in a color with alpha 0", async () => {
+      expect(await sgr({ underline: "wavy", underlineColor: "transparent" }))
+        .toBe("\x1b[0m");
+      expect(
+        await sgr({ underline: "solid", underlineColor: "rgb(255 0 0 / 0)" }),
+      ).toBe("\x1b[0m");
+      expect(
+        await sgr({ underline: "dashed", underlineColor: rgba(255, 0, 0, 0) }),
+      )
+        .toBe("\x1b[0m");
+      expect(await sgr({ attrs: 0x09, underlineColor: "transparent" })).toBe(
+        "\x1b[0m\x1b[1m",
+      );
+    });
+
+    it("draws a translucent underline color opaque", async () => {
+      expect(
+        await sgr({ underline: "solid", underlineColor: "rgb(255 0 0 / 0.5)" }),
+      ).toBe(await sgr({ underline: "solid", underlineColor: "red" }));
+    });
+
     it("emits an sRGB underline color as SGR 58", async () => {
       expect(await sgr({ underline: "wavy", underlineColor: "#ff8000" }))
         .toBe("\x1b[0m\x1b[4:3m\x1b[58:2::255:128:0m");
