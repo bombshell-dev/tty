@@ -1230,10 +1230,29 @@ hi
       expect(Object.isFrozen(term.capabilities.kittyKeyboardFlags)).toBe(true);
     });
 
+    it("holds the flags of the latest kitty-keyboard-flags event in reverse order", () => {
+      let flags: InputEvent[] = [
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["report-event-types", "report-all-keys-as-escape-codes"],
+        },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes"],
+        },
+      ];
+      term.update(flags);
+      expect(term.capabilities.kittyKeyboardFlags).toEqual([
+        "disambiguate-escape-codes",
+      ]);
+    });
+
     it("treats probe-complete as a no-op", () => {
       let before = term.capabilities;
       term.update([{ type: "probe-complete" }]);
-      expect(term.capabilities).toEqual(before);
+      expect(term.capabilities).toBe(before);
     });
   });
 

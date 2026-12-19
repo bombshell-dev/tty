@@ -69,6 +69,15 @@ static struct InputEvent *emit(struct InputState *st) {
   return ev;
 }
 
+/* True when n more events fit in this scan's event array. A reply that
+ * emits several events checks this first and, when it fails, returns
+ * PARSE_NEED_MORE so the reply stays buffered whole for the next scan
+ * instead of overwriting the last slot. A scan that has emitted nothing
+ * yet always has room, so no reply can stall the buffer. */
+static int has_room(struct InputState *st, int n) {
+  return st->count == 0 || MAX_EVENTS - st->count >= n;
+}
+
 /* ── Mouse parsing ────────────────────────────────────────────────── */
 
 #define MOUSE_BUTTON_MASK 3
@@ -858,8 +867,12 @@ static int find_st(struct InputState *st, int start, int *at) {
   return ST_NEED_MORE;
 }
 
-/* OSC 21 payload: ";"-separated key=value pairs. */
-static void osc21_apply(struct InputState *st, const char *s, int len) {
+/* OSC 21 payload: ";"-separated key=value pairs. Returns the number of
+ * events the payload yields and emits them only when apply is set, so the
+ * caller can check capacity first. */
+static int osc21_apply(struct InputState *st, const char *s, int len,
+                       int apply) {
+  int n = 0;
   int i = 0;
   while (i < len) {
     int start = i;
@@ -875,18 +888,25 @@ static void osc21_apply(struct InputState *st, const char *s, int len) {
       int vlen = i - eq - 1;
       uint32_t color;
       if (vlen > 0 && parse_color_spec(val, vlen, &color)) {
+        int cap = -1;
         if (klen == 10 && payload_contains(key, klen, "foreground")) {
-          emit_cap_color(st, CAP_FOREGROUND_COLOR, color);
+          cap = CAP_FOREGROUND_COLOR;
         } else if (klen == 10 && payload_contains(key, klen, "background")) {
-          emit_cap_color(st, CAP_BACKGROUND_COLOR, color);
+          cap = CAP_BACKGROUND_COLOR;
         } else if (klen == 6 && payload_contains(key, klen, "cursor")) {
-          emit_cap_color(st, CAP_CURSOR_COLOR, color);
+          cap = CAP_CURSOR_COLOR;
+        }
+        if (cap >= 0) {
+          n++;
+          if (apply)
+            emit_cap_color(st, (uint8_t)cap, color);
         }
       }
     }
     if (i < len)
       i++;
   }
+  return n;
 }
 
 /* OSC 10/11/12 theme color reports, OSC 21 kitty color, OSC 22 kitty
@@ -942,7 +962,9 @@ static int parse_osc_response(struct InputState *st) {
       emit_cap_color(st, CAP_CURSOR_COLOR, color);
     break;
   case 21:
-    osc21_apply(st, payload, plen);
+    if (!has_room(st, osc21_apply(st, payload, plen, 0)))
+      return PARSE_NEED_MORE;
+    osc21_apply(st, payload, plen, 1);
     break;
   case 22:
     emit_cap_bool(st, CAP_POINTER_SHAPE, 1);
@@ -1100,6 +1122,8 @@ static int parse_csi_private(struct InputState *st) {
         /* A flags value past the parameter limit is malformed: consume the
          * reply and emit nothing (terminfo-spec section 6.3). */
         if (nums[0] <= MAX_CSI_PARAM) {
+          if (!has_room(st, 2))
+            return PARSE_NEED_MORE;
           emit_cap_bool(st, CAP_KITTY_KEYBOARD, 1);
           struct InputEvent *ev = emit(st);
           ev->type = EVENT_CAPABILITY;
