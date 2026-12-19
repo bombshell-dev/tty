@@ -3,6 +3,7 @@ export const EVENT_MOUSE = 2;
 export const EVENT_RESIZE = 3;
 export const EVENT_CURSOR = 4;
 export const EVENT_CAPABILITY = 5;
+export const EVENT_PROBE_COMPLETE = 6;
 
 export const MOD_ALT = 1;
 export const MOD_CTRL = 2;
@@ -20,6 +21,7 @@ export const CAP_KITTY_KEYBOARD = 6;
 export const CAP_KITTY_GRAPHICS = 7;
 export const CAP_POINTER_SHAPE = 8;
 export const CAP_COLOR_SCHEME = 9;
+export const CAP_KITTY_KEYBOARD_FLAGS = 10;
 
 /* CAP_COLOR_SCHEME ch values — must match COLOR_SCHEME_* in src/input.h */
 export const COLOR_SCHEME_DARK = 1;

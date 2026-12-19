@@ -1147,6 +1147,7 @@ describe("terminfo integration", () => {
       );
       expect(result.events).toEqual([
         { type: "capability", key: "colordepth", value: "truecolor" },
+        { type: "probe-complete" },
         { type: "capability", key: "colordepth", value: "256" },
       ]);
     });
@@ -1262,15 +1263,147 @@ describe("terminfo integration", () => {
       expect(result.pending).toBeUndefined();
     });
 
-    it("surfaces kitty-keyboard from a flags report", async () => {
+    it("surfaces kitty-keyboard and its flags from a flags report", async () => {
       let { input } = await withTerminfo();
       let result = input.scan(str("\x1b[?1u"));
-      expect(result.events.length).toBe(1);
-      expect(result.events[0]).toEqual({
+      expect(result.events).toEqual([
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes"],
+        },
+      ]);
+    });
+
+    it("lists the flags set in a flags report in ascending bit order", async () => {
+      let flags = async (reply: string) => {
+        let { input } = await withTerminfo();
+        return input.scan(str(reply)).events.find((event) =>
+          event.type === "capability" && event.key === "kitty-keyboard-flags"
+        );
+      };
+      let value = (value: unknown) => ({
         type: "capability",
-        key: "kitty-keyboard",
-        value: true,
+        key: "kitty-keyboard-flags",
+        value,
       });
+      expect(await flags("\x1b[?u")).toEqual(value([]));
+      expect(await flags("\x1b[?0u")).toEqual(value([]));
+      expect(await flags("\x1b[?11u")).toEqual(value([
+        "disambiguate-escape-codes",
+        "report-event-types",
+        "report-all-keys-as-escape-codes",
+      ]));
+      expect(await flags("\x1b[?63u")).toEqual(value([
+        "disambiguate-escape-codes",
+        "report-event-types",
+        "report-alternate-keys",
+        "report-all-keys-as-escape-codes",
+        "report-associated-text",
+        "report-serials",
+      ]));
+    });
+
+    it("discards flag bits above report-serials", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?66u"));
+      expect(result.events).toEqual([
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["report-event-types"],
+        },
+      ]);
+    });
+
+    it("consumes a flags report that overflows the parameter limit", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?99999999999ux"));
+      expect(result.events).toEqual([
+        expect.objectContaining({ type: "keydown", key: "x" }),
+      ]);
+    });
+
+    it("accepts flags at the parameter limit and consumes flags past it", async () => {
+      let x = expect.objectContaining({ type: "keydown", key: "x" });
+      let { input } = await withTerminfo();
+      expect(input.scan(str("\x1b[?99999ux")).events).toEqual([
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: [
+            "disambiguate-escape-codes",
+            "report-event-types",
+            "report-alternate-keys",
+            "report-all-keys-as-escape-codes",
+            "report-associated-text",
+          ],
+        },
+        x,
+      ]);
+      expect(input.scan(str("\x1b[?100000ux")).events).toEqual([x]);
+    });
+
+    it("emits every flags report in one chunk in arrival order", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?1u\x1b[?3u"));
+      expect(result.events).toEqual([
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes"],
+        },
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes", "report-event-types"],
+        },
+      ]);
+    });
+
+    it("defers a flags report that does not fit in the remaining event capacity", async () => {
+      let { input } = await withTerminfo();
+      let first = input.scan(str("a".repeat(127) + "\x1b[?1u")).events;
+      let second = input.scan().events;
+      expect(first.length).toBe(127);
+      expect(first.every((e) => e.type === "keydown")).toBe(true);
+      expect(second).toEqual([
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes"],
+        },
+      ]);
+    });
+
+    it("defers an OSC 21 reply that does not fit in the remaining event capacity", async () => {
+      let { input } = await withTerminfo();
+      let first = input.scan(
+        str(
+          "a".repeat(127) + "\x1b]21;foreground=#ffffff;cursor=#000000\x1b\\",
+        ),
+      ).events;
+      let second = input.scan().events;
+      expect(first.length).toBe(127);
+      expect(first.every((e) => e.type === "keydown")).toBe(true);
+      expect(second).toEqual([
+        {
+          type: "capability",
+          key: "foreground-color",
+          value: { r: 255, g: 255, b: 255 },
+        },
+        {
+          type: "capability",
+          key: "cursor-color",
+          value: { r: 0, g: 0, b: 0 },
+        },
+      ]);
     });
 
     it("surfaces kitty-graphics=true from an OK APC reply", async () => {
@@ -1295,10 +1428,45 @@ describe("terminfo integration", () => {
       });
     });
 
-    it("consumes a DA1 report without emitting any event", async () => {
+    it("emits probe-complete for a DA1 report", async () => {
       let { input } = await withTerminfo();
       let result = input.scan(str("\x1b[?65;1;9c"));
-      expect(result.events).toEqual([]);
+      expect(result.events).toEqual([{ type: "probe-complete" }]);
+    });
+
+    it("emits probe-complete for each DA1 report in one chunk", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?65;1;9c\x1b[?62;22c"));
+      expect(result.events).toEqual([
+        { type: "probe-complete" },
+        { type: "probe-complete" },
+      ]);
+    });
+
+    it("emits probe-complete in the last slot of the event capacity", async () => {
+      let { input } = await withTerminfo();
+      let first = input.scan(str("a".repeat(127) + "\x1b[?65;1;9cx")).events;
+      let second = input.scan().events;
+      expect(first.length).toBe(128);
+      expect(first.at(-1)).toEqual({ type: "probe-complete" });
+      expect(second).toEqual([
+        expect.objectContaining({ type: "keydown", key: "x" }),
+      ]);
+    });
+
+    it("emits probe-complete after every reply to the batch", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?2026;2$y\x1b[?3u\x1b[?62;22c"));
+      expect(result.events).toEqual([
+        { type: "capability", key: "sync-output", value: true },
+        { type: "capability", key: "kitty-keyboard", value: true },
+        {
+          type: "capability",
+          key: "kitty-keyboard-flags",
+          value: ["disambiguate-escape-codes", "report-event-types"],
+        },
+        { type: "probe-complete" },
+      ]);
     });
 
     it("interleaves CapabilityEvents with key events correctly", async () => {
@@ -1355,9 +1523,20 @@ describe("terminfo integration", () => {
         ["\x1b[?2026;2$y", [cap("sync-output", true)]],
         ["\x1b[?997;2n", [cap("color-scheme", "light")]],
         ["\x1b[?997;3n", []],
-        ["\x1b[?1u", [cap("kitty-keyboard", true)]],
+        [
+          "\x1b[?1u",
+          [
+            cap("kitty-keyboard", true),
+            cap("kitty-keyboard-flags", ["disambiguate-escape-codes"]),
+          ],
+        ],
+        [
+          "\x1b[?u",
+          [cap("kitty-keyboard", true), cap("kitty-keyboard-flags", [])],
+        ],
+        ["\x1b[?99999999999u", []],
         ["\x1b_Gi=31;OK\x1b\\", [cap("kitty-graphics", true)]],
-        ["\x1b[?65;1;9c", []],
+        ["\x1b[?65;1;9c", [{ type: "probe-complete" }]],
       ];
       let x = expect.objectContaining({ type: "keydown", key: "x" });
       let y = expect.objectContaining({ type: "keydown", key: "y" });

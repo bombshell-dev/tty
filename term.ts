@@ -6,7 +6,7 @@ import {
   POINTER_DOWN,
   POINTER_UP,
 } from "./term-native.ts";
-import type { InputEvent } from "./input.ts";
+import type { InputEvent, KittyKeyboardFlag } from "./input.ts";
 import type { Capabilities, Rgb, TerminalInfo } from "./terminfo.ts";
 
 export type { BoundingBox };
@@ -29,6 +29,7 @@ export interface TermOptions {
 export interface RuntimeCapabilities extends Capabilities {
   readonly syncOutput: boolean;
   readonly kittyKeyboard: boolean;
+  readonly kittyKeyboardFlags: readonly KittyKeyboardFlag[];
   readonly kittyGraphics: boolean;
   readonly theme: {
     readonly foreground?: Rgb;
@@ -80,6 +81,12 @@ function applyUpdate(
     case "kitty-keyboard":
       next = { ...current, kittyKeyboard: event.value };
       break;
+    case "kitty-keyboard-flags":
+      next = {
+        ...current,
+        kittyKeyboardFlags: Object.freeze([...event.value]),
+      };
+      break;
     case "kitty-graphics":
       next = { ...current, kittyGraphics: event.value };
       break;
@@ -96,6 +103,7 @@ function runtimeFromStatic(caps: Capabilities): RuntimeCapabilities {
   return Object.freeze<RuntimeCapabilities>({
     ...caps,
     kittyKeyboard: false,
+    kittyKeyboardFlags: Object.freeze([]),
     kittyGraphics: false,
     theme: Object.freeze({}),
   });
