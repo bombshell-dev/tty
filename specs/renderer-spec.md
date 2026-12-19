@@ -728,7 +728,8 @@ is painted with the element's background, before the element's children, so:
   cells already hold, keeping their characters, colors, and attributes.
 
 An element whose height is zero has no bottom row and draws no underline. An
-`underlineColor` without an `underline` has no effect.
+`underlineColor` without an `underline` has no effect, and an `underlineColor`
+with alpha 0, such as `transparent`, draws no underline (§7.14).
 
 ---
 
