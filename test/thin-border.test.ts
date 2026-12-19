@@ -222,4 +222,55 @@ describe("thin border sides", () => {
       ),
     );
   });
+  it("keeps only a thin border's underline under text, not another text's", async () => {
+    let term = await createTerm({ width: 6, height: 1, terminfo: STYLED });
+    let ansi = decode(
+      term.render([
+        open("root", { layout: { width: grow(), height: grow() } }),
+        text("link", { underline: "solid" }),
+        open("tip", { floating: { attachTo: "parent" } }),
+        text("tip"),
+        close(),
+        close(),
+      ], { mode: "line" }).output,
+    );
+    expect(ansi).toBe("\x1b[0mtip\x1b[0m\x1b[4mk\x1b[0m  ");
+  });
+
+  it("gives blank cells a thin bottom's color without styled underlines", async () => {
+    let term = await createTerm({
+      width: 4,
+      height: 1,
+      terminfo: TRUECOLOR_INFO,
+    });
+    let ansi = decode(
+      term.render([
+        open("box", {
+          layout: { width: fixed(3), height: fixed(1) },
+          border: { bottom: { width: "thin", color: "-ansi-red" } },
+        }),
+        text("a"),
+        close(),
+      ], { mode: "line" }).output,
+    );
+    expect(ansi).toBe("\x1b[0m\x1b[4ma\x1b[0m\x1b[4m\x1b[31m  \x1b[0m ");
+  });
+
+  it("takes no cell for a thin left or right side in a transparent color", async () => {
+    expect(
+      await rows(
+        box({
+          layout: { width: fixed(3), height: fixed(1) },
+          border: {
+            left: { width: "thin", color: "transparent" },
+            right: { width: "thin", color: "rgb(0 0 0 / 0)" },
+          },
+        }),
+        3,
+        1,
+      ),
+    ).toEqual(
+      await rows(box({ layout: { width: fixed(3), height: fixed(1) } }), 3, 1),
+    );
+  });
 });

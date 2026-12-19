@@ -238,11 +238,12 @@ static int draw_glyph(struct Clayterm *ct, int x, int y, uint32_t ch,
   c->bg = composite(ct, bg, c->bg, 0, 0);
   if (fg == 0)
     return 0;
-  /* A glyph without its own underline keeps the one already in the cell, a
-   * thin bottom border line (renderer-spec 7.15), the way a transparent bg
-   * keeps the cell background. A thin top line's overline is always kept. */
+  /* A glyph without its own underline keeps a thin bottom border line already
+   * in the cell (renderer-spec 7.15), the way a transparent bg keeps the cell
+   * background, but never another glyph's underline. A thin top line's
+   * overline is always kept. */
   uint32_t overline = c->ul & UL_OVERLINE;
-  if (ul == 0 && (c->fg & ATTR_UNDERLINE)) {
+  if (ul == 0 && (c->fg & ATTR_UNDERLINE) && (c->ul & UL_THIN)) {
     ul = c->ul;
     style |= ATTR_UNDERLINE;
   }
@@ -461,7 +462,7 @@ static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
  * so it sends its nearest index as 58:5:N. */
 static void emit_underline_color(struct Clayterm *ct, uint32_t ul) {
   Buffer *out = &ct->frames.current->context->output;
-  uint32_t c = ul & ~(UL_STYLE_MASK | UL_OVERLINE);
+  uint32_t c = ul & ~(UL_STYLE_MASK | UL_OVERLINE | UL_THIN);
   if (c & ATTR_DEFAULT) {
     if (!(c & ATTR_PALETTE))
       return; /* the default underline color, left by the reset */
@@ -847,7 +848,13 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     Cell *c;
     if (paint->ul != 0 && (c = visible_cell(ct, x, y1 - 1)) != NULL) {
       c->fg |= ATTR_UNDERLINE;
-      c->ul = paint->ul | (c->ul & UL_OVERLINE);
+      c->ul = paint->ul | UL_THIN | (c->ul & UL_OVERLINE);
+      /* Without styled underlines the terminal draws the line in the cell
+       * foreground, so blank cells take its color, as on a thin top side. */
+      uint32_t color = paint->ul & ~UL_STYLE_MASK;
+      if (!(ct->caps & RENDER_CAP_STYLED_UNDERLINE) && c->ch == ' ' &&
+          (color & (ATTR_DEFAULT | ATTR_PALETTE)) != ATTR_DEFAULT)
+        c->fg = (c->fg & ATTR_MASK & ~ATTR_DEFAULT) | color;
     }
     if (paint->overline && (c = visible_cell(ct, x, y0)) != NULL) {
       c->ul |= UL_OVERLINE;
