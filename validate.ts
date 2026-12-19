@@ -99,13 +99,17 @@ const UnderlineStyle = Type.Union([
 
 const BorderWidth = Type.Union([u8, Type.Literal("thin")]);
 
+/* A border side's style. Only a thin bottom side draws one, as its underline
+ * (§7.15), so it takes the underline styles; every other side draws solid. */
+const BorderStyle = UnderlineStyle;
+
 const BorderSide = Type.Union([
   BorderWidth,
   Type.Object({
     width: BorderWidth,
     color: Type.Optional(color),
     bg: Type.Optional(color),
-    style: Type.Optional(UnderlineStyle),
+    style: Type.Optional(BorderStyle),
   }),
 ]);
 
