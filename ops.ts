@@ -103,10 +103,16 @@ function packAxis(view: DataView, offset: number, axis: SizingAxis): number {
 
 /* A side's width in cells. A thin side (§7.15) takes a cell on the left and
  * right, and none on the top and bottom, where it draws as a line instead. */
-function sideWidth(side: BorderSide | undefined, horizontal: boolean): number {
+function sideWidth(
+  side: BorderSide | undefined,
+  shared: Color,
+  horizontal: boolean,
+): number {
   let width = typeof side === "object" ? side.width : side ?? 0;
-  if (width === "thin") return horizontal ? 0 : 1;
-  return width;
+  if (width !== "thin") return width;
+  // A thin side in a color with alpha 0 draws nothing at all.
+  if (horizontal || hidesUnderlineColor(sideColor(side, shared))) return 0;
+  return 1;
 }
 
 function isThin(side: BorderSide | undefined): boolean {
@@ -303,11 +309,13 @@ export function pack(
 
         if (op.border) {
           let b = op.border;
+          let shared: Color = b.color ?? "currentcolor";
           view.setUint32(
             o,
-            sideWidth(b.left, false) | (sideWidth(b.right, false) << 8) |
-              (sideWidth(b.top, true) << 16) |
-              (sideWidth(b.bottom, true) << 24),
+            sideWidth(b.left, shared, false) |
+              (sideWidth(b.right, shared, false) << 8) |
+              (sideWidth(b.top, shared, true) << 16) |
+              (sideWidth(b.bottom, shared, true) << 24),
             true,
           );
           o += 4;

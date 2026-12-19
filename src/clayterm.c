@@ -385,7 +385,7 @@ static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
  * so it sends its nearest index as 58:5:N. */
 static void emit_underline_color(struct Clayterm *ct, uint32_t ul) {
   Buffer *out = &ct->frames.current->context->output;
-  uint32_t c = ul & ~(UL_STYLE_MASK | UL_OVERLINE);
+  uint32_t c = ul & ~(UL_STYLE_MASK | UL_OVERLINE | UL_THIN);
   if (c & ATTR_DEFAULT) {
     if (!(c & ATTR_PALETTE))
       return; /* the default underline color, left by the reset */
@@ -764,7 +764,13 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     Cell *c;
     if (paint->ul != 0 && (c = visible_cell(ct, x, y1 - 1)) != NULL) {
       c->fg |= ATTR_UNDERLINE;
-      c->ul = paint->ul | (c->ul & UL_OVERLINE);
+      c->ul = paint->ul | UL_THIN | (c->ul & UL_OVERLINE);
+      /* Without styled underlines the terminal draws the line in the cell
+       * foreground, so blank cells take its color, as on a thin top side. */
+      uint32_t color = paint->ul & ~UL_STYLE_MASK;
+      if (!(ct->caps & RENDER_CAP_STYLED_UNDERLINE) && c->ch == ' ' &&
+          (color & (ATTR_DEFAULT | ATTR_PALETTE)) != ATTR_DEFAULT)
+        c->fg = (c->fg & ATTR_MASK & ~ATTR_DEFAULT) | color;
     }
     if (paint->overline && (c = visible_cell(ct, x, y0)) != NULL) {
       c->ul |= UL_OVERLINE;
@@ -809,14 +815,15 @@ static uint32_t utf8_bytes_for_cps(const char *start, uint32_t cps,
 
 /* The underline a text without its own keeps in a glyph cell: a thin border
  * line painted there (renderer-spec 7.15), the way an omitted bg keeps the
- * cell background. A thin top line's overline is kept even under a text with
- * its own underline. 0 when the cell keeps neither. */
+ * cell background, and never another text's underline. A thin top line's
+ * overline is kept even under a text with its own underline. 0 when the cell
+ * keeps neither. */
 static uint32_t kept_underline(struct Clayterm *ct, int x, int y, uint32_t ul) {
   if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
     return 0;
   const Cell *c = cell_at(ct, ct->frames.current->cells, x, y);
   uint32_t kept = c->ul & UL_OVERLINE;
-  if (ul == 0 && (c->fg & ATTR_UNDERLINE))
+  if (ul == 0 && (c->fg & ATTR_UNDERLINE) && (c->ul & UL_THIN))
     kept |= c->ul;
   return kept;
 }

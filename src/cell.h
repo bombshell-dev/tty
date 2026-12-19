@@ -50,6 +50,9 @@ typedef struct {
 #define UL_DASHED 5
 /* Cell.ul flag: the cell is overlined (SGR 53). */
 #define UL_OVERLINE 0x08000000
+/* Cell.ul flag: the underline is a thin bottom border's (renderer-spec 7.15),
+ * which text without its own underline keeps. */
+#define UL_THIN 0x10000000
 
 #define ATTR_MASK 0xFF000000
 #define COLOR_MASK 0x00FFFFFF
