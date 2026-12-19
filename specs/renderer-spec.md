@@ -473,8 +473,8 @@ The renderer consumes the read-only capability snapshot maintained by
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
 shape (§7.10), window title (§7.12), hyperlinks (§7.13), underline style and
-color (§7.14), color compositing (§7.16), and color encoding
-([Color Encoding Specification](color-encoding-spec.md)).
+color (§7.14), thin border sides (§7.15), color compositing (§7.16), and color
+encoding ([Color Encoding Specification](color-encoding-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -702,33 +702,45 @@ the preceding reset leaves the default in effect.
 Changing a cell's resolved underline style or underline color counts as a cell
 change under §7.3. Resolution and output are identical in line mode (§8.2.2).
 
-### 7.15 Element underline
+### 7.15 Thin border sides
 
-An `open()` directive MAY declare an `underline` style and an `underlineColor`
-(§12.2). They take the values, validation, gate, and output of §7.14.
-`underlineColor` resolves like a border color instead: an absent
-`underlineColor`, or `currentcolor`, is the element's own foreground (§8.5),
-because the cells it underlines need not hold the element's text. Neither
-property affects layout, text measurement, or pointer events: an element
-underline occupies no cells of its own. It is the terminal's only line thinner
-than a cell, which makes it a bottom border that reserves no space.
+A border side (§12.2) MAY declare the width `"thin"`: a line thinner than a
+cell, like CSS `border-width: thin`. A thin side is enabled. It takes the side's
+resolved foreground color (§12.2), and its `bg` has no effect.
 
-The underline covers every cell of the element's bottom row, from its left edge
-to its right edge, including padding and border cells, after clipping (§7.5). It
-is painted with the element's background, before the element's children, so:
+- A thin `left` or `right` side renders as a border side of width 1. A terminal
+  has no line thinner than a cell along a column.
+- A thin `bottom` side reserves no layout space. It draws as an underline across
+  every cell of the element's bottom row, in the side's resolved color, as the
+  output of §7.14. A structured bottom side MAY declare a `style`, one of the
+  §7.14 underline styles, defaulting to `"solid"`; any other value is invalid
+  directive input (§9.1). The underline is subject to the §7.14 gate.
+- A thin `top` side reserves no layout space. It draws as an overline (SGR `53`)
+  across every cell of the element's top row. A terminal draws an overline in
+  each cell's foreground, solid, and has no way to set either, so the renderer
+  gives the side's resolved color to the top row's blank cells and leaves the
+  foreground of cells holding glyphs alone. A `style` on a thin top side has no
+  effect. Terminals that do not support SGR `53` ignore it, so it is not gated.
 
-- A child's background fill on that row replaces the underline in the cells it
-  fills, as it replaces any background.
-- A text directive with its own underline (§7.14) replaces the element underline
-  in its glyph cells. A text directive without one keeps the underline already
-  in its glyph cells, the way an omitted `bg` keeps the cell background, so text
-  on the bottom row reads as underlined edge to edge.
-- An element without a background still draws its underline over whatever the
-  cells already hold, keeping their characters, colors, and attributes.
+A thin side whose resolved color has alpha 0, such as `transparent`, draws
+nothing. Thin sides affect neither layout nor pointer events, and no corner
+glyph joins them (a corner needs both adjacent sides to take a cell).
 
-An element whose height is zero has no bottom row and draws no underline. An
-`underlineColor` without an `underline` has no effect, and an `underlineColor`
-with alpha 0, such as `transparent`, draws no underline (§7.14).
+A thin top or bottom line covers its row from the element's left edge to its
+right edge, including padding and border cells, after clipping (§7.5). It is
+painted with the element's background, before the element's children, so:
+
+- A child's background fill on that row replaces the line in the cells it fills,
+  as it replaces any background.
+- A text directive with its own underline (§7.14) replaces a thin bottom line in
+  its glyph cells. A text directive without one keeps the line already in its
+  glyph cells, the way an omitted `bg` keeps the cell background, so text on
+  that row reads as underlined or overlined edge to edge.
+- An element without a background still draws its lines over whatever the cells
+  already hold, keeping their characters and attributes.
+
+An element whose height is zero has no rows and draws no thin top or bottom
+line. When an element is one row tall, both lines fall on that row.
 
 ### 7.16 Color compositing
 
@@ -1447,10 +1459,11 @@ An omitted text `color` packs as `currentcolor`.
 
 A text directive's `underline` style travels as one more word, a small integer
 where 0 means absent, followed by its `underlineColor` as a color word, where an
-omitted `underlineColor` packs as `currentcolor`. An element's `underline` and
-`underlineColor` travel as the same two words, present when an additional
-property-mask bit is set. An `underlineColor` with alpha 0 packs as an absent
-style, with the underline attribute flag cleared (§7.14).
+omitted `underlineColor` packs as `currentcolor`. An `underlineColor` with alpha
+0 packs as an absent style, with the underline attribute flag cleared (§7.14). A
+thin bottom border side (§7.15) travels as the same two words, and a thin top
+side as one color word, each present when its own property-mask bit is set;
+their width in the border width word is 0, and a thin left or right side's is 1.
 
 Packing depends on neither the enclosing directives nor the theme, so a
 directive packs to the same words wherever it appears; that is what lets a
@@ -1474,11 +1487,11 @@ The `open()` constructor currently accepts the following property groups in its
   omitted), direction (top-to-bottom or left-to-right), and gap
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
-  `{ width, color?, bg? }`. The shared `color` field is optional, defaulting to
-  `currentcolor` (§8.5), and is the fallback foreground for every side; the
-  optional shared `bg` field is the fallback border-cell background for every
-  side. Color fields accept the color values of §8.5 (packed ARGB number or CSS
-  color string)
+  `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
+  (§7.15). The shared `color` field is optional, defaulting to `currentcolor`
+  (§8.5), and is the fallback foreground for every side; the optional shared
+  `bg` field is the fallback border-cell background for every side. Color fields
+  accept the color values of §8.5 (packed ARGB number or CSS color string)
 - **`cornerRadius`** — per-corner radius values, producing rounded box-drawing
   characters
 - **`clip`** — Declares the element as a clip region (see §7.5). Currently
@@ -1490,9 +1503,6 @@ The `open()` constructor currently accepts the following property groups in its
   target, z-index)
 - **`scroll`** — scroll container configuration
 - **`cursor`** — mouse pointer shape while hovered (§7.10)
-- **`underline`** and **`underlineColor`** — an underline across the element's
-  bottom row that takes no layout space (§7.15). `underline` accepts the styles
-  of §7.14 and `underlineColor` the color values of §8.5.
 
 The `floating` object shape is:
 
@@ -1553,10 +1563,11 @@ and fields have been added incrementally and more may follow.
 
 **Border sides.** Each border side is declared independently as either a scalar
 width (`top: 1`) or a structured object (`top: { width: 1, color?, bg? }`). The
-two forms are equivalent when the object form provides only `width`. A side is
-enabled when its resolved width is greater than zero; an omitted side or a side
-with width `0` MUST NOT be drawn. Scalar side declarations MUST keep their
-pre-existing behavior.
+two forms are equivalent when the object form provides only `width`. A width of
+`"thin"` follows §7.15, and `style` applies only to a thin bottom side. A side
+is enabled when its resolved width is `"thin"` or greater than zero; an omitted
+side or a side with width `0` MUST NOT be drawn. Scalar side declarations MUST
+keep their pre-existing behavior.
 
 **Border side colors (fallback resolution).** Side attributes resolve in a
 CSS-like shorthand/longhand fashion before rendering:
