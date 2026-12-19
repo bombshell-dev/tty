@@ -273,6 +273,11 @@ type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "color-scheme";
+    readonly value: "dark" | "light";
+  }
+  | {
+    readonly type: "capability";
     readonly key: "sync-output";
     readonly value: boolean;
   }
@@ -308,6 +313,7 @@ capability; the `value` is the terminal's answer. Capability references per
 | `background-color`     | OSC 11                             | [`osc-11-bg-color-query`](https://terminfo.dev/extensions/osc-11-bg-color-query)                |
 | `cursor-color`         | OSC 12 or OSC 21                   | [`osc-12-cursor-color`](https://terminfo.dev/extensions/osc-12-cursor-color)                    |
 | `colordepth`           | XTGETTCAP `RGB`/`Tc`               | [`24-bit-truecolor`](https://terminfo.dev/extensions/24-bit-truecolor)                          |
+| `color-scheme`         | DECDSR 996                         | [`mode-2031-color-scheme`](https://terminfo.dev/modes/mode-2031-color-scheme)                   |
 | `sync-output`          | DECRPM mode 2026; XTGETTCAP `Sync` | [`decset-2026-synchronized-output`](https://terminfo.dev/modes/decset-2026-synchronized-output) |
 | `kitty-keyboard`       | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
 | `kitty-keyboard-flags` | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
@@ -334,6 +340,15 @@ The value is discarded in v1: only support is recorded, and the renderer emits
 the DEC mode 2026 form (renderer-spec §7.9). A terminal that advertises only the
 DCS form therefore receives 2026-form bytes it ignores; this bounded cost is
 accepted.
+
+**`color-scheme` reports.** The reply to DECDSR 996 (`CSI ? 996 n`) and the
+unsolicited notification a terminal pushes under mode 2031 are the same
+sequence: `CSI ? 997 ; Ps n`, where `Ps = 1` is dark and `Ps = 2` is light. The
+parser MUST emit `{ key: "color-scheme", value: "dark" | "light" }` for both, in
+arrival order, so a one-shot reply and a live push are indistinguishable
+downstream. While a host subscribes to pushes (§9.3), `color-scheme` events can
+arrive at any time after the probe. Reports with any other `Ps` value, and DSR
+reports with any other leading number, are consumed without an event.
 
 **OSC 21.** An OSC 21 reply may supply any subset of `foreground-color`,
 `background-color`, and `cursor-color`. The parser emits one `CapabilityEvent`
@@ -393,6 +408,7 @@ interface RuntimeCapabilities extends Capabilities {
     readonly foreground?: Rgb;
     readonly background?: Rgb;
     readonly cursor?: Rgb;
+    readonly scheme?: "dark" | "light";
   };
 }
 ```
@@ -405,8 +421,10 @@ interface RuntimeCapabilities extends Capabilities {
 known-support table and is raised by a probe reply or a `pointer-shape`
 CapabilityEvent) plus all other `CapabilityEvent` values folded in so far. The
 `trueColor` field reflects the latest evidence at any precedence level; a
-`colordepth` probe event overrides the static value. `RuntimeCapabilities` is
-exposed as `term.capabilities` and is a frozen snapshot at the moment of access.
+`colordepth` probe event overrides the static value. `theme.scheme` holds the
+latest `color-scheme` event and is absent until one arrives.
+`RuntimeCapabilities` is exposed as `term.capabilities` and is a frozen snapshot
+at the moment of access.
 
 ---
 
@@ -508,12 +526,13 @@ order:
 | 8  | Sync terminfo cap   | `DCS + q 53796e63 ST` (XTGETTCAP `Sync`)             | `sync-output`         |
 | 9  | Kitty keyboard      | `CSI ? u`                                            | `kitty-keyboard`      |
 | 10 | Kitty graphics      | `APC _G i=31,s=1,v=1,a=q,t=d,f=24 ; AAAA ST`         | `kitty-graphics`      |
-| 11 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
+| 11 | Color scheme        | `CSI ? 996 n` (DECDSR)                               | `color-scheme`        |
+| 12 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
 
 Terminals answer queries in order and ignore queries they do not understand. DA1
-is answered by every terminal, so its response marks the probe complete. Any of
-queries 1–10 not yet answered when the DA1 reply arrives will never be answered,
-and the renderer keeps their current values.
+is answered by every terminal, so its response marks the probe complete. Any
+query not yet answered when the DA1 reply arrives will never be answered, and
+the renderer keeps the current values.
 
 The parser cannot time out: it performs no IO and has no clock. A host that
 waits for the fence MUST bound the wait itself, because a stream that is not
@@ -556,6 +575,14 @@ keyboard flags. A host that pushes flags (for example `CSI > 11 u`) and needs to
 know which ones the terminal honors writes the probe again after the push. The
 `kitty-keyboard-flags` event from that batch reports the flags in effect, and
 its `ProbeCompleteEvent` marks the point after which no reply will arrive.
+
+The color-scheme subscription (mode 2031) is host state as well. The probe asks
+for the current scheme once and does not subscribe. A host that wants later
+changes applies the `colorSchemeTracking()` setting, which writes `CSI ? 2031 h`
+on apply and `CSI ? 2031 l` on revert. While it is applied, the terminal pushes
+`CSI ? 997 ; Ps n` on every scheme change, and each push becomes a
+`color-scheme` event (§6.3). The subscription outlives the process, so the host
+reverts the setting on exit with the rest of its settings.
 
 ---
 
@@ -707,8 +734,12 @@ _Non-normative._
 **OSC 4 palette queries.** The 256-entry palette is not probed; the theme group
 covers foreground, background, and cursor (OSC 10/11/12) only.
 
-**Theme-change notification (mode 2031).** The probe captures a snapshot; live
-dark/light switching is not tracked.
+**Unsolicited color reports (DECSET 2510).** Mode 2031 reports dark/light
+polarity only, not colors. Tracked color queries, where a one-time OSC query
+re-reports its value whenever the color changes, would deliver fresh theme
+colors without a re-query. Until a consumer needs value-level notifications, a
+host re-sends `OSC 10 ; ? BEL` and `OSC 11 ; ? BEL` after a `color-scheme`
+event.
 
 **XTVERSION / DA2 / DA3 identity parsing.** The DA1 reply is used purely as a
 fence; terminal identification is not extracted.
