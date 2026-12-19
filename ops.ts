@@ -211,6 +211,7 @@ export function pack(
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
         let underline = underlineStyleCode(op.underline);
+        if (hidesUnderlineColor(op.underlineColor)) underline = 0;
         if (underline !== 0) mask |= PROP_UNDERLINE;
         view.setUint32(o, mask, true);
         o += 4;
@@ -376,13 +377,7 @@ export function pack(
           ? { word: SYMBOLIC | CURRENT, symbolic: true }
           : colorWord(op.color);
         let symbolic = color.symbolic;
-        // An underline color with alpha 0 draws no underline at all (§7.14):
-        // a terminal can't draw one transparent, so it would come out opaque.
-        let underlineColor = op.underlineColor === undefined
-          ? { word: SYMBOLIC | CURRENT, symbolic: true }
-          : colorWord(op.underlineColor);
-        let hidesUnderline = !underlineColor.symbolic &&
-          underlineColor.word >>> 24 === 0;
+        let hidesUnderline = hidesUnderlineColor(op.underlineColor);
         view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
@@ -668,6 +663,14 @@ const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
   dotted: 4,
   dashed: 5,
 };
+
+/* An underline color with alpha 0 draws no underline at all (§7.14, §7.15):
+ * a terminal can't draw one transparent, so it would come out opaque. */
+function hidesUnderlineColor(color: Color | undefined): boolean {
+  if (color === undefined) return false;
+  let { word, symbolic } = colorWord(color);
+  return !symbolic && word >>> 24 === 0;
+}
 
 function underlineWord(code: number, color: Color | undefined): number {
   let word = color === undefined ? SYMBOLIC | CURRENT : attrWord(color);
