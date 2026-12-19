@@ -44,7 +44,6 @@ jobs:
             }
 
             const delta = headTotal - baseTotal;
-            if (delta === 0) return;
 
             // Fork runs can omit pull_requests. Verify the artifact's PR against GitHub's run.
             const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: pr });
@@ -57,14 +56,21 @@ jobs:
             const existing = comments.find(c =>
               c.user?.login === 'github-actions[bot]' && c.body?.startsWith('<!-- size-report -->')
             );
-            if (existing?.body.includes(`<!-- sizes:${headTotal} -->`)) return;
+            if (!existing && delta === 0) return;
+
+            const marker = `<!-- sizes:${baseTotal}:${headTotal} -->`;
+            if (existing?.body.includes(marker)) return;
 
             const fmt = n => `${(n / 1024).toFixed(1)} KB`;
-            const takeaway = delta < 0 ? 'Size Reduced' : 'Size Increased';
+            const takeaway = delta === 0
+              ? '**No Size Change**'
+              : delta < 0
+              ? `**Size Reduced** — ${fmt(delta)}`
+              : `**Size Increased** — +${fmt(delta)}`;
             const body = [
               '<!-- size-report -->',
-              `<!-- sizes:${headTotal} -->`,
-              `**${takeaway}** — ${delta > 0 ? '+' : ''}${fmt(delta)}`,
+              marker,
+              takeaway,
               '',
               `${fmt(headTotal)} unpacked`,
             ].join('\n');
