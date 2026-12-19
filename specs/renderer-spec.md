@@ -576,6 +576,35 @@ edges and not its bottom and right edges. The renderer draws an element, and
 applies its clip rect, on exactly the cells it covers, and the pointer is over
 an element when its cell is covered.
 
+**Rectangle edges.** A rectangle background (`bg`) that fully covers at least
+one cell is the one exception to drawing on covered cells. The renderer fills
+every cell the box fully covers, and draws each cell the box covers only part of
+along one edge, beside a fully covered cell, as an edge cell. An edge cell shows
+the fraction the box covers, rounded to the nearest eighth of the cell, as a
+block element glyph whose two colors are the background color and the cell's
+background before the rectangle drew (the paper). A cell rounded to no coverage
+is left as it was, and one rounded to full coverage is filled.
+
+- The renderer prefers the left eighth blocks (U+258F–U+2589) for left and right
+  edges and the lower eighth blocks (U+2581–U+2587) for top and bottom edges.
+  Coverage on the right or top of a cell uses the complementary glyph with the
+  colors swapped.
+- The terminal's default background has no foreground form. When the color that
+  would be the glyph's foreground is the default background, the cell uses the
+  other color as foreground with a right or upper block (U+2595 one eighth,
+  U+2590 half, U+2594 one eighth, U+2580 half), and the coverage rounds to none,
+  one eighth, half or full. When both colors are the default background, the
+  cell is filled when the box covers at least half of it and left as it was
+  otherwise.
+- A cell the box covers only part of along both axes (a corner) is left as it
+  was. One block glyph cannot show an L-shaped corner.
+- An edge cell clears the cell's character, combining marks, underline and link
+  like any other background fill. Clip rects still apply by covered cells.
+
+A rectangle that fully covers no cell, such as one smaller than a cell, draws on
+its covered cells. Borders, text, and pointer hit testing are unchanged: they
+follow covered cells.
+
 ### 7.12 Window title
 
 The render options MAY carry a `title` string naming the terminal window title.

@@ -789,6 +789,139 @@ static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
 }
 
+/* ── Sub-cell rect edges (renderer-spec 7.11) ────────────────────── */
+
+/* Eighth-block ramps. Only the LEFT (U+2589..U+258F) and LOWER (U+2581..U+2587)
+ * families are widely supported; right and upper coverage is the same glyph
+ * with fg and bg swapped. */
+static uint32_t block_left(int n) {
+  return 0x2590u - (uint32_t)n;
+} /* n=1..7 -> ▏..▉ */
+static uint32_t block_lower(int n) {
+  return 0x2580u + (uint32_t)n;
+} /* n=1..7 -> ▁..▇ */
+
+typedef enum { EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM } EdgeSide;
+
+/* A bg cell word can serve as a glyph's fg unless it is the terminal's default
+ * background, which has no foreground form. */
+static int fg_able(uint32_t word) {
+  return !(word & ATTR_DEFAULT) || (word & ATTR_PALETTE);
+}
+
+/* The upper and right families exist only at one eighth (U+2594, U+2595) and
+ * one half (U+2580, U+2590). Rounds an amount in eighths to 0, 1, 4 or 8. */
+static int sparse_eighths(int a) {
+  return a <= 0 ? 0 : a <= 2 ? 1 : a <= 5 ? 4 : 8;
+}
+
+/* cov in (0,1): the fraction of this cell the fill covers, measured inward
+ * from the box edge. The cell's current bg is the paper, so the edge
+ * composites over whatever it slides across.
+ *
+ * The preferred form draws a left or lower eighth-block, whose fg is the
+ * paper for LEFT and BOTTOM edges and the fill for RIGHT and TOP edges. The
+ * terminal's default background has no fg form, so when that color is the
+ * default the cell uses the other color as fg with an upper or right glyph,
+ * rounded to the amounts those families have. When neither color has an fg
+ * form, both are the default background and the cell snaps the way cell
+ * coverage would (renderer-spec 7.11). */
+static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
+                      float cov, uint32_t fill) {
+  if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
+    return;
+  uint32_t paper = cell_at(ct, ct->frames.current->cells, x, y)->bg;
+
+  int n = (int)(cov * 8.0f + 0.5f); /* 8 hard sub-positions per axis */
+  if (n <= 0)
+    return;
+  if (n >= 8) {
+    setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+    return;
+  }
+
+  int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
+  int swap = side == EDGE_LEFT || side == EDGE_BOTTOM;
+  if (fg_able(swap ? paper : fill)) {
+    int k = swap ? 8 - n : n;
+    setcell(ct, x, y, horizontal ? block_left(k) : block_lower(k),
+            swap ? paper : fill, swap ? fill : paper, 0);
+    return;
+  }
+
+  /* sparse form: the fill sits on the glyph side for LEFT and BOTTOM edges */
+  uint32_t fg = swap ? fill : paper;
+  if (!fg_able(fg)) {
+    if (n >= 4)
+      setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+    return;
+  }
+  int a = sparse_eighths(swap ? n : 8 - n);
+  int filled = swap ? a == 8 : a == 0;
+  int empty = swap ? a == 0 : a == 8;
+  if (filled)
+    setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+  if (filled || empty)
+    return;
+  uint32_t glyph =
+      horizontal ? (a == 1 ? 0x2595u : 0x2590u) : (a == 1 ? 0x2594u : 0x2580u);
+  setcell(ct, x, y, glyph, fg, swap ? paper : fill, 0);
+}
+
+/* Whether the box fully covers at least one cell. Edge cells only express
+ * coverage measured from a fully covered neighbor, so a box that covers no
+ * whole cell draws by cell coverage instead (renderer-spec 7.11). */
+static int covers_whole_cell(Clay_BoundingBox b) {
+  float r = b.x + b.width, btm = b.y + b.height;
+  int xi0 = (int)b.x + (b.x > (float)(int)b.x ? 1 : 0);
+  int yi0 = (int)b.y + (b.y > (float)(int)b.y ? 1 : 0);
+  return xi0 < (int)r && yi0 < (int)btm;
+}
+
+/* Solid interior plus four coverage boundary lines. Corners are left empty:
+ * both fractions meet in one cell and a single eighth-block can't express
+ * an L-corner, and the quadrant/octant glyphs that could are either too
+ * coarse (quadrant = hard half-by-half paint regardless of sliver size) or
+ * too poorly supported in terminal fonts (Unicode 16 octants) to be safe
+ * mid-animation. A missing corner sliver reads as a faint notch, which is
+ * far less distracting than the over-ink one axis claiming the cell would
+ * produce. */
+static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
+                            uint32_t fill) {
+  float l = b.x, r = b.x + b.width;
+  float t = b.y, btm = b.y + b.height;
+
+  /* floor==trunc and ceil==trunc+frac for the non-negative coords Clay emits,
+   * so we avoid libm. xi0/yi0 = ceil (first fully-covered), xi1/yi1 = floor. */
+  int xi0 = (int)l + (l > (float)(int)l ? 1 : 0);
+  int yi0 = (int)t + (t > (float)(int)t ? 1 : 0);
+  int xi1 = (int)r;
+  int yi1 = (int)btm;
+
+  for (int y = yi0; y < yi1; y++) /* interior */
+    for (int x = xi0; x < xi1; x++)
+      setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+
+  float lf = (float)xi0 - l; /* edge slivers */
+  float rf = r - (float)xi1;
+  float tf = (float)yi0 - t;
+  float bf = btm - (float)yi1;
+
+  /* edges span the interior extent only; corner cells stay blank (see above) */
+  for (int x = xi0; x < xi1; x++) {
+    if (tf > 0.0f)
+      edge_cell(ct, x, yi0 - 1, EDGE_TOP, tf, fill);
+    if (bf > 0.0f)
+      edge_cell(ct, x, yi1, EDGE_BOTTOM, bf, fill);
+  }
+  for (int y = yi0; y < yi1; y++) {
+    if (lf > 0.0f)
+      edge_cell(ct, xi0 - 1, y, EDGE_LEFT, lf, fill);
+    if (rf > 0.0f)
+      edge_cell(ct, xi1, y, EDGE_RIGHT, rf, fill);
+  }
+}
+
 /* Return the byte length of the first `cps` code points of `start`,
  * clamped to at most `max_bytes`. Used at decode time to convert the
  * caller's code-point caret offset into a stable byte offset. */
@@ -1918,7 +2051,12 @@ static void draw_current_frame(struct Clayterm *ct,
 
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
-      render_rect(ct, x0, y0, x1, y1, cmd);
+      if (covers_whole_cell(box)) {
+        render_rect_cov(ct, box,
+                        color(cmd->renderData.rectangle.backgroundColor));
+        render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
+      } else
+        render_rect(ct, x0, y0, x1, y1, cmd);
       break;
     case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
       /* Only thin border lines set custom data. With a background, the
