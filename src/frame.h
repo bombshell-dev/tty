@@ -32,8 +32,12 @@ typedef struct FrameContext FrameContext;
 typedef struct {
   /* fg/bg pairs for the border sides, in top, right, bottom, left order. */
   uint32_t border[8];
-  /* Underline word for the bottom row's cells (renderer-spec 7.15), or 0. */
+  /* Underline word of a thin bottom side (renderer-spec 7.15), or 0. */
   uint32_t ul;
+  /* Whether a thin top side overlines the top row, and the foreground it
+   * gives that row's blank cells. */
+  uint32_t overline;
+  uint32_t overline_fg;
 } ElementPaint;
 
 /* Per-text values resolved by the runlist walk and read back by the text

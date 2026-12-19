@@ -98,14 +98,22 @@ describe("validate", () => {
     ])).toBe(false);
   });
 
-  it("accepts an element underline and rejects one outside the vocabulary", () => {
+  it("accepts thin border sides and rejects a style outside the vocabulary", () => {
     expect(validate([
-      open("x", { underline: "dashed", underlineColor: "red" }),
+      open("x", {
+        border: {
+          top: "thin",
+          left: { width: "thin" },
+          bottom: { width: "thin", style: "dashed", color: "red" },
+        },
+      }),
       close(),
     ])).toBe(true);
     expect(validate([
       // deno-lint-ignore no-explicit-any
-      open("x", { underline: "squiggly" as any }),
+      open("x", {
+        border: { bottom: { width: "thin", style: "squiggly" as any } },
+      }),
       close(),
     ])).toBe(false);
   });
