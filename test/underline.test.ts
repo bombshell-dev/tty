@@ -91,6 +91,37 @@ describe("underline style and color", () => {
       expect(ansi).toBe("\x1b[0m\x1b[4:3ma b\x1b[0mc    ");
     });
 
+    it("changes style between adjacent texts that differ only in underline", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: info(true),
+      });
+      let ansi = decode(
+        term.render([
+          open("row", { layout: { direction: "ltr" } }),
+          text("a", { underline: "wavy" }),
+          text("b", { underline: "dashed" }),
+          close(),
+        ], { mode: "line" }).output,
+      );
+      expect(ansi).toBe("\x1b[0m\x1b[4:3ma\x1b[0m\x1b[4:5mb\x1b[0m  ");
+    });
+
+    it("underlines an emoji-presentation glyph", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: info(true),
+      });
+      let ansi = decode(
+        term.render([text("\u263a\ufe0f", { underline: "wavy" })], {
+          mode: "line",
+        }).output,
+      );
+      expect(ansi.startsWith("\x1b[0m\x1b[4:3m\u263a")).toBe(true);
+    });
+
     it("rejects a style outside the vocabulary", () => {
       // deno-lint-ignore no-explicit-any
       let ops = [text("X", { underline: "squiggly" as any })];
