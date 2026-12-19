@@ -69,6 +69,21 @@ export function mouseTracking(): Setting {
   };
 }
 
+/**
+ * Subscribe to color-scheme change notices (DEC mode 2031). While applied, the
+ * terminal reports each dark/light switch as `CSI ? 997 ; Ps n`, which
+ * `input.scan()` turns into a `color-scheme` capability event. The probe asks
+ * for the current scheme once; this setting keeps it current.
+ *
+ * @see {@link https://terminfo.dev/modes/mode-2031-color-scheme | Mode 2031 color scheme}
+ */
+export function colorSchemeTracking(): Setting {
+  return {
+    apply: CSI("?2031h"),
+    revert: CSI("?2031l"),
+  };
+}
+
 function concat(arrays: Uint8Array[]): Uint8Array {
   let length = arrays.reduce((sum, a) => sum + a.length, 0);
   let result = new Uint8Array(length);

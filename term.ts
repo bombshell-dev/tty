@@ -34,6 +34,7 @@ export interface RuntimeCapabilities extends Capabilities {
     readonly foreground?: Rgb;
     readonly background?: Rgb;
     readonly cursor?: Rgb;
+    readonly scheme?: "dark" | "light";
   };
 }
 
@@ -70,6 +71,9 @@ function applyUpdate(
       next = { ...current, trueColor };
       break;
     }
+    case "color-scheme":
+      next = { ...current, theme: { ...current.theme, scheme: event.value } };
+      break;
     case "sync-output":
       next = { ...current, syncOutput: event.value };
       break;

@@ -8,6 +8,7 @@
 
 import {
   CAP_BACKGROUND_COLOR,
+  CAP_COLOR_SCHEME,
   CAP_COLORDEPTH,
   CAP_CURSOR_COLOR,
   CAP_FOREGROUND_COLOR,
@@ -15,6 +16,7 @@ import {
   CAP_KITTY_KEYBOARD,
   CAP_POINTER_SHAPE,
   CAP_SYNC_OUTPUT,
+  COLOR_SCHEME_DARK,
   COLORDEPTH_TRUECOLOR,
   createInputNative,
   EVENT_CAPABILITY,
@@ -412,6 +414,11 @@ export type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "color-scheme";
+    readonly value: "dark" | "light";
+  }
+  | {
+    readonly type: "capability";
     readonly key: "sync-output";
     readonly value: boolean;
   }
@@ -722,6 +729,12 @@ function mapCapEvent(
         : "256";
       return { type: "capability", key: "colordepth", value };
     }
+    case CAP_COLOR_SCHEME:
+      return {
+        type: "capability",
+        key: "color-scheme",
+        value: native.ch === COLOR_SCHEME_DARK ? "dark" : "light",
+      };
     case CAP_SYNC_OUTPUT:
       return { type: "capability", key: "sync-output", value: native.ch !== 0 };
     case CAP_KITTY_KEYBOARD:

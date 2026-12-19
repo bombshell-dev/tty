@@ -1226,6 +1226,42 @@ describe("terminfo integration", () => {
       });
     });
 
+    it("surfaces color-scheme from DECDSR 997 reports", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("\x1b[?997;1n\x1b[?997;2n"));
+      expect(result.events).toEqual([
+        { type: "capability", key: "color-scheme", value: "dark" },
+        { type: "capability", key: "color-scheme", value: "light" },
+      ]);
+    });
+
+    it("interleaves a color-scheme push with key events", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(str("a\x1b[?997;2nb"));
+      expect(result.events.map((e) => e.type)).toEqual([
+        "keydown",
+        "capability",
+        "keydown",
+      ]);
+      expect(result.events[1]).toEqual({
+        type: "capability",
+        key: "color-scheme",
+        value: "light",
+      });
+    });
+
+    it("consumes other DECDSR reports and Ps values without an event", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(
+        str(
+          "\x1b[?997;0n\x1b[?997;3n\x1b[?997n\x1b[?998;1n" +
+            "\x1b[?997;99999999999n\x1b[?99999999997;1n",
+        ),
+      );
+      expect(result.events).toEqual([]);
+      expect(result.pending).toBeUndefined();
+    });
+
     it("surfaces kitty-keyboard from a flags report", async () => {
       let { input } = await withTerminfo();
       let result = input.scan(str("\x1b[?1u"));
@@ -1317,6 +1353,8 @@ describe("terminfo integration", () => {
         ],
         ["\x1bP0+r53796e63\x1b\\", [cap("sync-output", false)]],
         ["\x1b[?2026;2$y", [cap("sync-output", true)]],
+        ["\x1b[?997;2n", [cap("color-scheme", "light")]],
+        ["\x1b[?997;3n", []],
         ["\x1b[?1u", [cap("kitty-keyboard", true)]],
         ["\x1b_Gi=31;OK\x1b\\", [cap("kitty-graphics", true)]],
         ["\x1b[?65;1;9c", []],

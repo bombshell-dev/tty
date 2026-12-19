@@ -66,7 +66,8 @@
 
 /* key field values for EVENT_CAPABILITY events. The value field (ch)
  * carries the payload: for colors, packed 0x00RRGGBB; for booleans,
- * 1=true/0=false; for colordepth, 0="16", 1="256", 2="truecolor". */
+ * 1=true/0=false; for colordepth, 0="16", 1="256", 2="truecolor"; for
+ * color-scheme, COLOR_SCHEME_*. */
 #define CAP_FOREGROUND_COLOR 1
 #define CAP_BACKGROUND_COLOR 2
 #define CAP_CURSOR_COLOR 3
@@ -75,6 +76,11 @@
 #define CAP_KITTY_KEYBOARD 6
 #define CAP_KITTY_GRAPHICS 7
 #define CAP_POINTER_SHAPE 8
+#define CAP_COLOR_SCHEME 9
+
+/* CAP_COLOR_SCHEME ch values (DECDSR 997 Ps). */
+#define COLOR_SCHEME_DARK 1
+#define COLOR_SCHEME_LIGHT 2
 
 /* ── Modifier flags (bitwise) ─────────────────────────────────────── */
 
