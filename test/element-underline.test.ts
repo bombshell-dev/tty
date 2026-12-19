@@ -163,4 +163,18 @@ describe("element underline", () => {
     let ops = [open("x", { underline: "squiggly" as any }), close()];
     expect(() => pack(ops, new ArrayBuffer(256), 0)).toThrow(TypeError);
   });
+  it("draws no underline in a color with alpha 0", async () => {
+    let plain = await rows(
+      box({ layout: { width: fixed(4), height: fixed(2) } }),
+    );
+    for (let underlineColor of ["transparent", "rgb(255 0 0 / 0)"]) {
+      expect(
+        await rows(box({
+          layout: { width: fixed(4), height: fixed(2) },
+          underline: "wavy",
+          underlineColor,
+        })),
+      ).toEqual(plain);
+    }
+  });
 });

@@ -207,6 +207,7 @@ export function pack(
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
         let underline = underlineStyleCode(op.underline);
+        if (hidesUnderlineColor(op.underlineColor)) underline = 0;
         if (underline !== 0) mask |= PROP_UNDERLINE;
         view.setUint32(o, mask, true);
         o += 4;
@@ -374,10 +375,7 @@ export function pack(
           op.color === undefined ? CURRENT : colorWord(op.color),
           true,
         );
-        // An underline color with alpha 0 draws no underline at all (§7.14):
-        // a terminal can't draw one transparent, so it would come out opaque.
-        let hidesUnderline = op.underlineColor !== undefined &&
-          colorWord(op.underlineColor) === TRANSPARENT;
+        let hidesUnderline = hidesUnderlineColor(op.underlineColor);
         o += 4;
 
         view.setUint32(
@@ -649,6 +647,12 @@ const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
 
 function underlineColorWord(color: Color | undefined): number {
   return color === undefined ? CURRENT : colorWord(color);
+}
+
+/* An underline color with alpha 0 draws no underline at all (§7.14, §7.15):
+ * a terminal can't draw one transparent, so it would come out opaque. */
+function hidesUnderlineColor(color: Color | undefined): boolean {
+  return color !== undefined && colorWord(color) === TRANSPARENT;
 }
 
 function underlineStyleCode(style: UnderlineStyle | undefined): number {
