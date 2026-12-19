@@ -145,8 +145,8 @@ describe("thin border sides", () => {
     );
     expect(bottom).toBe("\x1b[0m\x1b[4m  ");
     let ops = [
-      // deno-lint-ignore no-explicit-any
       open("x", {
+        // deno-lint-ignore no-explicit-any
         border: { bottom: { width: "thin", style: "squiggly" as any } },
       }),
       close(),
