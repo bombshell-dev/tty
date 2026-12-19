@@ -669,9 +669,11 @@ underline in the cell's foreground color unless told otherwise. So:
   background (terminfo-spec §6.4) as opaque sRGB colors, using the theme in
   effect when the frame renders. When the theme has not reported that color,
   they resolve to the default.
-- Any other color resolves to sRGB. Alpha is ignored: an underline is not
-  composited (§7.16), and a transparent `underlineColor` resolves to the
-  default.
+- A color with alpha 0, such as `transparent`, draws no underline. The
+  directive's cells are not underlined, whatever its `underline` style or
+  underline attribute flag says, because a terminal cannot draw a transparent
+  underline and would draw it opaque.
+- Any other color resolves to sRGB. Its alpha is ignored.
 
 **Gate.** The gate is the static `styledUnderline` capability (terminfo-spec
 §6.1). While it is `false`, every underline style renders as `"solid"` and the
@@ -1446,7 +1448,8 @@ A text directive's `underline` style travels as one more word, a small integer
 where 0 means absent, followed by its `underlineColor` as a color word, where an
 omitted `underlineColor` packs as `currentcolor`. An element's `underline` and
 `underlineColor` travel as the same two words, present when an additional
-property-mask bit is set.
+property-mask bit is set. An `underlineColor` with alpha 0 packs as an absent
+style, with the underline attribute flag cleared (§7.14).
 
 Packing depends on neither the enclosing directives nor the theme, so a
 directive packs to the same words wherever it appears; that is what lets a
