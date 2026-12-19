@@ -789,7 +789,7 @@ static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
 }
 
-/* ── Sub-cell rect edges (transitions-spec 6.4) ───────────────────── */
+/* ── Sub-cell rect edges (renderer-spec 7.11) ────────────────────── */
 
 /* Eighth-block ramps. Only the LEFT (U+2589..U+258F) and LOWER (U+2581..U+2587)
  * families are widely supported; right and upper coverage is the same glyph
@@ -809,11 +809,23 @@ static int fg_able(uint32_t word) {
   return !(word & ATTR_DEFAULT) || (word & ATTR_PALETTE);
 }
 
+/* The upper and right families exist only at one eighth (U+2594, U+2595) and
+ * one half (U+2580, U+2590). Rounds an amount in eighths to 0, 1, 4 or 8. */
+static int sparse_eighths(int a) {
+  return a <= 0 ? 0 : a <= 2 ? 1 : a <= 5 ? 4 : 8;
+}
+
 /* cov in (0,1): the fraction of this cell the fill covers, measured inward
  * from the box edge. The cell's current bg is the paper, so the edge
- * composites over whatever it slides across. When the color that must become
- * the glyph's fg has no fg form, the cell snaps the way cell coverage would
- * (renderer-spec 7.11): filled from half coverage up, untouched below. */
+ * composites over whatever it slides across.
+ *
+ * The preferred form draws a left or lower eighth-block, whose fg is the
+ * paper for LEFT and BOTTOM edges and the fill for RIGHT and TOP edges. The
+ * terminal's default background has no fg form, so when that color is the
+ * default the cell uses the other color as fg with an upper or right glyph,
+ * rounded to the amounts those families have. When neither color has an fg
+ * form, both are the default background and the cell snaps the way cell
+ * coverage would (renderer-spec 7.11). */
 static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
                       float cov, uint32_t fill) {
   if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
@@ -828,18 +840,42 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
     return;
   }
 
-  /* LEFT and BOTTOM edges draw the paper as the glyph over a fill bg. */
+  int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
   int swap = side == EDGE_LEFT || side == EDGE_BOTTOM;
-  uint32_t fg = swap ? paper : fill;
-  uint32_t bg = swap ? fill : paper;
+  if (fg_able(swap ? paper : fill)) {
+    int k = swap ? 8 - n : n;
+    setcell(ct, x, y, horizontal ? block_left(k) : block_lower(k),
+            swap ? paper : fill, swap ? fill : paper, 0);
+    return;
+  }
+
+  /* sparse form: the fill sits on the glyph side for LEFT and BOTTOM edges */
+  uint32_t fg = swap ? fill : paper;
   if (!fg_able(fg)) {
     if (n >= 4)
       setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
     return;
   }
-  int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
-  int k = swap ? 8 - n : n;
-  setcell(ct, x, y, horizontal ? block_left(k) : block_lower(k), fg, bg, 0);
+  int a = sparse_eighths(swap ? n : 8 - n);
+  int filled = swap ? a == 8 : a == 0;
+  int empty = swap ? a == 0 : a == 8;
+  if (filled)
+    setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+  if (filled || empty)
+    return;
+  uint32_t glyph =
+      horizontal ? (a == 1 ? 0x2595u : 0x2590u) : (a == 1 ? 0x2594u : 0x2580u);
+  setcell(ct, x, y, glyph, fg, swap ? paper : fill, 0);
+}
+
+/* Whether the box fully covers at least one cell. Edge cells only express
+ * coverage measured from a fully covered neighbor, so a box that covers no
+ * whole cell draws by cell coverage instead (renderer-spec 7.11). */
+static int covers_whole_cell(Clay_BoundingBox b) {
+  float r = b.x + b.width, btm = b.y + b.height;
+  int xi0 = (int)b.x + (b.x > (float)(int)b.x ? 1 : 0);
+  int yi0 = (int)b.y + (b.y > (float)(int)b.y ? 1 : 0);
+  return xi0 < (int)r && yi0 < (int)btm;
 }
 
 /* Solid interior plus four coverage boundary lines. Corners are left empty:
@@ -884,19 +920,6 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
     if (rf > 0.0f)
       edge_cell(ct, xi1, y, EDGE_RIGHT, rf, fill);
   }
-}
-
-/* Whether the element is mid-transition on its position or size, the only
- * time its rect fill draws sub-cell edges (transitions-spec 6.4). */
-static int rect_in_motion(struct Clayterm *ct, uint32_t id) {
-  Clay__TransitionDataInternalArray *datas = &ct->clay->transitionDatas;
-  for (int32_t i = 0; i < datas->length; i++) {
-    Clay__TransitionDataInternal *d = &datas->internalArray[i];
-    if (d->elementId == id && d->state != CLAY_TRANSITION_STATE_IDLE &&
-        (d->activeProperties & CLAY_TRANSITION_PROPERTY_BOUNDING_BOX))
-      return 1;
-  }
-  return 0;
 }
 
 /* Return the byte length of the first `cps` code points of `start`,
@@ -2028,7 +2051,7 @@ static void draw_current_frame(struct Clayterm *ct,
 
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
-      if (rect_in_motion(ct, cmd->id)) {
+      if (covers_whole_cell(box)) {
         render_rect_cov(ct, box,
                         color(cmd->renderData.rectangle.backgroundColor));
         render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);

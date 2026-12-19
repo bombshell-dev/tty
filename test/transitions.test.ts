@@ -256,10 +256,56 @@ describe("transitions", () => {
       )
         .split("\n");
       // top edge covers the bottom half of row 1, bottom edge the top half of
-      // row 4; x is integer-aligned so there are no side ramps or corners
+      // row 4; x is integer-aligned so there are no side ramps or corners.
+      // The paper is the terminal's default background, which has no fg
+      // form, so the bottom edge draws the fill as an upper half block.
       expect(grid[1].slice(2, 8)).toBe("▄▄▄▄▄▄");
-      expect(grid[4].slice(2, 8)).toBe("▄▄▄▄▄▄");
+      expect(grid[4].slice(2, 8)).toBe("▀▀▀▀▀▀");
       expect(grid[2].slice(1, 9)).toBe("        ");
+    });
+
+    it("rounds edges over the default background to one-eighth or half blocks", async () => {
+      let W = 12, H = 3;
+      let term = await createTerm({ width: W, height: H });
+      let at = (x: number): Op[] => [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x, y: 1, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let row = (x: number) =>
+        print(decode(term.render(at(x), { deltaTime: 0 }).output), W, H)
+          .split("\n")[1];
+      // the right edges draw full left-eighth ramps; on the left edge the
+      // fill must be the fg, so 7/8 coverage rounds up to a full cell
+      expect(row(2.125).slice(2, 7)).toBe("    ▏");
+      // 5/8 coverage rounds to a right half block on the left edge
+      expect(row(2.375).slice(2, 7)).toBe("▐   ▍");
+      // 1/8 coverage draws a right one-eighth block
+      expect(row(2.875).slice(2, 7)).toBe("▕   ▉");
+    });
+
+    it("draws a rect that covers no whole cell by cell coverage", async () => {
+      let W = 8, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(1), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x: 2.5, y: 1.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let out = decode(term.render(frame, { deltaTime: 0 }).output);
+      expect(out).not.toMatch(EIGHTH_BLOCKS);
+      expect(out).not.toMatch(/[▀▐▔▕]/);
+      expect(out).toContain("\x1b[48;5;196m \x1b[0m");
     });
   });
 
