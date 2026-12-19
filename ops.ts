@@ -533,6 +533,10 @@ export interface CloseElement {
   directive: typeof OP_CLOSE_ELEMENT;
 }
 
+/** A border side's style. Only a thin bottom side draws one, as its underline
+ * (§7.15), so it takes the underline styles; every other side draws solid. */
+export type BorderStyle = UnderlineStyle;
+
 /** A side's width in cells, or `"thin"`: a line thinner than a cell (§7.15). */
 export type BorderWidth = number | "thin";
 
@@ -542,8 +546,8 @@ export type BorderSide =
     width: BorderWidth;
     color?: Color;
     bg?: Color;
-    /** The underline style of a thin bottom side (§7.15). */
-    style?: UnderlineStyle;
+    /** Only a thin bottom side draws a style, as its underline (§7.15). */
+    style?: BorderStyle;
   };
 
 export interface OpenElement {
