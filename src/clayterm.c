@@ -238,16 +238,17 @@ static int draw_glyph(struct Clayterm *ct, int x, int y, uint32_t ch,
   c->bg = composite(ct, bg, c->bg, 0, 0);
   if (fg == 0)
     return 0;
-  /* A glyph without its own underline keeps the one already in the cell, an
-   * element underline (renderer-spec 7.15), the way a transparent bg keeps the
-   * cell background. */
+  /* A glyph without its own underline keeps the one already in the cell, a
+   * thin bottom border line (renderer-spec 7.15), the way a transparent bg
+   * keeps the cell background. A thin top line's overline is always kept. */
+  uint32_t overline = c->ul & UL_OVERLINE;
   if (ul == 0 && (c->fg & ATTR_UNDERLINE)) {
     ul = c->ul;
     style |= ATTR_UNDERLINE;
   }
   c->ch = ch;
   c->fg = composite(ct, fg, c->bg, 0, 1) | style;
-  c->ul = ul;
+  c->ul = ul | overline;
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
     c->combining[i] = 0;
   c->link = link;
@@ -460,7 +461,7 @@ static void emit_sgr_color(struct Clayterm *ct, uint32_t rgb, int is_fg) {
  * so it sends its nearest index as 58:5:N. */
 static void emit_underline_color(struct Clayterm *ct, uint32_t ul) {
   Buffer *out = &ct->frames.current->context->output;
-  uint32_t c = ul & ~UL_STYLE_MASK;
+  uint32_t c = ul & ~(UL_STYLE_MASK | UL_OVERLINE);
   if (c & ATTR_DEFAULT) {
     if (!(c & ATTR_PALETTE))
       return; /* the default underline color, left by the reset */
@@ -538,6 +539,8 @@ static void emit_attr(struct Clayterm *ct, uint32_t fg, uint32_t bg,
     buf_str(out, "\x1b[7m");
   if (fg & ATTR_STRIKEOUT)
     buf_str(out, "\x1b[9m");
+  if (ul & UL_OVERLINE)
+    buf_str(out, "\x1b[53m");
 
   /* foreground: palette, tiered RGB, or default (left by the reset) */
   if (fg & ATTR_DEFAULT) {
@@ -818,26 +821,40 @@ static uint32_t clay_paint(Clay_Color c, uint32_t alpha, int bg) {
 
 /* ── Clay render backend ──────────────────────────────────────────── */
 
-/* Underline the cells of an element's bottom row (renderer-spec 7.15),
- * keeping their characters and colors. */
-static void render_underline(struct Clayterm *ct, int x0, int x1, int y1,
-                             const ElementPaint *paint) {
-  if (paint == NULL || paint->ul == 0 || y1 <= 0)
-    return;
+/* The cell at (x, y) if it is on screen and inside the active clip. */
+static Cell *visible_cell(struct Clayterm *ct, int x, int y) {
   Frame *frame = ct->frames.current;
-  int y = y1 - 1;
+  if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
+    return NULL;
+  if (frame->clip.enabled &&
+      (x < frame->clip.active.x ||
+       x >= frame->clip.active.x + frame->clip.active.w ||
+       y < frame->clip.active.y ||
+       y >= frame->clip.active.y + frame->clip.active.h))
+    return NULL;
+  return cell_at(ct, frame->cells, x, y);
+}
+
+/* Draw an element's thin top and bottom border lines (renderer-spec 7.15)
+ * across columns [x0, x1) of its rows [y0, y1), keeping the cells' characters.
+ * The bottom row is underlined; the top row is overlined, and its blank cells
+ * take the line's color, since an overline is drawn in the cell foreground. */
+static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
+                              int y1, const ElementPaint *paint) {
+  if (paint == NULL || y1 <= y0)
+    return;
   for (int x = x0; x < x1; x++) {
-    if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
-      continue;
-    if (frame->clip.enabled &&
-        (x < frame->clip.active.x ||
-         x >= frame->clip.active.x + frame->clip.active.w ||
-         y < frame->clip.active.y ||
-         y >= frame->clip.active.y + frame->clip.active.h))
-      continue;
-    Cell *c = cell_at(ct, frame->cells, x, y);
-    c->fg |= ATTR_UNDERLINE;
-    c->ul = paint->ul;
+    Cell *c;
+    if (paint->ul != 0 && (c = visible_cell(ct, x, y1 - 1)) != NULL) {
+      c->fg |= ATTR_UNDERLINE;
+      c->ul = paint->ul | (c->ul & UL_OVERLINE);
+    }
+    if (paint->overline && (c = visible_cell(ct, x, y0)) != NULL) {
+      c->ul |= UL_OVERLINE;
+      if (c->ch == ' ')
+        c->fg = composite(ct, paint->overline_fg, c->bg, 0, 1) |
+                (c->fg & ATTR_STYLE);
+    }
   }
 }
 
@@ -872,8 +889,7 @@ static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
       c->fg = composite(ct, src, c->fg & ~ATTR_STYLE, 1, 0) | style;
     }
   }
-  if (y1 > y0)
-    render_underline(ct, x0, x1, y1, cmd->userData);
+  render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
 }
 
 /* Return the byte length of the first `cps` code points of `start`,
@@ -1435,7 +1451,8 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
                        ((mask & CLAYTERM_PROP_FLOATING) ? 7 : 0) +
                        ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
                        ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_UNDERLINE) ? 2 : 0);
+                       ((mask & CLAYTERM_PROP_THIN_BOTTOM) ? 2 : 0) +
+                       ((mask & CLAYTERM_PROP_THIN_TOP) ? 1 : 0);
       if (props > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += props;
@@ -1682,6 +1699,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
             paint->border[k] =
                 resolve_field(ct, wire_color(rd(buf, len, &i), own), k & 1);
           paint->ul = 0;
+          paint->overline = 0;
           decl.userData = paint;
         } else {
           i += 8;
@@ -1734,31 +1752,38 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       if (mask & CLAYTERM_PROP_CURSOR)
         cursor = rd(buf, len, &i);
 
-      /* An element underline (renderer-spec 7.15) rides the element's paint
-       * slot, shared with its border. The custom config only makes Clay emit a
-       * command for an element that has no background to carry it. */
-      if (mask & CLAYTERM_PROP_UNDERLINE) {
+      /* Thin top and bottom border lines (renderer-spec 7.15) ride the
+       * element's paint slot, shared with its border. They resolve like border
+       * colors, so currentcolor is the element's own foreground. The custom
+       * config only makes Clay emit a command for an element that has no
+       * background to carry them. */
+      uint32_t thin_ul = 0;
+      if (mask & CLAYTERM_PROP_THIN_BOTTOM) {
         uint32_t ul_style = rd(buf, len, &i);
         uint32_t ul_color = rd(buf, len, &i);
         if (ul_style > UL_DASHED)
           ul_style = 0;
-        if (ul_style) {
-          ElementPaint *paint = decl.userData;
-          if (paint == NULL && paint_count < FRAME_ELEMENT_CAPACITY) {
-            paint = &context->element_paints[paint_count++];
-            for (int k = 0; k < 8; k++)
-              paint->border[k] = 0;
-            decl.userData = paint;
-          }
-          if (paint != NULL) {
-            /* Unlike a text's, an element underline resolves like a border
-             * color, so currentcolor is the element's own foreground. */
-            paint->ul =
-                resolve_underline(ct, wire_color(ul_color, own), ul_style);
-            decl.custom.customData = paint;
-          } else {
-            report_element_capacity_exceeded(ct);
-          }
+        thin_ul = resolve_underline(ct, wire_color(ul_color, own), ul_style);
+      }
+      int thin_top = (mask & CLAYTERM_PROP_THIN_TOP) != 0;
+      uint32_t thin_top_fg =
+          thin_top ? resolve_field(ct, wire_color(rd(buf, len, &i), own), 0)
+                   : 0;
+      if (thin_ul || thin_top) {
+        ElementPaint *paint = decl.userData;
+        if (paint == NULL && paint_count < FRAME_ELEMENT_CAPACITY) {
+          paint = &context->element_paints[paint_count++];
+          for (int k = 0; k < 8; k++)
+            paint->border[k] = 0;
+          decl.userData = paint;
+        }
+        if (paint != NULL) {
+          paint->ul = thin_ul;
+          paint->overline = thin_top;
+          paint->overline_fg = thin_top_fg;
+          decl.custom.customData = paint;
+        } else {
+          report_element_capacity_exceeded(ct);
         }
       }
 
@@ -1941,10 +1966,9 @@ static void draw_current_frame(struct Clayterm *ct,
       render_rect(ct, x0, y0, x1, y1, cmd);
       break;
     case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
-      /* Only an element underline sets custom data. A background rectangle
-       * that follows paints it again over its fill. */
-      if (y1 > y0)
-        render_underline(ct, x0, x1, y1, cmd->userData);
+      /* Only thin border lines set custom data. A background rectangle that
+       * follows paints them again over its fill. */
+      render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
       break;
     case CLAY_RENDER_COMMAND_TYPE_TEXT:
       render_text(ct, x0, y0, cmd);

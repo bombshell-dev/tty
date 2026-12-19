@@ -32,12 +32,11 @@ const box = (props: Parameters<typeof open>[1]) => [
   close(),
 ];
 
-describe("element underline", () => {
+describe("thin border sides", () => {
   it("underlines every cell of the bottom row without taking layout space", async () => {
     let [top, bottom] = await rows(box({
       layout: { width: fixed(4), height: fixed(2) },
-      underline: "wavy",
-      underlineColor: "#ff0000",
+      border: { bottom: { width: "thin", style: "wavy", color: "#ff0000" } },
     }));
     expect(top).toBe("\x1b[0m      ");
     expect(bottom).toBe("\x1b[0m\x1b[4:3m\x1b[58:2::255:0:0m    \x1b[0m  ");
@@ -51,7 +50,7 @@ describe("element underline", () => {
       }),
       open("box", {
         layout: { width: fixed(2), height: fixed(2) },
-        underline: "solid",
+        border: { bottom: { width: "thin", style: "solid" } },
       }),
       close(),
       close(),
@@ -63,7 +62,7 @@ describe("element underline", () => {
     let [, bottom] = await rows(box({
       layout: { width: fixed(2), height: fixed(2) },
       bg: "-ansi-blue",
-      underline: "solid",
+      border: { bottom: { width: "thin", style: "solid" } },
     }));
     expect(bottom).toBe("\x1b[0m\x1b[4m\x1b[44m  \x1b[0m    ");
   });
@@ -73,7 +72,7 @@ describe("element underline", () => {
       [
         open("field", {
           layout: { width: fixed(4), height: fixed(1) },
-          underline: "dotted",
+          border: { bottom: { width: "thin", style: "dotted" } },
         }),
         text("ab"),
         close(),
@@ -89,7 +88,7 @@ describe("element underline", () => {
       [
         open("field", {
           layout: { width: fixed(3), height: fixed(1) },
-          underline: "dotted",
+          border: { bottom: { width: "thin", style: "dotted" } },
         }),
         text("a", { underline: "double" }),
         close(),
@@ -100,21 +99,11 @@ describe("element underline", () => {
     expect(line).toBe("\x1b[0m\x1b[4:2ma\x1b[0m\x1b[4:4m  ");
   });
 
-  it("covers the border cells of the bottom row", async () => {
-    let [, bottom] = await rows(
-      box({
-        layout: { width: fixed(3), height: fixed(2) },
-        border: { left: 1, bottom: 1 },
-        underline: "solid",
-      }),
-      3,
-    );
-    expect(bottom).toBe("\x1b[0m\x1b[4m└──");
+  it("covers the side border cells of its row", async () => {
     let [, sides] = await rows([
       open("box", {
         layout: { width: fixed(3), height: fixed(2) },
-        border: { left: 1, right: 1 },
-        underline: "solid",
+        border: { left: 1, right: 1, bottom: "thin" },
       }),
       open("chip", {
         layout: { width: fixed(1), height: grow() },
@@ -131,7 +120,7 @@ describe("element underline", () => {
       [
         open("field", {
           layout: { width: fixed(3), height: fixed(1) },
-          underline: "solid",
+          border: { bottom: { width: "thin", style: "solid" } },
         }),
         open("chip", {
           layout: { width: fixed(1), height: fixed(1) },
@@ -146,35 +135,91 @@ describe("element underline", () => {
     expect(line).toBe("\x1b[0m\x1b[41m \x1b[0m\x1b[4m  ");
   });
 
-  it("is ignored without a style, and rejects a style outside the vocabulary", async () => {
+  it("defaults to solid, and rejects a style outside the vocabulary", async () => {
+    let [, bottom] = await rows(
+      box({
+        layout: { width: fixed(2), height: fixed(2) },
+        border: { bottom: "thin" },
+      }),
+      2,
+    );
+    expect(bottom).toBe("\x1b[0m\x1b[4m  ");
+    let ops = [
+      // deno-lint-ignore no-explicit-any
+      open("x", {
+        border: { bottom: { width: "thin", style: "squiggly" as any } },
+      }),
+      close(),
+    ];
+    expect(() => pack(ops, new ArrayBuffer(256), 0)).toThrow(TypeError);
+  });
+
+  it("draws nothing in a color with alpha 0", async () => {
+    let plain = await rows(
+      box({ layout: { width: fixed(4), height: fixed(2) } }),
+    );
+    for (let color of ["transparent", "rgb(255 0 0 / 0)"]) {
+      expect(
+        await rows(box({
+          layout: { width: fixed(4), height: fixed(2) },
+          border: {
+            top: { width: "thin", color },
+            bottom: { width: "thin", style: "wavy", color },
+          },
+        })),
+      ).toEqual(plain);
+    }
+  });
+
+  it("overlines the top row without taking layout space", async () => {
+    let [top, bottom] = await rows([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("box", {
+        layout: { width: fixed(4), height: fixed(2) },
+        border: { top: { width: "thin", color: "-ansi-red", style: "wavy" } },
+      }),
+      text("ab"),
+      close(),
+      close(),
+    ]);
+    expect(top).toBe("\x1b[0m\x1b[53mab\x1b[0m\x1b[53m\x1b[31m  \x1b[0m  ");
+    expect(bottom).toBe("      ");
+  });
+
+  it("draws both lines on a one-row element", async () => {
     let [line] = await rows(
       [
         open("field", {
           layout: { width: fixed(2), height: fixed(1) },
-          underlineColor: "red",
+          border: { top: "thin", bottom: "thin" },
         }),
         close(),
       ],
       2,
       1,
     );
-    expect(line).toBe("\x1b[0m  ");
-    // deno-lint-ignore no-explicit-any
-    let ops = [open("x", { underline: "squiggly" as any }), close()];
-    expect(() => pack(ops, new ArrayBuffer(256), 0)).toThrow(TypeError);
+    expect(line).toBe("\x1b[0m\x1b[4m\x1b[53m  ");
   });
-  it("draws no underline in a color with alpha 0", async () => {
-    let plain = await rows(
-      box({ layout: { width: fixed(4), height: fixed(2) } }),
+
+  it("takes one cell for a thin left or right side", async () => {
+    expect(
+      await rows(
+        box({
+          layout: { width: fixed(3), height: fixed(1) },
+          border: { left: "thin", right: { width: "thin" } },
+        }),
+        3,
+        1,
+      ),
+    ).toEqual(
+      await rows(
+        box({
+          layout: { width: fixed(3), height: fixed(1) },
+          border: { left: 1, right: 1 },
+        }),
+        3,
+        1,
+      ),
     );
-    for (let underlineColor of ["transparent", "rgb(255 0 0 / 0)"]) {
-      expect(
-        await rows(box({
-          layout: { width: fixed(4), height: fixed(2) },
-          underline: "wavy",
-          underlineColor,
-        })),
-      ).toEqual(plain);
-    }
   });
 });

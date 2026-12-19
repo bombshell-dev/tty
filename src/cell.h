@@ -16,8 +16,9 @@ typedef struct {
   uint32_t combining[CELL_MAX_COMBINING]; /* zero-terminated combining-mark
                                              codepoints */
   /* Underline style and color (renderer-spec 7.14): the UL_STYLE_* code in
-   * bits 24-26 over a cell color word, the underline color. 0 when the cell
-   * has no underline. */
+   * bits 24-26 over a cell color word, the underline color, plus UL_OVERLINE
+   * for a thin top border line (renderer-spec 7.15). 0 when the cell has
+   * neither. */
   uint32_t ul;
   /* Hyperlink target (renderer-spec 7.13): word index of the href's length
    * word in the owning frame's runlist, or 0 for no link. Compared by target
@@ -46,6 +47,8 @@ typedef struct {
 #define UL_WAVY 3
 #define UL_DOTTED 4
 #define UL_DASHED 5
+/* Cell.ul flag: the cell is overlined (SGR 53). */
+#define UL_OVERLINE 0x08000000
 
 #define ATTR_MASK 0xFF000000
 #define COLOR_MASK 0x00FFFFFF
