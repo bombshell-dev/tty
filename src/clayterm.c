@@ -1907,6 +1907,11 @@ static void draw_current_frame(struct Clayterm *ct,
   CaretState *caret = &frame->caret;
   cells_fill(frame->cells, ct->w, ct->h, ' ', ATTR_DEFAULT, ATTR_DEFAULT);
 
+  /* Without a layout, Clay's only command is its own error text, which
+   * carries no userData. The error channel already reports the overflow. */
+  if (!frame->layout_valid)
+    return;
+
   /* walk Clay render commands into back buffer */
   for (int32_t j = 0; j < cmds.length; j++) {
     Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
