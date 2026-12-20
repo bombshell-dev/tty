@@ -1,0 +1,19 @@
+Pop both open clip entries when an element that floats and clips closes, so
+the elements after it keep the clip region they were declared in (renderer-spec
+7.5).
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -1857,7 +1857,10 @@ void Clay__CloseElement(void) {
+     Clay_LayoutConfig *layoutConfig = &openLayoutElement->config.layout;
+     bool elementHasClipHorizontal = openLayoutElement->config.clip.horizontal;
+     bool elementHasClipVertical = openLayoutElement->config.clip.vertical;
+-    if (elementHasClipHorizontal || elementHasClipVertical || openLayoutElement->config.floating.attachTo != CLAY_ATTACH_TO_NONE) {
++    if (elementHasClipHorizontal || elementHasClipVertical) {
++        context->openClipElementStack.length--;
++    }
++    if (openLayoutElement->config.floating.attachTo != CLAY_ATTACH_TO_NONE) {
+         context->openClipElementStack.length--;
+     }
+ 

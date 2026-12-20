@@ -10,6 +10,9 @@ import {
   text,
 } from "../ops.ts";
 import type { CapabilityEvent } from "../input.ts";
+import { print } from "./print.ts";
+
+const trim = (s: string) => s.split("\n").map((l) => l.trimEnd()).join("\n");
 
 const POINTER_SHAPE: CapabilityEvent = {
   type: "capability",
@@ -151,6 +154,45 @@ describe("RenderInfo.at", () => {
     ]);
     expect(info.at(1, 1)).toEqual(["tall", "scroller", "root"]);
     expect(info.at(1, 5)).toEqual(["root"]);
+  });
+
+  it("covers the drawn cells of elements after a clipped floating element", async () => {
+    let local = await createTerm({ width: 20, height: 5 });
+    let row = (id: string): Op[] => [
+      open(id, { layout: { width: fixed(10), height: fixed(1) } }),
+      text(id),
+      close(),
+    ];
+    let { info, output } = local.render([
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3), direction: "ttb" },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("menu", {
+        layout: { width: fixed(10), height: fixed(2) },
+        clip: { vertical: true, horizontal: true },
+        floating: { attachTo: "root", x: 12, y: 0 },
+      }),
+      ...row("item"),
+      close(),
+      ...["s0", "s1", "s2", "s3", "s4"].flatMap(row),
+      close(),
+      ...["after0", "after1"].flatMap(row),
+      close(),
+    ]);
+    expect(trim(print(new TextDecoder().decode(output), 20, 5))).toEqual(`
+s0          item
+s1
+s2
+after0
+after1`.slice(1));
+    expect(info.at(1, 2)).toEqual(["s2", "outer", "root"]);
+    expect(info.at(1, 3)).toEqual(["after0", "root"]);
+    expect(info.at(1, 4)).toEqual(["after1", "root"]);
+    expect(info.at(12, 0)).toEqual(["item", "menu"]);
   });
 
   it("puts higher floating layers first", () => {

@@ -140,6 +140,37 @@ describe("pointer events", () => {
     expect(leaves.some((e) => e.id === "left")).toBe(false);
   });
 
+  it("enters the drawn element after a clipped floating element", () => {
+    let frame = [
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3), direction: "ttb" },
+        clip: { vertical: true },
+      }),
+      open("menu", {
+        layout: { width: fixed(10), height: fixed(2) },
+        clip: { vertical: true },
+        floating: { attachTo: "root", x: 12, y: 0 },
+      }),
+      close(),
+      box("shown", 10, 3),
+      close(),
+      box("hidden", 10, 3),
+      close(),
+      close(),
+      box("after", 10, 3),
+      close(),
+      close(),
+    ];
+    let enters = (y: number) =>
+      term.render(frame, { pointer: { x: 1, y, down: false } }).events
+        .filter((e) => e.type === "pointerenter").map((e) => e.id);
+    expect(enters(3)).toEqual(["root", "after"]);
+    expect(enters(1)).toEqual(["outer", "shown"]);
+  });
+
   it("reports only elements from the directives", () => {
     let enter = term.render(layout(), {
       pointer: { x: 5, y: 5, down: true },
