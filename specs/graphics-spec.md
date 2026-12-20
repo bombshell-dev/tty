@@ -57,8 +57,8 @@ _This section is normative._
   as its crop.
 - **GR-3.** Availability never changes layout. A frame has the same layout with
   and without graphics.
-- **GR-4.** An unchanged placement emits no bytes, and an asset is uploaded at
-  most once while the terminal still holds it.
+- **GR-4.** An unchanged placement emits no bytes, and an asset is not uploaded
+  again while the Term keeps it in the terminal (§5.1).
 - **GR-5.** Every graphics command suppresses the terminal's reply (`q=2`).
 - **GR-6.** The renderer deletes only the images and placements it created.
 
@@ -101,8 +101,36 @@ and its placements. Removing an asset twice has no effect.
 The Term stores the bytes as given. A caller that compresses them saves both
 memory and output. The renderer does not compress or decompress.
 
-`createTerm({ assetBytes })` limits the bytes a Term stores, 32 MiB by default.
-A Term without assets reserves no storage for them.
+### 5.1 Memory
+
+An asset can occupy memory in two places, and each has its own limit.
+
+| Where        | What is stored                             | Limit                           | When it is full                             |
+| ------------ | ------------------------------------------ | ------------------------------- | ------------------------------------------- |
+| The Term     | The bytes passed to `addAsset()`           | `assetBytes`, 32 MiB by default | `addAsset()` throws                         |
+| The terminal | Decoded pixels, `width * height * 4` bytes | 128 MiB per Term                | The least recently drawn assets are deleted |
+
+**In the Term.** An asset stays until the caller removes it. The Term never
+evicts one, because a handle the caller holds must stay valid.
+`createTerm({
+assetBytes })` sets the limit. Space from removed assets is
+reused, but WebAssembly memory does not shrink, so a Term keeps its peak size
+until it is collected. A Term without assets reserves no storage for them.
+
+**In the terminal.** The Term counts the decoded size of every image it has
+uploaded. When a frame would pass the limit, the render deletes images the frame
+does not draw, starting with the one drawn longest ago. The asset itself stays
+in the Term, and is uploaded again when next drawn. A graphic that would pass
+the limit even so is not drawn, and the render reports `GRAPHICS_CAPACITY`.
+
+The limit is below what terminals allow, so the terminal does not evict images
+by itself. The Term could not detect that, because replies are suppressed
+(GR-5).
+
+**Losing the screen.** Like cell diffing, uploads assume that the screen a Term
+draws on is not changed by anyone else. Clearing the whole screen, resetting the
+terminal or switching screen buffers removes images. A caller that does so after
+the first render must create a new Term.
 
 ## 6. The `graphic()` directive
 
@@ -204,7 +232,7 @@ A frame's graphics output is ordered as follows:
 2. The ordinary cell output.
 3. New and changed placements, each preceded by a cursor move.
 4. Deletion of placements the frame no longer draws.
-5. Deletion of removed assets.
+5. Deletion of removed assets, and of images over the terminal limit.
 
 Deletion comes last, so a replacement is on screen before what it replaces goes
 away. The final cursor state is the one renderer-spec §7.6 requires. With
@@ -264,6 +292,7 @@ uploads, placements and deletions. They cover:
 - paint order against earlier and later backgrounds and glyphs
 - clipping on every side
 - removal, resize, and losing and regaining availability
+- deleting the least recently drawn image at the limit, and uploading it again
 - each error in §9
 
 ## 11. Implementation notes
@@ -284,6 +313,18 @@ placement into crops around it, which native-size drawing makes exact.
 
 Slicing, tiling, clipping and diffing belong in C, next to the box geometry they
 need.
+
+Kitty and Ghostty each allow 320 MB of decoded images per screen buffer by
+default. Deletion follows upload within a frame, so a Term can briefly hold
+twice its limit, which still fits. A user can configure a lower limit in
+Ghostty, which the Term cannot see.
+
+The Term does not look for duplicate bitmaps. A consumer that generates pixels,
+such as a gradient, caches its assets by the inputs that affect them and removes
+those it stops drawing.
+
+Ids are unique within a Term. Two Terms drawing on the same screen would reuse
+each other's ids, which is not supported.
 
 ## 12. Changes to other specifications
 
