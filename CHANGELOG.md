@@ -1,5 +1,47 @@
 # @bomb.sh/tty
 
+## 0.14.0
+
+### Minor Changes
+
+- [#187](https://github.com/bombshell-dev/tty/pull/187) [`ac77b02`](https://github.com/bombshell-dev/tty/commit/ac77b02e708611fcc3fa3d8ca28cbb3cecd44e24) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds a `color-scheme` capability event that reports whether the terminal is in dark or light mode, and a `colorSchemeTracking()` setting that keeps it current.
+  
+  `TerminalInfo.probe` now asks for the current scheme (`CSI ? 996 n`). `input.scan()` turns each `CSI ? 997 ; Ps n` reply into `{ type: "capability", key: "color-scheme", value: "dark" | "light" }`, and `term.update()` folds it into `term.capabilities.theme.scheme`. To hear about later switches, apply `colorSchemeTracking()` (mode 2031); its `revert` unsubscribes, so the terminal stops sending notices once your app exits.
+  
+  ```ts
+  import { colorSchemeTracking, settings } from "@bomb.sh/tty";
+  
+  const tty = settings(colorSchemeTracking());
+  process.stdout.write(tty.apply);
+  process.stdout.write(terminfo.probe);
+  // ...on exit
+  process.stdout.write(tty.revert);
+  ```
+
+- [#190](https://github.com/bombshell-dev/tty/pull/190) [`003563c`](https://github.com/bombshell-dev/tty/commit/003563c205249306e2c2a3a31f08aac8c509b095) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Specify the Kitty keyboard flags report and the probe fence. A `CSI ? flags u` reply now also emits a `kitty-keyboard-flags` capability event that lists the progressive-enhancement flags in effect, folded into `term.capabilities.kittyKeyboardFlags`. The DA1 reply that ends a probe batch emits a `probe-complete` event, so a host can tell when no more probe replies will arrive.
+
+- [#191](https://github.com/bombshell-dev/tty/pull/191) [`5429561`](https://github.com/bombshell-dev/tty/commit/542956153620055ffd566f36785adc17d0628776) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds `info.at(x, y)` to render results. It returns the ids of the elements at a cell in the last frame, topmost first, using the same hit test as pointer events (clip, floating `zIndex`, and `pointerCaptureMode`), without rendering again.
+
+- [#186](https://github.com/bombshell-dev/tty/pull/186) [`97749f8`](https://github.com/bombshell-dev/tty/commit/97749f8e5696e523f1e66704aceda448f12d9377) Thanks [@taras](https://github.com/taras)! - Adds an `href` option to `text()` that turns the text into a terminal hyperlink (OSC 8).
+  
+  The link covers exactly the text's glyph cells, including every line of wrapped text, and takes no width. Changing only `href` redraws those cells, and anything drawn over part of a link stops linking there. No link stays open after a render's output, and line mode closes links at the end of each row.
+  
+  A target must be printable ASCII, so percent-encode anything else. A target with any other character renders as plain text and reports an `INVALID_HREF` render error.
+  
+  ```ts
+  text("docs", { href: "https://example.com" });
+  ```
+
+- [#194](https://github.com/bombshell-dev/tty/pull/194) [`8ef1c8b`](https://github.com/bombshell-dev/tty/commit/8ef1c8b8a2c23f54a8be9e028544adb28a0758cb) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Border sides accept `"thin"`, a line thinner than a cell. A thin bottom side draws as an underline across the element's bottom row (with an optional `style`), a thin top side as an overline across its top row, and neither takes layout space. A thin left or right side takes one cell.
+
+- [#193](https://github.com/bombshell-dev/tty/pull/193) [`97bfda9`](https://github.com/bombshell-dev/tty/commit/97bfda91be0d5492668060e96996e7e7c8198bbe) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Add underline styles and underline colors to text. `text()` accepts `underline` (`"solid"`, `"double"`, `"dotted"`, `"dashed"`, or `"wavy"`) and `underlineColor`, which takes the same color values as `color`. Styles beyond solid and the underline color are emitted only when the terminal reports `styledUnderline`; otherwise every style renders as a plain underline.
+
+### Patch Changes
+
+- [#173](https://github.com/bombshell-dev/tty/pull/173) [`4c6712e`](https://github.com/bombshell-dev/tty/commit/4c6712e0582ff3463aa7e956ed455922e0aa7f03) Thanks [@taras](https://github.com/taras)! - Fix incorrect text widths and wrapping caused by cache collisions. The renderer now reuses a cached measurement only when the 128-bit xxHash fingerprint, text length, font ID, font size, and letter spacing all match.
+
+- [#192](https://github.com/bombshell-dev/tty/pull/192) [`778fc93`](https://github.com/bombshell-dev/tty/commit/778fc932a67a0b953db0f7c45d4625e8f43e175e) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes pointer events reporting Clay's internal `Clay__RootContainer` id. `pointerenter`, `pointerleave`, and `pointerclick` now carry only ids from `open()` directives.
+
 ## 0.13.0
 
 ### Minor Changes
