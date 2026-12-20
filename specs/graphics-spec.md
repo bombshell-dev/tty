@@ -72,8 +72,8 @@ interface Bitmap {
   height: number;
   /** Straight-alpha RGBA, 8 bits per channel, rows from top to bottom. */
   pixels: Uint8Array;
-  /** Set when `pixels` is already a zlib stream. */
-  compression?: "deflate";
+  /** Set when `pixels` holds those rows as a zlib stream, or a whole PNG file. */
+  encoding?: "deflate" | "png";
 }
 
 interface Asset {
@@ -98,8 +98,10 @@ and removes the old one.
 `removeAsset()` releases the copy. The next render deletes the terminal's image
 and its placements. Removing an asset twice has no effect.
 
-The Term stores the bytes as given. A caller that compresses them saves both
-memory and output. The renderer does not compress or decompress.
+The Term stores and uploads the bytes as given, and neither encodes nor decodes
+them. An encoded bitmap saves memory in the Term and output, but not memory in
+the terminal, which stores decoded pixels. A PNG's dimensions must match `width`
+and `height`.
 
 ### 5.1 Memory
 
@@ -238,8 +240,8 @@ Deletion comes last, so a replacement is on screen before what it replaces goes
 away. The final cursor state is the one renderer-spec §7.6 requires. With
 `syncOutput`, all of it is inside the synchronized update.
 
-- **Uploads** send the stored bytes in chunks of at most 4096 base64 characters,
-  with `o=z` for deflated data.
+- **Uploads** send the stored bytes in chunks of at most 4096 base64 characters:
+  `f=32` for rows, `f=32,o=z` for deflated rows and `f=100` for a PNG.
 - **Placements** are positioned by a cell and an offset within that cell (`X`,
   `Y`), and cropped with `x`, `y`, `w` and `h`. They set `C=1` and never set `c`
   or `r`.
@@ -268,7 +270,7 @@ _This section is normative._
 `addAsset()` throws a `RangeError`, and changes nothing, when:
 
 - `width` or `height` is not a positive integer
-- uncompressed `pixels` is not exactly `width * height * 4` bytes
+- `pixels` has no `encoding` and is not exactly `width * height * 4` bytes
 - the stored bytes would pass `assetBytes`
 
 A frame holds at most 1024 placements. A graphic whose pieces do not all fit is
