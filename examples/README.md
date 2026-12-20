@@ -29,6 +29,21 @@ support by hand with:
 TTY_POINTER_SHAPES=1 deno run examples/keyboard/index.ts
 ```
 
+## Nine-slice
+
+Draws pixel-precise borders with `graphic()`. Needs a terminal that supports the
+Kitty graphics protocol and reports its cell size, such as kitty or Ghostty.
+
+Path: `examples/nine-slice/index.ts`
+
+Run it with:
+
+```sh
+deno run -A examples/nine-slice/index.ts
+```
+
+Press `q` to quit.
+
 ## Cursor
 
 Path: `examples/cursor/index.ts`
