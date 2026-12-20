@@ -1161,6 +1161,45 @@ static int parse_csi_private(struct InputState *st) {
   return PARSE_NEED_MORE;
 }
 
+/* XTWINOPS size reports: CSI 4 ; height ; width t (text area pixels) and
+ * CSI 6 ; height ; width t (cell pixels). */
+static int parse_csi_window(struct InputState *st) {
+  int key = st->buf[2] == '4' ? CAP_TEXT_AREA_SIZE : CAP_CELL_SIZE;
+  int nums[2] = {0, 0};
+  int ni = 0;
+
+  if (st->len < 4)
+    return PARSE_NEED_MORE;
+  if (st->buf[3] != ';')
+    return PARSE_ERR;
+
+  for (int i = 4; i < st->len; i++) {
+    if (i - 4 > MAX_RESPONSE)
+      return PARSE_ERR;
+    char c = st->buf[i];
+    if (c >= '0' && c <= '9') {
+      if (nums[ni] <= MAX_CSI_PARAM)
+        nums[ni] = nums[ni] * 10 + (c - '0');
+    } else if (c == ';' && ni == 0) {
+      ni = 1;
+    } else if (c == 't' && ni == 1) {
+      int h = nums[0], w = nums[1];
+      if (w > 0 && h > 0 && w <= MAX_CSI_PARAM && h <= MAX_CSI_PARAM) {
+        struct InputEvent *ev = emit(st);
+        ev->type = EVENT_CAPABILITY;
+        ev->key = key;
+        ev->w = w;
+        ev->h = h;
+      }
+      shift(st, i + 1);
+      return PARSE_OK;
+    } else {
+      return PARSE_ERR;
+    }
+  }
+  return PARSE_NEED_MORE;
+}
+
 static int parse_response(struct InputState *st) {
   if (st->len < 2)
     return PARSE_NEED_MORE;
@@ -1172,6 +1211,8 @@ static int parse_response(struct InputState *st) {
   case '_':
     return parse_apc_response(st);
   case '[':
+    if (st->len > 2 && (st->buf[2] == '4' || st->buf[2] == '6'))
+      return parse_csi_window(st);
     return parse_csi_private(st);
   default:
     return PARSE_ERR;
@@ -1618,7 +1659,7 @@ int input_scan(struct InputState *st, const char *buf, int len, double now) {
         }
       }
 
-      /* try capability query responses (OSC/DCS/APC/CSI ?) */
+      /* try capability query responses (OSC/DCS/APC/CSI) */
       {
         int rv = parse_response(st);
         if (rv == PARSE_OK) {

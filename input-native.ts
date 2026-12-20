@@ -22,6 +22,8 @@ export const CAP_KITTY_GRAPHICS = 7;
 export const CAP_POINTER_SHAPE = 8;
 export const CAP_COLOR_SCHEME = 9;
 export const CAP_KITTY_KEYBOARD_FLAGS = 10;
+export const CAP_TEXT_AREA_SIZE = 11;
+export const CAP_CELL_SIZE = 12;
 
 /* CAP_COLOR_SCHEME ch values — must match COLOR_SCHEME_* in src/input.h */
 export const COLOR_SCHEME_DARK = 1;
