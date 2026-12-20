@@ -1,0 +1,36 @@
+Emit a render command between siblings without adding a layout child, so a
+graphic() paints in directive order and takes no space (graphics-spec 6).
+diff --git a/clay.h b/clay.h
+index 8e944ee..092b293 100644
+--- a/clay.h
++++ b/clay.h
+@@ -1224,6 +1224,9 @@ typedef struct Clay_LayoutElement {
+     // True if the element is currently in an exit transition, and is "synthetic"
+     // i.e. data was retained from previous frames
+     bool exiting;
++    // Passed as the userData of a CUSTOM command without customData, emitted before this element and after its last child
++    void *paintBefore;
++    void *paintAfter;
+ } Clay_LayoutElement;
+ 
+ CLAY__ARRAY_DEFINE(Clay_LayoutElement, Clay_LayoutElementArray)
+@@ -2860,6 +2863,9 @@ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bo
+                     dfsBuffer.length--;
+                     continue;
+                 }
++                if (generateRenderCommands && currentElement->paintAfter) {
++                    Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) { .userData = currentElement->paintAfter, .id = currentElement->id, .zIndex = root->zIndex, .commandType = CLAY_RENDER_COMMAND_TYPE_CUSTOM });
++                }
+                 Clay_LayoutElementHashMapItem *currentElementData = Clay__GetHashMapItem(currentElement->id);
+                 bool closeClipElement = currentElement->config.clip.horizontal || currentElement->config.clip.vertical;
+                 if (generateRenderCommands && (closeClipElement || !Clay__ElementIsOffscreen(&currentElementData->boundingBox))) {
+@@ -2955,6 +2961,9 @@ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bo
+ 
+             // This will only be run a single time for each element in downwards DFS order
+             context->treeNodeVisited.internalArray[dfsBuffer.length - 1] = true;
++            if (generateRenderCommands && currentElement->paintBefore) {
++                Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) { .userData = currentElement->paintBefore, .id = currentElement->id, .zIndex = root->zIndex, .commandType = CLAY_RENDER_COMMAND_TYPE_CUSTOM });
++            }
+             Clay_BoundingBox currentElementBoundingBox = { currentElementTreeNode->position.x, currentElementTreeNode->position.y, currentElement->dimensions.width, currentElement->dimensions.height };
+             Clay__ScrollContainerDataInternal *scrollContainerData = CLAY__NULL;
+             if (!currentElement->isTextElement) {

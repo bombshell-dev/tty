@@ -32,6 +32,12 @@ const OP_TEXT = 0x03;
 const OP_CLOSE_ELEMENT = 0x04;
 const OP_REPLAY = 0x05;
 const PACKED_LINKED_TEXT = 0x06;
+const OP_GRAPHIC = 0x07;
+
+/* Flags of a packed graphic — mirrors src/graphics.h. */
+const GRAPHIC_SLICE = 1;
+const GRAPHIC_FILL = 2;
+const GRAPHIC_REPEAT = 4;
 
 /* The underline bit of the text attribute byte (§12.2). */
 const ATTR_UNDERLINE = 0x08;
@@ -200,6 +206,12 @@ function encodeAt(
     bytes[at + i] = code;
   }
   return str.length;
+}
+
+function insets(value: number | Insets = 0): Insets {
+  return typeof value === "number"
+    ? { top: value, right: value, bottom: value, left: value }
+    : value;
 }
 
 export function pack(
@@ -410,6 +422,49 @@ export function pack(
         view.setUint32(o + 4, op.offset, true);
         view.setUint32(o + 8, op.length, true);
         o += 12;
+        break;
+      }
+
+      case OP_GRAPHIC: {
+        let { asset, slice } = op;
+        let source = op.source ??
+          { x: 0, y: 0, width: asset.width, height: asset.height };
+        let cut = insets(slice);
+        let outset = insets(op.outset);
+        let words = [
+          OP_GRAPHIC,
+          asset.id,
+          source.x,
+          source.y,
+          source.width,
+          source.height,
+          (slice === undefined ? 0 : GRAPHIC_SLICE) |
+          (op.fill ? GRAPHIC_FILL : 0) |
+          (op.repeat ?? slice !== undefined ? GRAPHIC_REPEAT : 0),
+          cut.top,
+          cut.right,
+          cut.bottom,
+          cut.left,
+          op.x ?? 0,
+          op.y ?? 0,
+          outset.top,
+          outset.right,
+          outset.bottom,
+          outset.left,
+          // Two words for the renderer (CLAYTERM_GRAPHIC_PARENT and _NEXT).
+          0,
+          0,
+        ];
+        if (o + words.length * 4 > end) {
+          throw new RangeError(
+            "transfer buffer capacity exceeded while packing a graphic. " +
+              "Render a smaller visible slice or reduce frame content.",
+          );
+        }
+        for (let word of words) {
+          view.setInt32(o, word, true);
+          o += 4;
+        }
         break;
       }
 
@@ -745,7 +800,45 @@ interface Replay {
   length: number;
 }
 
-export type Op = OpenElement | Text | CloseElement | Replay;
+/** A bitmap added to a Term with `addAsset()` (graphics-spec §5). */
+export interface Asset {
+  readonly id: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Lengths in device pixels, measured from each edge. */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/** What to draw in the containing element's box (graphics-spec §6). Lengths
+ * are in device pixels. */
+export interface GraphicProps {
+  asset: Asset;
+  /** The part of the asset to draw. Defaults to all of it. */
+  source?: { x: number; y: number; width: number; height: number };
+  /** Cut the source into nine pieces. */
+  slice?: number | Insets;
+  /** Draw the middle piece too. Only with `slice`. */
+  fill?: boolean;
+  /** Repeat to cover the box. Defaults to true with `slice`. */
+  repeat?: boolean;
+  /** Offset from the top left of the box. */
+  x?: number;
+  y?: number;
+  /** Grow the box past its edges. */
+  outset?: number | Insets;
+}
+
+export interface Graphic extends GraphicProps {
+  directive: typeof OP_GRAPHIC;
+}
+
+export type Op = OpenElement | Text | CloseElement | Graphic | Replay;
 
 /*
  * Compile-time color checking (§8.5). A string literal assigned to a color
@@ -844,6 +937,12 @@ export function text<
   props: P & NoInfer<CheckedColors<P>> = {} as P & NoInfer<CheckedColors<P>>,
 ): Text {
   return { directive: OP_TEXT, content, ...props };
+}
+
+/** Draw part of an asset in the element that contains this directive
+ * (graphics-spec §6). */
+export function graphic(props: GraphicProps): Graphic {
+  return { directive: OP_GRAPHIC, ...props };
 }
 
 export function close(): CloseElement {

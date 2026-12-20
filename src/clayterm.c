@@ -32,6 +32,8 @@
 #define CLAYTERM_ERR_COMBINING_MARKS_EXCEEDED 10
 #define CLAYTERM_ERR_TITLE_TOO_LONG 11
 #define CLAYTERM_ERR_INVALID_HREF 12
+#define CLAYTERM_ERR_GRAPHICS_CAPACITY 13
+#define CLAYTERM_ERR_GRAPHICS_ASSET 14
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -50,9 +52,10 @@ struct Clayterm {
   uint32_t theme_fg, theme_bg;
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
-  /* Address just past the host's transfer buffer, set by each reduce().
-   * Linear memory from here up is the renderer's, for output that outgrows
-   * the fixed output storage (see output_grow). */
+  Graphics graphics;
+  /* Address just past the assets, set by each reduce(). Linear memory from
+   * here up is the renderer's, for output that outgrows the fixed output
+   * storage (see output_grow). */
   uint32_t spill;
 };
 
@@ -103,7 +106,7 @@ static void cursor_hover(Clay_ElementId id, Clay_PointerData pointer,
 /* Buffer.grow for the frame output. The fixed output storage covers every
  * frame without hyperlinks; a link target has no size bound and one frame
  * can emit it many times, so a frame that needs more moves its bytes to the
- * spill region above the transfer buffer and grows linear memory there. The
+ * spill region above the assets and grows linear memory there. The
  * region ends at the top of memory, so growing it never moves it again.
  * Returns 0, leaving the buffer untouched, when memory cannot grow. */
 static int output_grow(Buffer *out, int needed) {
@@ -176,6 +179,7 @@ static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
     c->combining[i] = 0;
   c->link = link;
+  graphics_painted(&ct->graphics, x, y, !(bg & BG_KEEP));
   return 1;
 }
 
@@ -574,6 +578,7 @@ present_cups(struct Clayterm *ct, int row, bool check_links) {
   /* Body start: the no-op check below compares against this so the BSU
    * itself never counts as frame content. */
   int body = out->length;
+  graphics_write_uploads(&ct->graphics, out);
   const uint32_t *runlist = frame->runlist;
   const uint32_t *front_runlist = ct->frames.previous->runlist;
 
@@ -638,6 +643,7 @@ present_cups(struct Clayterm *ct, int row, bool check_links) {
   /* Leave no link open past the frame's cell bytes (renderer-spec 7.13). */
   if (check_links)
     emit_link(ct, 0);
+  graphics_write_placements(&ct->graphics, out);
 
   /* Show a declared caret once its cell is resolved. Otherwise, hide the
    * cursor if the renderer previously showed it. */
@@ -765,6 +771,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     if (paint->ul != 0 && (c = visible_cell(ct, x, y1 - 1)) != NULL) {
       c->fg |= ATTR_UNDERLINE;
       c->ul = paint->ul | UL_THIN | (c->ul & UL_OVERLINE);
+      graphics_painted(&ct->graphics, x, y1 - 1, false);
       /* Without styled underlines the terminal draws the line in the cell
        * foreground, so blank cells take its color, as on a thin top side. */
       uint32_t color = paint->ul & ~UL_STYLE_MASK;
@@ -774,6 +781,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     }
     if (paint->overline && (c = visible_cell(ct, x, y0)) != NULL) {
       c->ul |= UL_OVERLINE;
+      graphics_painted(&ct->graphics, x, y0, false);
       if (c->ch == ' ')
         c->fg = (c->fg & ATTR_MASK & ~ATTR_DEFAULT) | paint->overline_fg;
     }
@@ -906,8 +914,10 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
         uint32_t kept = kept_underline(ct, x, y0, ul);
         if (setcell(ct, x, y0, cp,
                     (kept & ~UL_OVERLINE) ? fg | ATTR_UNDERLINE : fg,
-                    ATTR_DEFAULT, link))
+                    ATTR_DEFAULT, link)) {
           cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul | kept;
+          graphics_painted(&ct->graphics, x + 1, y0, true);
+        }
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -924,8 +934,11 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
                   (kept & ~UL_OVERLINE) ? fg | ATTR_UNDERLINE : fg, bg, link)
               ? x
               : -1;
-      if (last_x >= 0)
+      if (last_x >= 0) {
         cell_at(ct, ct->frames.current->cells, x, y0)->ul = ul | kept;
+        if (cw > 1)
+          graphics_painted(&ct->graphics, x + 1, y0, !(bg & BG_KEEP));
+      }
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -1195,7 +1208,7 @@ int clayterm_size(int w, int h, int runlist_capacity) {
       persistent_size((uint32_t)runlist_capacity) +
       2 * ((cell_count * sizeof(Cell) + 7) & ~7LL) +
       ((cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD + 7) & ~7LL) +
-      clay_bytes;
+      graphics_paint_size(w, h) + clay_bytes;
   return size <= INT32_MAX ? (int)size : 0;
 }
 
@@ -1291,6 +1304,7 @@ struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity) {
   *ct = (struct Clayterm){0};
   ct->runlist_capacity = (uint32_t)runlist_capacity;
   ct->colors = 256; /* §7.1 baseline until the host pushes evidence */
+  graphics_init(&ct->graphics);
   char *base = (char *)ct + align8(sizeof(struct Clayterm));
   frame_context_init(&ct->frames, base, ct->runlist_capacity);
   clayterm_resize(ct, w, h);
@@ -1332,7 +1346,10 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
     frame_reset_caret(frame);
   }
 
-  char *clay_mem = base + cell_bytes * 2 + out_bytes;
+  char *paint = base + cell_bytes * 2 + out_bytes;
+  graphics_resize(&ct->graphics, w, h, paint);
+
+  char *clay_mem = paint + graphics_paint_size(w, h);
   int clay_bytes = align64((int)Clay_MinMemorySize());
   Clay_Arena arena =
       Clay_CreateArenaWithCapacityAndMemory(clay_bytes, clay_mem);
@@ -1352,6 +1369,32 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
 void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors) {
   ct->caps = caps;
   ct->colors = colors;
+  ct->graphics.supported = (caps & RENDER_CAP_KITTY_GRAPHICS) != 0;
+}
+
+void set_cell_size(struct Clayterm *ct, int w, int h) {
+  graphics_set_cell_size(&ct->graphics, w, h);
+}
+
+void set_asset_limit(struct Clayterm *ct, uint32_t bytes) {
+  ct->graphics.asset_limit = bytes;
+}
+
+int set_assets_base(struct Clayterm *ct, uint32_t base) {
+  return assets_rebase(&ct->graphics, align8(base));
+}
+
+int add_asset(struct Clayterm *ct, double width, double height,
+              uint32_t encoding, uint32_t length) {
+  return asset_add(&ct->graphics, width, height, encoding, length);
+}
+
+int asset_ptr(struct Clayterm *ct, uint32_t id) {
+  return (int)asset_data(&ct->graphics, id);
+}
+
+void remove_asset(struct Clayterm *ct, uint32_t id) {
+  asset_remove(&ct->graphics, id);
 }
 
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
@@ -1432,6 +1475,11 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
       break;
     }
     case CLAYTERM_OP_CLOSE_ELEMENT:
+      break;
+    case CLAYTERM_OP_GRAPHIC:
+      if (end - i < CLAYTERM_GRAPHIC_WORDS)
+        return CLAYTERM_REDUCE_INVALID;
+      i += CLAYTERM_GRAPHIC_WORDS;
       break;
     case CLAYTERM_OP_REPLAY: {
       if (end - i < 2)
@@ -1535,6 +1583,29 @@ static void record_close(struct Clayterm *ct, uint32_t end) {
   }
 }
 
+/* Graphics are no Clay elements, which would take part in layout. Each one
+ * waits on its containing element, in a list through the runlist that refers to
+ * its last entry, until the next child is declared. Clay then emits the list as
+ * one command before that child, or after the element's last child. */
+static void record_graphic(uint32_t *runlist, uint32_t graphic) {
+  Clay_LayoutElement *parent = Clay__GetOpenLayoutElement();
+  uint32_t last = (uint32_t)(uintptr_t)parent->paintAfter;
+  uint32_t *next = &runlist[graphic + CLAYTERM_GRAPHIC_NEXT];
+  *next = graphic;
+  if (last) {
+    *next = runlist[last + CLAYTERM_GRAPHIC_NEXT];
+    runlist[last + CLAYTERM_GRAPHIC_NEXT] = graphic;
+  }
+  runlist[graphic + CLAYTERM_GRAPHIC_PARENT] = parent->id;
+  parent->paintAfter = (void *)(uintptr_t)graphic;
+}
+
+static void paint_before(Clay_LayoutElement *child,
+                         Clay_LayoutElement *parent) {
+  child->paintBefore = parent->paintAfter;
+  parent->paintAfter = NULL;
+}
+
 static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
                                                        float deltaTime) {
   CaretState *caret = &ct->frames.current->caret;
@@ -1568,6 +1639,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       char *id_chars = (char *)&buf[i];
       i += id_words;
 
+      Clay_LayoutElement *container = Clay__GetOpenLayoutElement();
       Clay_ElementId eid = {0};
       int open_depth = ct->clay->openLayoutElementStack.length;
       if (id_len > 0) {
@@ -1744,6 +1816,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       if (!opened)
         break;
       Clay__ConfigureOpenElement(decl);
+      if (decl.floating.attachTo == CLAY_ATTACH_TO_NONE)
+        paint_before(Clay__GetOpenLayoutElement(), container);
 
       if (cursor < POINTER_SHAPE_COUNT && (ct->caps & RENDER_CAP_POINTER_SHAPE))
         Clay_OnHover(cursor_hover, (void *)(uintptr_t)cursor);
@@ -1848,9 +1922,19 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
        * is ATTR_DEFAULT for a terminal-themed resolved fg. */
       config.textColor.a = (float)((attrs & 0x7f) | (fg.symbolic ? 0x80 : 0));
 
+      int elements = ct->clay->layoutElements.length;
       Clay__OpenTextElement(text, config);
+      if (ct->clay->layoutElements.length > elements)
+        paint_before(&ct->clay->layoutElements.internalArray[elements],
+                     Clay__GetOpenLayoutElement());
       break;
     }
+
+    case CLAYTERM_OP_GRAPHIC:
+      if (ct->graphics.active)
+        record_graphic(buf, i);
+      i += CLAYTERM_GRAPHIC_WORDS;
+      break;
 
     case CLAYTERM_OP_CLOSE_ELEMENT:
       Clay__CloseElement();
@@ -1901,6 +1985,47 @@ static void commit_current_frame(struct Clayterm *ct, float px, float py,
   }
 }
 
+/* A fractional cell coordinate as the nearest device pixel (graphics-spec 3),
+ * within a range that leaves room to add graphic offsets. */
+static int pixel_edge(float cells, int cell_size) {
+  const float limit = 1 << 24;
+  float px = __builtin_floorf(cells * (float)cell_size + 0.5f);
+  return (int)(px < -limit ? -limit : px > limit ? limit : px);
+}
+
+static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box) {
+  int cw = ct->graphics.cell_w;
+  int ch = ct->graphics.cell_h;
+  int x = pixel_edge(box.x, cw);
+  int y = pixel_edge(box.y, ch);
+  return (PixelRect){x, y, pixel_edge(box.x + box.width, cw) - x,
+                     pixel_edge(box.y + box.height, ch) - y};
+}
+
+static void render_graphics(struct Clayterm *ct, uint32_t last) {
+  Frame *frame = ct->frames.current;
+  uint32_t i = last;
+  do {
+    i = frame->runlist[i + CLAYTERM_GRAPHIC_NEXT];
+    const uint32_t *w = &frame->runlist[i];
+    PixelRect box = pixel_box(
+        ct, Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT])->boundingBox);
+    const int32_t *v = (const int32_t *)w;
+    Graphic graphic = {
+        .asset = w[0],
+        .source = {v[1], v[2], v[3], v[4]},
+        .flags = w[5],
+        .slice = {v[6], v[7], v[8], v[9]},
+        .target = {box.x + v[10] - v[15], box.y + v[11] - v[12],
+                   box.w + v[13] + v[15], box.h + v[12] + v[14]},
+    };
+    PixelRect clip = frame->clip.enabled
+                         ? frame->clip.active.px
+                         : (PixelRect){0, 0, INT32_MAX, INT32_MAX};
+    graphics_draw(&ct->graphics, &graphic, clip, frame->cells);
+  } while (i != last);
+}
+
 static void draw_current_frame(struct Clayterm *ct,
                                Clay_RenderCommandArray cmds) {
   Frame *frame = ct->frames.current;
@@ -1926,6 +2051,10 @@ static void draw_current_frame(struct Clayterm *ct,
       render_rect(ct, x0, y0, x1, y1, cmd);
       break;
     case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
+      if (cmd->renderData.custom.customData == NULL) {
+        render_graphics(ct, (uint32_t)(uintptr_t)cmd->userData);
+        break;
+      }
       /* Only thin border lines set custom data. With a background, the
        * rectangle that follows paints them over its own fill instead. */
       if (cmd->renderData.custom.backgroundColor.a <= 0)
@@ -1943,6 +2072,15 @@ static void draw_current_frame(struct Clayterm *ct,
       Clay_ClipRenderData axes = cmd->renderData.clip;
       int nx0 = axes.horizontal ? x0 : 0, nx1 = axes.horizontal ? x1 : ct->w;
       int ny0 = axes.vertical ? y0 : 0, ny1 = axes.vertical ? y1 : ct->h;
+      PixelRect px = pixel_box(ct, box);
+      if (!axes.horizontal) {
+        px.x = -(1 << 28);
+        px.w = 1 << 29;
+      }
+      if (!axes.vertical) {
+        px.y = -(1 << 28);
+        px.h = 1 << 29;
+      }
       if (frame->clip.depth > 0) {
         ClipRect top = frame->clip.stack[frame->clip.depth - 1];
         if (top.x > nx0)
@@ -1953,6 +2091,7 @@ static void draw_current_frame(struct Clayterm *ct,
           nx1 = top.x + top.w;
         if (top.y + top.h < ny1)
           ny1 = top.y + top.h;
+        px = intersect(px, top.px);
       }
       int nw = nx1 - nx0;
       int nh = ny1 - ny0;
@@ -1961,7 +2100,7 @@ static void draw_current_frame(struct Clayterm *ct,
       if (nh < 0)
         nh = 0;
       if (frame->clip.depth < FRAME_CLIP_STACK_MAX) {
-        ClipRect r = {nx0, ny0, nw, nh};
+        ClipRect r = {nx0, ny0, nw, nh, px};
         frame->clip.stack[frame->clip.depth++] = r;
         frame->clip.enabled = true;
         frame->clip.active = r;
@@ -2032,6 +2171,29 @@ static void write_title(struct Clayterm *ct, Buffer *out) {
   }
 }
 
+static void report_graphics_error(struct Clayterm *ct, int type,
+                                  Clay_String message) {
+  Frame *frame = ct->frames.current;
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
+    return;
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)type, .errorText = message, .userData = ct};
+}
+
+/* graphics-spec 9 */
+static void report_graphics_errors(struct Clayterm *ct) {
+  if (ct->graphics.capacity_exceeded)
+    report_graphics_error(
+        ct, CLAYTERM_ERR_GRAPHICS_CAPACITY,
+        CLAY_STRING("frame exceeds the limit of " CLAYTERM_STR(
+            GRAPHICS_MAX_PLACEMENTS) " placements or 128 MiB of images; a "
+                                     "graphic was not drawn"));
+  if (ct->graphics.asset_missing)
+    report_graphics_error(
+        ct, CLAYTERM_ERR_GRAPHICS_ASSET,
+        CLAY_STRING("a graphic uses an asset that was removed"));
+}
+
 static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   Frame *frame = ct->frames.current;
   Buffer *out = &frame->context->output;
@@ -2041,6 +2203,10 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   frame->color_tier = resolve_tier(ct);
   if (frame->color_tier != ct->frames.previous->color_tier)
     cells_fill(ct->frames.previous->cells, ct->w, ct->h, 0, 0, 0);
+
+  if (mode != 1)
+    graphics_plan(&ct->graphics, frame->cells, row,
+                  ct->theme_bg ? ct->theme_bg & COLOR_MASK : UINT32_MAX);
 
   if (mode == 1) {
     present_lines(ct);
@@ -2060,16 +2226,19 @@ static void write_current_frame(struct Clayterm *ct, int mode, int row) {
   }
 
   write_title(ct, out);
+  report_graphics_errors(ct);
 }
 
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer) {
-  ct->spill = align8((uint32_t)(uintptr_t)buf + ct->runlist_capacity);
+  ct->spill = (uint32_t)(uintptr_t)ct->graphics.assets_end;
 
   // set up the current frame's runlist
   int status = prepare_current_frame(ct, buf, len);
   if (status != CLAYTERM_REDUCE_OK)
     return status;
+
+  graphics_begin(&ct->graphics, mode != 1);
 
   // run directives to receive render commands
   Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
@@ -2092,6 +2261,9 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
     ct->frames.previous->layout_valid = false;
     return CLAYTERM_REDUCE_MEMORY;
   }
+
+  if (mode != 1)
+    graphics_commit(&ct->graphics);
 
   // render complete, current becomes previous
   frame_context_swap_frames(&ct->frames);

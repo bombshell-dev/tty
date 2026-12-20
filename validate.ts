@@ -1,7 +1,7 @@
 import { FormatRegistry, Type } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { resolveColor } from "./color.ts";
-import type { Op } from "./ops.ts";
+import type { Graphic, Op } from "./ops.ts";
 import { POINTER_SHAPES } from "./pointer-shape.ts";
 import type { RenderInfo, RenderOptions, RenderResult, Term } from "./term.ts";
 
@@ -242,7 +242,37 @@ const Replay = Type.Object({
   length: Type.Integer({ minimum: 4, maximum: 0xFFFFFFFF, multipleOf: 4 }),
 });
 
-const Ops = Type.Array(Type.Union([OpenElement, TextOp, CloseElement, Replay]));
+/* Lengths in device pixels, packed as 32-bit integers. */
+const pixels = Type.Integer({ minimum: -0x80000000, maximum: 0x7FFFFFFF });
+const extent = Type.Integer({ minimum: 0, maximum: 0x7FFFFFFF });
+const size = Type.Integer({ minimum: 1, maximum: 0x7FFFFFFF });
+
+const Insets = Type.Union([
+  extent,
+  Type.Object({ top: extent, right: extent, bottom: extent, left: extent }),
+]);
+
+const GraphicOp = Type.Object({
+  directive: Type.Literal(0x07),
+  asset: Type.Object({
+    id: Type.Integer({ minimum: 1 }),
+    width: size,
+    height: size,
+  }),
+  source: Type.Optional(
+    Type.Object({ x: extent, y: extent, width: size, height: size }),
+  ),
+  slice: Type.Optional(Insets),
+  fill: Type.Optional(Type.Boolean()),
+  repeat: Type.Optional(Type.Boolean()),
+  x: Type.Optional(pixels),
+  y: Type.Optional(pixels),
+  outset: Type.Optional(Insets),
+});
+
+const Ops = Type.Array(
+  Type.Union([OpenElement, TextOp, CloseElement, GraphicOp, Replay]),
+);
 
 /* ── Compiled validator ───────────────────────────────────────────── */
 
@@ -261,8 +291,22 @@ function hasBalancedElements(ops: Op[]): boolean {
   return depth === 0;
 }
 
+/* Whether a graphic's source and slice stay inside its asset. */
+function fitsAsset({ asset, source, slice = 0 }: Graphic): boolean {
+  let { x, y, width, height } = source ?? { x: 0, y: 0, ...asset };
+  let { top, right, bottom, left } = typeof slice === "number"
+    ? { top: slice, right: slice, bottom: slice, left: slice }
+    : slice;
+  return x + width <= asset.width && y + height <= asset.height &&
+    left + right <= width && top + bottom <= height;
+}
+
+function graphicsFit(ops: Op[]): boolean {
+  return ops.every((op) => op.directive !== 0x07 || fitsAsset(op));
+}
+
 export function validate(ops: unknown): ops is Op[] {
-  return compiled.Check(ops) && hasBalancedElements(ops);
+  return compiled.Check(ops) && hasBalancedElements(ops) && graphicsFit(ops);
 }
 
 export function assert(ops: unknown): asserts ops is Op[] {
@@ -276,6 +320,11 @@ export function assert(ops: unknown): asserts ops is Op[] {
   }
   if (!hasBalancedElements(ops)) {
     throw new TypeError("Invalid ops: unbalanced open()/close() directives.");
+  }
+  if (!graphicsFit(ops)) {
+    throw new TypeError(
+      "Invalid ops: a graphic's source or slice reaches outside its asset.",
+    );
   }
 }
 
@@ -331,6 +380,12 @@ export function validated(term: Term): Term {
     },
     update(events) {
       term.update(events);
+    },
+    addAsset(bitmap) {
+      return term.addAsset(bitmap);
+    },
+    removeAsset(asset) {
+      term.removeAsset(asset);
     },
   };
 }

@@ -9,6 +9,7 @@
 #include "utf8.c"
 #include "wcwidth.c"
 #include "frame.c"
+#include "graphics.c"
 #include "clayterm.c"
 #include "transitions.c"
 #include "trie.c"

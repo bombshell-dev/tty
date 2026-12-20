@@ -1,5 +1,6 @@
-import { type Op, pack } from "./ops.ts";
+import { type Asset, type Op, pack } from "./ops.ts";
 import {
+  type AssetEncoding,
   type BoundingBox,
   createTermNative,
   POINTER_ABSENT,
@@ -20,6 +21,23 @@ export interface TermOptions {
    * baseline.
    */
   terminfo?: TerminalInfo;
+  /**
+   * Most bytes of assets the Term stores at once (graphics-spec §5.1).
+   * Defaults to 32 MiB.
+   */
+  assetBytes?: number;
+}
+
+const DEFAULT_ASSET_BYTES = 32 * 1024 * 1024;
+
+/** Pixels for `Term.addAsset()` (graphics-spec §5). */
+export interface Bitmap {
+  width: number;
+  height: number;
+  /** Straight-alpha RGBA, 8 bits per channel, rows from top to bottom. */
+  pixels: Uint8Array;
+  /** Set when `pixels` holds those rows as a zlib stream, or a whole PNG file. */
+  encoding?: Exclude<AssetEncoding, "rgba">;
 }
 
 /**
@@ -161,6 +179,8 @@ const ERROR_TYPES = [
   "COMBINING_MARKS_EXCEEDED",
   "TITLE_TOO_LONG",
   "INVALID_HREF",
+  "GRAPHICS_CAPACITY",
+  "GRAPHICS_ASSET",
 ] as const;
 
 export interface ClayError {
@@ -201,12 +221,21 @@ export interface Term {
    */
   update(events: readonly InputEvent[]): void;
 
+  /**
+   * Store a bitmap to draw with `graphic()` (graphics-spec §5). The next render
+   * that draws it uploads it. Output of earlier renders is no longer valid.
+   */
+  addAsset(bitmap: Bitmap): Asset;
+
+  /** Release an asset. The next render deletes it from the terminal. */
+  removeAsset(asset: Asset): void;
+
   /** Frozen snapshot of the current merged capability state. */
   readonly capabilities: RuntimeCapabilities;
 }
 
 export async function createTerm(options: TermOptions): Promise<Term> {
-  let { width, height, terminfo } = options;
+  let { width, height, terminfo, assetBytes = DEFAULT_ASSET_BYTES } = options;
 
   let currentCaps: RuntimeCapabilities = runtimeFromStatic(
     terminfo?.capabilities ?? {
@@ -228,7 +257,9 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     colors: currentCaps.colors,
     trueColor: currentCaps.trueColor,
     styledUnderline: currentCaps.styledUnderline,
-  });
+    kittyGraphics: currentCaps.kittyGraphics,
+    cellSize: currentCaps.cellSize,
+  }, assetBytes);
   let { memory } = native;
 
   let prev = new Set<string>();
@@ -353,6 +384,26 @@ export async function createTerm(options: TermOptions): Promise<Term> {
       return { output, events, info, errors, animating };
     },
 
+    addAsset({ width, height, pixels, encoding }: Bitmap): Asset {
+      for (let size of [width, height]) {
+        if (!Number.isInteger(size) || size <= 0) {
+          throw new RangeError(`invalid asset size ${width}x${height}`);
+        }
+      }
+      if (encoding === undefined && pixels.length !== width * height * 4) {
+        throw new RangeError(
+          `a ${width}x${height} asset takes ${width * height * 4} bytes, ` +
+            `not ${pixels.length}`,
+        );
+      }
+      let id = native.addAsset(width, height, encoding ?? "rgba", pixels);
+      return Object.freeze({ id, width, height });
+    },
+
+    removeAsset(asset: Asset): void {
+      native.removeAsset(asset.id);
+    },
+
     update(events: readonly InputEvent[]): void {
       for (let c of events) {
         let next = applyUpdate(currentCaps, c, { width, height });
@@ -384,7 +435,9 @@ export async function createTerm(options: TermOptions): Promise<Term> {
           next.pointerShape !== currentCaps.pointerShape ||
           next.colors !== currentCaps.colors ||
           next.trueColor !== currentCaps.trueColor ||
-          next.styledUnderline !== currentCaps.styledUnderline
+          next.styledUnderline !== currentCaps.styledUnderline ||
+          next.kittyGraphics !== currentCaps.kittyGraphics ||
+          next.cellSize !== currentCaps.cellSize
         ) {
           native.setCapabilities({
             syncOutput: next.syncOutput,
@@ -392,6 +445,8 @@ export async function createTerm(options: TermOptions): Promise<Term> {
             colors: next.colors,
             trueColor: next.trueColor,
             styledUnderline: next.styledUnderline,
+            kittyGraphics: next.kittyGraphics,
+            cellSize: next.cellSize,
           });
         }
         if (
