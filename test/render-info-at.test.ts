@@ -291,6 +291,19 @@ after1`.slice(1));
     }
   });
 
+  it("excludes the part of a clipped floating element outside an outer clip", () => {
+    let { info } = term.render(nestedClips([
+      open("menu", {
+        layout: { width: fixed(10), height: fixed(9) },
+        floating: { attachTo: "parent", clipTo: "attached-parent" },
+      }),
+      close(),
+    ]));
+    expect(info.at(1, 2)).toEqual(["menu"]);
+    expect(info.at(1, 3)).toEqual(["root"]);
+    expect(info.at(1, 7)).toEqual(["root"]);
+  });
+
   it("puts higher floating layers first", () => {
     let { info } = term.render(layout([
       ...overlay("high", { zIndex: 2, pointerCaptureMode: "passthrough" }, [

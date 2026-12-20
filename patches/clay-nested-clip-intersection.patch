@@ -1,0 +1,98 @@
+Draw a floating element inside every clip region above the element it is
+attached to, not just the nearest (renderer-spec 7.5), and keep that bound when
+the nearest clip is off screen. The hit test reads the same box, so the pointer
+is over exactly the cells that are drawn. Applies on top of
+clay-nested-clip-hit-test.patch.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -1872,6 +1872,29 @@
+     return &Clay_LayoutElementHashMapItem_DEFAULT;
+ }
+ 
++// Intersect a clip element's bounding box with those of every clip element above it.
++// The chain leads to ever earlier elements. Counting them keeps the walk finite even if it does not.
++Clay_BoundingBox Clay__GetEffectiveClipBox(uint32_t clipElementId) {
++    Clay_Context* context = Clay_GetCurrentContext();
++    Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
++    Clay_BoundingBox box = clipItem->boundingBox;
++    for (int32_t i = 0; i < context->layoutElements.length && clipItem->generation > context->generation; ++i) {
++        clipElementId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(clipItem->layoutElement - context->layoutElements.internalArray));
++        if (clipElementId == 0) {
++            break;
++        }
++        clipItem = Clay__GetHashMapItem(clipElementId);
++        Clay_BoundingBox outer = clipItem->boundingBox;
++        float right = CLAY__MIN(box.x + box.width, outer.x + outer.width);
++        float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
++        box.x = CLAY__MAX(box.x, outer.x);
++        box.y = CLAY__MAX(box.y, outer.y);
++        box.width = CLAY__MAX(right - box.x, 0);
++        box.height = CLAY__MAX(bottom - box.y, 0);
++    }
++    return box;
++}
++
+ void Clay__UpdateAspectRatioBox(Clay_LayoutElement *layoutElement) {
+     if (layoutElement->config.aspectRatio.aspectRatio != 0) {
+         if (layoutElement->dimensions.width == 0 && layoutElement->dimensions.height != 0) {
+@@ -2798,7 +2821,7 @@
+         }
+         if (root->clipElementId) {
+             Clay_LayoutElementHashMapItem *clipHashMapItem = Clay__GetHashMapItem(root->clipElementId);
+-            if (clipHashMapItem && !Clay__ElementIsOffscreen(&clipHashMapItem->boundingBox)) {
++            if (clipHashMapItem) {
+                 // Floating elements that are attached to scrolling contents won't be correctly positioned if external scroll handling is enabled, fix here
+                 if (context->externalScrollHandlingEnabled) {
+                     if (clipHashMapItem->layoutElement->config.clip.horizontal) {
+@@ -2810,7 +2833,7 @@
+                 }
+                 if (generateRenderCommands) {
+                     Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
+-                        .boundingBox = clipHashMapItem->boundingBox,
++                        .boundingBox = Clay__GetEffectiveClipBox(root->clipElementId),
+                         .userData = 0,
+                         .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 10).id, // TODO need a better strategy for managing derived ids
+                         .zIndex = root->zIndex,
+@@ -3203,7 +3226,7 @@
+ 
+         if (root->clipElementId) {
+             Clay_LayoutElementHashMapItem *clipHashMapItem = Clay__GetHashMapItem(root->clipElementId);
+-            if (clipHashMapItem && !Clay__ElementIsOffscreen(&clipHashMapItem->boundingBox)) {
++            if (clipHashMapItem) {
+                 Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) { .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 11).id, .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END });
+             }
+         }
+@@ -4094,22 +4117,6 @@
+     Clay_GetCurrentContext()->layoutDimensions = dimensions;
+ }
+ 
+-// Test the point against every clip region above an element, up to the one its tree root is drawn inside.
+-bool Clay__PointIsInsideClips(Clay_Vector2 point, uint32_t clipElementId, uint32_t rootClipElementId) {
+-    Clay_Context* context = Clay_GetCurrentContext();
+-    while (clipElementId != 0) {
+-        Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
+-        if (!Clay__PointIsInsideRect(point, clipItem->boundingBox)) {
+-            return false;
+-        }
+-        if (clipElementId == rootClipElementId || clipItem->generation <= context->generation) {
+-            break;
+-        }
+-        clipElementId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(clipItem->layoutElement - context->layoutElements.internalArray));
+-    }
+-    return true;
+-}
+-
+ CLAY_WASM_EXPORT("Clay_SetPointerState")
+ void Clay_SetPointerState(Clay_Vector2 position, bool isPointerDown) {
+     Clay_Context* context = Clay_GetCurrentContext();
+@@ -4157,7 +4164,7 @@
+                 Clay_BoundingBox elementBox = mapItem->boundingBox;
+                 elementBox.x -= root->pointerOffset.x;
+                 elementBox.y -= root->pointerOffset.y;
+-                if ((Clay__PointIsInsideRect(position, elementBox)) && (context->externalScrollHandlingEnabled || Clay__PointIsInsideClips(position, (uint32_t)clipElementId, root->clipElementId))) {
++                if ((Clay__PointIsInsideRect(position, elementBox)) && (context->externalScrollHandlingEnabled || clipElementId == 0 || Clay__PointIsInsideRect(position, Clay__GetEffectiveClipBox((uint32_t)clipElementId)))) {
+                     if (!skipTree) {
+                         if (mapItem->onHoverFunction) {
+                             mapItem->onHoverFunction(mapItem->elementId, context->pointerInfo, mapItem->hoverFunctionUserData);
