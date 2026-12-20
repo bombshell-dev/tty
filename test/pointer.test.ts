@@ -171,6 +171,30 @@ describe("pointer events", () => {
     expect(enters(1)).toEqual(["outer", "shown"]);
   });
 
+  it("does not enter an element hidden by an outer clip", () => {
+    let frame = [
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3) },
+        clip: { vertical: true },
+      }),
+      open("inner", {
+        layout: { width: fixed(10), height: fixed(8) },
+        clip: { horizontal: true },
+      }),
+      box("tall", 10, 8),
+      close(),
+      close(),
+      close(),
+      close(),
+    ];
+    let enters = (y: number) =>
+      term.render(frame, { pointer: { x: 1, y, down: false } }).events
+        .filter((e) => e.type === "pointerenter").map((e) => e.id);
+    expect(enters(5)).toEqual(["root"]);
+    expect(enters(1)).toContain("tall");
+  });
+
   it("reports only elements from the directives", () => {
     let enter = term.render(layout(), {
       pointer: { x: 5, y: 5, down: true },
