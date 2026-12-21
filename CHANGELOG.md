@@ -1,5 +1,22 @@
 # @bomb.sh/tty
 
+## 0.14.1
+
+### Patch Changes
+
+- [#203](https://github.com/bombshell-dev/tty/pull/203) [`089e173`](https://github.com/bombshell-dev/tty/commit/089e1735d5664fe6e6cde0f3617fff95b0fd94a3) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes `render()` throwing `unreachable` when a frame has too many elements. The frame renders blank and reports `ELEMENTS_CAPACITY_EXCEEDED` in `errors`, as it did before 0.14.0.
+
+- [#206](https://github.com/bombshell-dev/tty/pull/206) [`d94e51f`](https://github.com/bombshell-dev/tty/commit/d94e51f0d6e66e2b36d474b1ad0b00f610228a06) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes elements after a `floating` element with `clip` being clipped to the wrong region. Pointer events, pointer shapes, and `info.at(x, y)` now match what is drawn, and a later floating element with `clipTo: "attached-parent"` is no longer hidden.
+
+- [#207](https://github.com/bombshell-dev/tty/pull/207) [`2cdb3af`](https://github.com/bombshell-dev/tty/commit/2cdb3af71d792e0159e8cf4cdbba66a42628bc1d) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes floating elements with `clipTo: "attached-parent"` drawing outside an
+  outer clip. A menu inside nested clips, such as a list in a scroll container, is
+  now bounded by all of them, including when the nearest clip is scrolled off
+  screen. Pointer events and `info.at(x, y)` match what is drawn.
+
+- [#204](https://github.com/bombshell-dev/tty/pull/204) [`396777d`](https://github.com/bombshell-dev/tty/commit/396777d1a851c1d31e5d8a751c610fa314f02265) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes pointer events, pointer shapes, and `info.at(x, y)` finding elements that an outer clip hides. With nested clips, such as a list inside a scroll container, rows scrolled out of view no longer receive the pointer.
+
+- [#210](https://github.com/bombshell-dev/tty/pull/210) [`6af6b99`](https://github.com/bombshell-dev/tty/commit/6af6b994fe9f6ca00b002f2387ccea89aef849f5) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes hit testing going dead until the next resize: pointer events, pointer shapes and `info.at()` found no elements once enough distinct element ids had been rendered (about a hundred frames of fresh ids on a small grid), or in the frame after one that exceeded the element capacity. Ids that the previous frame didn't declare are now forgotten.
+
 ## 0.14.0
 
 ### Minor Changes
