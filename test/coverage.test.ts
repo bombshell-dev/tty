@@ -62,6 +62,71 @@ describe("cell coverage", () => {
     );
   });
 
+  for (let axis of ["vertical", "horizontal"]) {
+    it(`keeps a ${axis} gap between edges in the same cell`, async () => {
+      let vertical = axis === "vertical";
+      let width = vertical ? 1 : 3, height = vertical ? 3 : 1;
+      let term = await createTerm({ width, height });
+
+      // Each box fills an end cell and extends into the middle one.
+      function box(id: string, start: number, size: number, bg: string): Op[] {
+        return [
+          open(id, {
+            layout: {
+              width: fixed(vertical ? 1 : size),
+              height: fixed(vertical ? size : 1),
+            },
+            floating: {
+              x: vertical ? 0 : start,
+              y: vertical ? start : 0,
+              attachTo: "parent",
+            },
+            bg,
+          }),
+          close(),
+        ];
+      }
+      function pair(a: number, b: number, reverse = false, bg = "#121216") {
+        let first = box("red", 0, 1 + a, "#ff0000");
+        let second = box("blue", 2 - b, 1 + b, "#0000ff");
+        return term.render([
+          open("root", {
+            layout: { width: grow(), height: grow() },
+            bg,
+          }),
+          ...(reverse ? second : first),
+          ...(reverse ? first : second),
+          close(),
+        ]).output;
+      }
+
+      // Adding the smaller edge must leave the glyph and its paper unchanged.
+      let grid = print(decode(pair(0.25, 0)), width, height);
+      expect(trim(grid)).toEqual(vertical ? "\n▆\n" : " ▎");
+      for (let reverse of [false, true]) {
+        expect(pair(0.25, 0.25, reverse)).toHaveLength(0);
+      }
+      pair(0, 0.5);
+      for (let reverse of [false, true]) {
+        expect(pair(0.25, 0.5, reverse)).toHaveLength(0);
+      }
+
+      // On the default paper, a 6/8 upper or right block would round to full.
+      let sparse = vertical
+        ? pair(0.75, 0.125, false, "Canvas")
+        : pair(0.125, 0.75, false, "Canvas");
+      expect(trim(print(decode(sparse), width, height))).toEqual(
+        vertical ? "\n▀\n" : " ▐",
+      );
+
+      // Touching and overlapping edges still paint in order.
+      for (let b of [0.5, 0.75]) {
+        pair(0.5, b);
+        expect(pair(0.5, b, true).length).toBeGreaterThan(0);
+      }
+    });
+  }
+
   it("puts the pointer over the row drawn in each cell", async () => {
     let rows = LABELS.map((_, i) => `row${i}`);
     for (let step = 0; step <= 40; step++) {

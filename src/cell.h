@@ -24,6 +24,11 @@ typedef struct {
    * for a thin top border line (renderer-spec 7.15). 0 when the cell has
    * neither. */
   uint32_t ul;
+  /* Fractional edge still exposed in this paint pass. Only the resulting
+   * glyph and colors participate in the frame diff. */
+  int8_t edge_side; /* 0 after any other cell write */
+  uint8_t eighths;
+  uint8_t paper_fg; /* the glyph foreground holds the underlying paper */
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */
