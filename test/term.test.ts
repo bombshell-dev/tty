@@ -682,6 +682,51 @@ describe("term", () => {
     });
   });
 
+  describe("element capacity", () => {
+    let rows = (count: number) => {
+      let ops: Op[] = [
+        open("root", {
+          layout: { width: grow(), height: grow(), direction: "ttb" },
+        }),
+      ];
+      for (let i = 0; i < count; i++) {
+        ops.push(
+          open(`row-${i}`, { layout: { width: grow(), height: fixed(1) } }),
+          text(`row ${i}`),
+          close(),
+        );
+      }
+      ops.push(close());
+      return ops;
+    };
+
+    // 400 columns is wide enough for Clay's own error text to be on screen.
+    for (let width of [40, 400]) {
+      it(`reports an overflowing frame and leaves it blank at ${width} columns`, async () => {
+        let local = await createTerm({ width, height: 3 });
+        let before = local.render(rows(2));
+        let ansi = decode(before.output);
+        expect(trim(print(ansi, width, 3))).toEqual("row 0\nrow 1\n");
+
+        let overflow = local.render(rows(10_000), {
+          pointer: { x: 0, y: 0, down: false },
+        });
+        ansi += decode(overflow.output);
+        expect(trim(print(ansi, width, 3))).toEqual("\n\n");
+        expect(overflow.errors.map((e) => e.type)).toContain(
+          "ELEMENTS_CAPACITY_EXCEEDED",
+        );
+        expect(overflow.info.at(0, 0)).toEqual([]);
+        expect(overflow.info.get("row-0")).toBeUndefined();
+
+        let after = local.render(rows(2));
+        ansi += decode(after.output);
+        expect(trim(print(ansi, width, 3))).toEqual("row 0\nrow 1\n");
+        expect(after.errors).toEqual([]);
+      });
+    }
+  });
+
   describe("grapheme clusters", () => {
     let border = {
       color: rgba(255, 255, 255),
