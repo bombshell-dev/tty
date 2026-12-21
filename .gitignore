@@ -3,3 +3,4 @@
 /wasm.ts
 /build/
 /node_modules/
+/test/terminal/node_modules/

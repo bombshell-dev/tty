@@ -216,6 +216,51 @@ After `make` succeeds, run the test suite:
 deno task test
 ```
 
+The renderer acceptance tests run separately in a headless Ghostwright terminal.
+After `make`, install the pinned test dependencies with Node 24 and run the
+suite from the repository root:
+
+```sh
+deno install --frozen
+npm ci --prefix test/terminal --ignore-scripts
+deno task test:terminal
+```
+
+These tests feed the renderer's output to the same headless terminal across
+draws. The private package in `test/terminal` pins a Ghostwright GitHub release.
+The regular test suite and published package run without it.
+
+Use `await using t = await fixture(test)` in an ordinary `it` callback. Keep the
+draws and assertions together so the replay ends at the failing assertion.
+
+```ts
+await t.capture(async ({ draw }) => {
+  await draw(scene(left, right));
+  expect(t.between("left", "right")).toHaveTextStyle("▎", {
+    foreground: RED,
+    background: PAPER,
+  });
+});
+```
+
+`t.element(id)` uses TTY's measured bounds to find the element on the
+Ghostwright screen. `t.between(a, b)` finds the cell midway between facing
+edges. Both return snapshots you can compare with the next draw. Each draw gets
+a frame even when TTY emits no bytes. For motion, use Ghostwright's `animate`
+with `t.render(ops, nextDeltaMs / 1000)`. TTY advances its clock after painting.
+
+`deno task test:terminal` keeps failed captures under
+`build/terminal/<case>/last-failure/`. Use `deno task test:terminal --record` to
+also save passing captures under `latest/`. Reruns replace the latest capture
+and preserve the last failure. Running the test file directly skips artifact
+export.
+
+Open `replay.html` in the printed directory or download the `terminal-failures`
+artifact from Verify. The offline viewer shows the failed assertion. Step with
+the arrow keys, hover a cell for its colors, or play motion at the simulated
+speed. The portable viewer uses browser fonts. Native Ghostty can render the
+same `recording.json` separately.
+
 Before opening a PR, it is also a good idea to run the same checks CI runs:
 
 ```sh

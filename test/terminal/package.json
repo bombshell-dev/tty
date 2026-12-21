@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "devDependencies": {
+    "ghostwright": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-43614505182a696a3778c583ce20c237f6b4a5d4/ghostwright.tgz"
+  }
+}
