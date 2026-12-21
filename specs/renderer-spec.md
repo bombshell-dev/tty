@@ -326,6 +326,10 @@ Clip regions stack. When clip elements nest:
 - A `clip` element whose declared region is fully outside its ancestor's
   effective region produces an empty effective region; descendants of that
   element MUST NOT contribute any cells to the output.
+- A floating element with `clipTo: "attached-parent"` MUST be bounded by every
+  clip region around the element it is attached to, on or off screen. With
+  `attachTo: "parent"`, that includes a region the parent itself declares. With
+  `clipTo: "none"`, no clip region around the floating element applies to it.
 
 The renderer MAY impose an implementation-defined limit on the depth of clip
 regions it can track. The limit itself is not normatively bounded. When a frame
