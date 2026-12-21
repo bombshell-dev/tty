@@ -719,12 +719,30 @@ describe("term", () => {
         expect(overflow.info.at(0, 0)).toEqual([]);
         expect(overflow.info.get("row-0")).toBeUndefined();
 
-        let after = local.render(rows(2));
+        let after = local.render(rows(2), {
+          pointer: { x: 0, y: 0, down: false },
+        });
         ansi += decode(after.output);
         expect(trim(print(ansi, width, 3))).toEqual("row 0\nrow 1\n");
         expect(after.errors).toEqual([]);
+        expect(after.info.at(0, 0)).toEqual(["row-0", "root"]);
       });
     }
+
+    it("hit tests new ids in the frame after an overflow", async () => {
+      let local = await createTerm({ width: 40, height: 3 });
+      local.render(rows(10_000));
+
+      let after = local.render([
+        open("other", { layout: { width: grow(), height: grow() } }),
+        close(),
+      ], { pointer: { x: 0, y: 0, down: false } });
+      expect(after.info.at(0, 0)).toEqual(["other"]);
+      expect(after.events).toContainEqual({
+        type: "pointerenter",
+        id: "other",
+      });
+    });
   });
 
   describe("grapheme clusters", () => {
