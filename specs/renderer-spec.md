@@ -326,6 +326,10 @@ Clip regions stack. When clip elements nest:
 - A `clip` element whose declared region is fully outside its ancestor's
   effective region produces an empty effective region; descendants of that
   element MUST NOT contribute any cells to the output.
+- A floating element with `clipTo: "attached-parent"` MUST be bounded by every
+  clip region around the element it is attached to, on or off screen. With
+  `attachTo: "parent"`, that includes a region the parent itself declares. With
+  `clipTo: "none"`, no clip region around the floating element applies to it.
 
 The renderer MAY impose an implementation-defined limit on the depth of clip
 regions it can track. The limit itself is not normatively bounded. When a frame
@@ -1743,11 +1747,13 @@ junction glyphs in a post-render pass.
 ancestor's effective region. The underlying layout engine (Clay) emits
 per-clip-element bounding boxes that are not pre-intersected with any ancestor's
 clip, so the renderer maintains an internal stack of effective clip rectangles:
-it pushes the intersected rect on each clip-region entry and pops on exit. The
-stack capacity is a small fixed value sufficient for realistic UIs; depth beyond
-that is handled per §7.5 (prior clips honored, the over-deep level coalesced
-into its deepest tracked ancestor, and a `"CLIP_DEPTH_EXCEEDED"` error
-surfaced).
+it pushes the intersected rect on each clip-region entry and pops on exit. A
+floating element with `clipTo: "attached-parent"` is drawn outside its clipping
+ancestors' entries, so its single entry carries a box already intersected with
+all of them. The stack capacity is a small fixed value sufficient for realistic
+UIs; depth beyond that is handled per §7.5 (prior clips honored, the over-deep
+level coalesced into its deepest tracked ancestor, and a `"CLIP_DEPTH_EXCEEDED"`
+error surfaced).
 
 Upstream Clay may eventually flatten nested clip emission so renderers only need
 single-rect handling; see

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "./suite.ts";
 import { createTerm } from "../term.ts";
-import { close, fixed, grow, open, rgba, text } from "../ops.ts";
+import { close, fixed, grow, type Op, open, rgba, text } from "../ops.ts";
 import { print } from "./print.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -224,4 +224,127 @@ describe("clip", () => {
 
     expect(trim(print(decode(out), 14, 2))).toEqual("menu\nafter tip");
   });
+
+  // outer shows rows 0-2; inner and menu are both taller.
+  it("bounds a floating element by every clip around its parent", async () => {
+    let term = await createTerm({ width: 20, height: 10 });
+
+    let out = term.render([
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("inner", {
+        layout: { width: fixed(10), height: fixed(6) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      ...menu("attached-parent"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 20, 10)).trim()).toEqual(`
+row 0
+row 1
+row 2
+`.trim());
+  });
+
+  it("draws nothing of a floating element whose clip is hidden by an outer clip", async () => {
+    let term = await createTerm({ width: 20, height: 10 });
+
+    let out = term.render([
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3), direction: "ttb" },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("spacer", { layout: { width: fixed(10), height: fixed(4) } }),
+      close(),
+      open("inner", {
+        layout: { width: fixed(10), height: fixed(6) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      ...menu("attached-parent"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 20, 10)).trim()).toEqual("");
+  });
+
+  it("draws nothing of a floating element whose clip is off screen", async () => {
+    let term = await createTerm({ width: 20, height: 10 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("panel", {
+        layout: { width: fixed(10), height: fixed(3) },
+        floating: { attachTo: "root", y: -5 },
+        clip: { vertical: true, horizontal: true },
+      }),
+      ...menu("attached-parent"),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 20, 10)).trim()).toEqual("");
+  });
+
+  it("leaves a floating element with no clip target unclipped", async () => {
+    let term = await createTerm({ width: 20, height: 10 });
+
+    let out = term.render([
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("inner", {
+        layout: { width: fixed(10), height: fixed(6) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      ...menu("none"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 20, 10)).trim()).toEqual(`
+row 0
+row 1
+row 2
+row 3
+row 4
+row 5
+row 6
+row 7
+`.trim());
+  });
 });
+
+function menu(clipTo: "none" | "attached-parent"): Op[] {
+  let ops: Op[] = [
+    open("menu", {
+      layout: { width: fixed(10), height: fixed(8), direction: "ttb" },
+      floating: { attachTo: "parent", clipTo },
+    }),
+  ];
+  for (let i = 0; i < 8; i++) {
+    ops.push(
+      open(`row${i}`, { layout: { width: fixed(10), height: fixed(1) } }),
+      text(`row ${i}`),
+      close(),
+    );
+  }
+  return [...ops, close()];
+}
