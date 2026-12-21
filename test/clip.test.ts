@@ -1,6 +1,15 @@
 import { describe, expect, it } from "./suite.ts";
 import { createTerm } from "../term.ts";
-import { close, fixed, grow, type Op, open, rgba, text } from "../ops.ts";
+import {
+  close,
+  fixed,
+  grow,
+  type Op,
+  open,
+  type OpenElement,
+  rgba,
+  text,
+} from "../ops.ts";
 import { print } from "./print.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -381,6 +390,98 @@ row 7
 
     expect(trim(print(decode(out), 12, 3)).trim()).toEqual("abcd\nijkl");
   });
+
+  it("clips only rows when vertical", async () => {
+    let term = await createTerm({ width: 8, height: 4 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("clip", {
+        layout: { width: fixed(3), height: fixed(2) },
+        clip: { vertical: true },
+      }),
+      ...letters(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 8, 4)).trim()).toEqual(`
+aaaaaa
+bbbbbb
+`.trim());
+  });
+
+  it("clips only columns when horizontal", async () => {
+    let term = await createTerm({ width: 8, height: 4 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("clip", {
+        layout: { width: fixed(3), height: fixed(2) },
+        clip: { horizontal: true },
+      }),
+      ...letters(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 8, 4)).trim()).toEqual(`
+aaa
+bbb
+ccc
+ddd
+`.trim());
+  });
+
+  it("bounds each axis by only the clips that select it", async () => {
+    let term = await createTerm({ width: 8, height: 4 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("rows", {
+        layout: { width: fixed(3), height: fixed(2) },
+        clip: { vertical: true },
+      }),
+      open("columns", {
+        layout: { width: fixed(4), height: fixed(1) },
+        clip: { horizontal: true },
+      }),
+      ...letters(),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 8, 4)).trim()).toEqual(`
+aaaa
+bbbb
+`.trim());
+  });
+
+  it("bounds a floating element on only the selected axes of its clips", async () => {
+    let term = await createTerm({ width: 8, height: 4 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("columns", {
+        layout: { width: fixed(4), height: fixed(1) },
+        clip: { horizontal: true },
+      }),
+      open("rows", {
+        layout: { width: fixed(3), height: fixed(2) },
+        clip: { vertical: true },
+      }),
+      ...letters({ attachTo: "parent", clipTo: "attached-parent" }),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 8, 4)).trim()).toEqual(`
+aaaa
+bbbb
+`.trim());
+  });
 });
 
 function menu(clipTo: "none" | "attached-parent"): Op[] {
@@ -398,4 +499,15 @@ function menu(clipTo: "none" | "attached-parent"): Op[] {
     );
   }
   return [...ops, close()];
+}
+
+function letters(floating?: OpenElement["floating"]): Op[] {
+  return [
+    open("letters", {
+      layout: { width: fixed(6), height: fixed(4) },
+      floating,
+    }),
+    text("aaaaaa\nbbbbbb\ncccccc\ndddddd"),
+    close(),
+  ];
 }
