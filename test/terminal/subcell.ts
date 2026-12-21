@@ -1,3 +1,9 @@
+import { animate } from "ghostwright";
+import {
+  initialState,
+  slideDiagonal,
+  view,
+} from "../../examples/transitions/subcell.ts";
 import { close, fixed, grow, type Op, open, text } from "../../mod.ts";
 import { describe, it } from "../suite.ts";
 import { expect, fixture } from "./terminal.ts";
@@ -138,6 +144,26 @@ describe("repainting sub-cell edges", () => {
       expect(t.screen.current().lines).toEqual(oneCell);
       await draw(scene());
       expect(t.screen.current().lines).toEqual(empty);
+    });
+  });
+});
+
+describe("sub-cell demo", () => {
+  it("keeps the hints clear of a diagonal slide at 39 columns", async (test) => {
+    let viewport = { columns: 39, rows: 14 };
+    await using t = await fixture(test, { viewport });
+    let start = initialState();
+    let end = { ...start, boxes: slideDiagonal(start.boxes) };
+
+    let slide = animate({ durationMs: 500, fps: 64 }, (_, { nextDeltaMs }) => {
+      t.render(view(end, viewport.columns), nextDeltaMs / 1000);
+    });
+
+    await t.capture(async (scope) => {
+      await scope.draw(view(start, viewport.columns));
+      await slide(scope);
+      expect(t.element("grid").edge("top").text().trim()).toBe("");
+      expect(t.element("hintbar")).toContainText("q quit");
     });
   });
 });

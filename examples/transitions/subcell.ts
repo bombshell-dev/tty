@@ -8,8 +8,7 @@
  *
  *   s — shuffle within rows  horizontal: eighth-block columns (▏▎▍▌▋▊▉)
  *   v — swap each column     vertical:   eighth-block rows (▁▂▃▄▅▆▇)
- *   d — slide diagonally     diagonal:   both ramps at once (corner cells
- *                            stay blank — see clayterm.c)
+ *   d — slide diagonally     diagonal:   both ramps at once
  *   w — toggle wide/narrow (animates width)
  *   q or Ctrl+C — quit
  *
@@ -104,7 +103,7 @@ function swapColumns<T>(arr: T[]): T[] {
 
 /* Flip every box to the other row and shift it one column: row and column
  * both change, so x and y lerp together and the corners composite. */
-function slideDiagonal<T>(arr: T[]): T[] {
+export function slideDiagonal<T>(arr: T[]): T[] {
   let out: T[] = new Array(arr.length);
   for (let i = 0; i < arr.length; i++) {
     let r = Math.floor(i / COLS);
@@ -114,15 +113,18 @@ function slideDiagonal<T>(arr: T[]): T[] {
   return out;
 }
 
-function hint(key: string, label: string): Op[] {
-  return [
-    text(key, { color: KEY_COLOR }),
-    text(` ${label}   `, { color: LABEL_COLOR }),
-  ];
-}
-
-function view(state: State): Op[] {
+export function view(state: State, columns: number): Op[] {
   let ops: Op[] = [];
+
+  function hint(key: string, label: string, short = label): Op[] {
+    if (columns < 35) return [text(`${key}   `, { color: KEY_COLOR })];
+    return [
+      text(key, { color: KEY_COLOR }),
+      text(columns < 67 ? ` ${short} ` : ` ${label}   `, {
+        color: LABEL_COLOR,
+      }),
+    ];
+  }
 
   ops.push(
     open("root", {
@@ -141,11 +143,12 @@ function view(state: State): Op[] {
         alignY: "center",
       },
       bg: HINT_BG,
+      clip: { horizontal: true, vertical: true },
     }),
-    ...hint("s", "shuffle"),
-    ...hint("v", "vertical"),
-    ...hint("d", "diagonal"),
-    ...hint("w", "wide/narrow"),
+    ...hint("s", "shuffle", "mix"),
+    ...hint("v", "vertical", "swap"),
+    ...hint("d", "diagonal", "diag"),
+    ...hint("w", "wide/narrow", "size"),
     ...hint("q", "quit"),
     close(),
   );
@@ -243,7 +246,14 @@ function* drain<T, TClose>(stream: Stream<T, TClose>) {
   }
 }
 
-await main(function* () {
+export function initialState(): State {
+  return {
+    boxes: PALETTE.map((color, id) => ({ id, color })),
+    wide: false,
+  };
+}
+
+function* run() {
   let { columns, rows } = Deno.stdout.isTerminal()
     ? Deno.consoleSize()
     : { columns: 80, rows: 24 };
@@ -262,18 +272,12 @@ await main(function* () {
     Deno.stdout.writeSync(tty.revert);
   });
 
-  let state: State = {
-    boxes: Array.from({ length: PALETTE.length }, (_, i) => ({
-      id: i,
-      color: PALETTE[i],
-    })),
-    wide: false,
-  };
+  let state = initialState();
 
   let flag = { animating: false };
 
   function draw(): void {
-    let { output, animating } = term.render(view(state));
+    let { output, animating } = term.render(view(state, columns));
     flag.animating = animating;
     Deno.stdout.writeSync(output);
   }
@@ -312,4 +316,6 @@ await main(function* () {
     draw();
     yield* each.next();
   }
-});
+}
+
+if (import.meta.main) await main(run);
