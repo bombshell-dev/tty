@@ -1,6 +1,15 @@
 import { describe, expect, it } from "./suite.ts";
 import { createTerm } from "../term.ts";
-import { close, fixed, grow, type Op, open, text } from "../ops.ts";
+import {
+  close,
+  fixed,
+  grow,
+  type Op,
+  open,
+  type Text,
+  text,
+  type Transition,
+} from "../ops.ts";
 import { TRUECOLOR_INFO } from "./caps.ts";
 import { print } from "./print.ts";
 
@@ -107,6 +116,234 @@ describe("cell coverage", () => {
     expect(trim(print(decode(settled.output), 4, 3))).toEqual(
       ["▗▄▄▖", "▌  ▌", "▝▄▄▘"].join("\n"),
     );
+  });
+
+  it("leaves letters under moving corners and clears them under edges", async () => {
+    let term = await createTerm({
+      width: 3,
+      height: 3,
+      terminfo: TRUECOLOR_INFO,
+    });
+    let frame = term.render([
+      open("root", {
+        layout: { width: grow(), height: grow() },
+        bg: "#121216",
+      }),
+      text("ABC"),
+      open("box", {
+        layout: { width: fixed(2), height: fixed(2) },
+        floating: { x: 0.5, y: 0.5, attachTo: "parent" },
+        bg: "#ff0000",
+        transition: { duration: 0.5, properties: ["position"] },
+      }),
+      close(),
+      close(),
+    ]);
+    expect(trim(print(decode(frame.output), 3, 3))).toEqual(
+      ["A▄C", "▌ ▌", "▝▄▘"].join("\n"),
+    );
+  });
+
+  describe("transitioning rectangles sharing a cell", () => {
+    let paper = "#121216";
+    let transition: Transition = { duration: 0.5, properties: ["position"] };
+
+    function box(
+      id: string,
+      bg: string,
+      start: number,
+      end: number,
+      { vertical = false, stationary = false, label = "" } = {},
+    ): Op[] {
+      let size = fixed(end - start);
+      return [
+        open(id, {
+          layout: vertical
+            ? { width: fixed(1), height: size }
+            : { width: size, height: fixed(1) },
+          floating: {
+            x: vertical ? 0 : start,
+            y: vertical ? start : 0,
+            attachTo: "parent",
+          },
+          bg,
+          transition: stationary ? undefined : transition,
+        }),
+        ...(label ? [text(label)] : []),
+        close(),
+      ];
+    }
+
+    let red = box("red", "#ff0000", 0, 1.25);
+    let green = box("green", "#00ff00", 1.25, 3);
+    let split = text("▎", { color: "#ff0000", bg: "#00ff00" });
+
+    async function expectStrip(
+      vertical: boolean,
+      cells: Text[],
+      ...boxes: Op[][]
+    ) {
+      let width = vertical ? 1 : cells.length,
+        height = vertical ? cells.length : 1;
+      let term = await createTerm({ width, height, terminfo: TRUECOLOR_INFO });
+      let root = open("root", {
+        layout: {
+          width: grow(),
+          height: grow(),
+          direction: vertical ? "ttb" : "ltr",
+        },
+        bg: paper,
+      });
+      let frame = term.render([root, ...boxes.flat(), close()]);
+      expect(frame.errors).toEqual([]);
+      expect(print(decode(frame.output), width, height)).toEqual(
+        cells.map((cell) => cell.content).join(vertical ? "\n" : ""),
+      );
+      // print() strips colors. Repainting the expected cells should change nothing.
+      let layout = { width: fixed(1), height: fixed(1) };
+      let expected = cells.flatMap((cell, i) => [
+        open(`cell${i}`, { layout }),
+        cell,
+        close(),
+      ]);
+      expect(term.render([root, ...expected, close()]).output).toHaveLength(0);
+    }
+
+    function expectMiddle(middle: Text, ...boxes: Op[][]) {
+      return expectStrip(false, [
+        text(" ", { bg: "#ff0000" }),
+        middle,
+        text(" ", { bg: "#00ff00" }),
+      ], ...boxes);
+    }
+
+    it("blends a straight edge that falls between eighths", async () => {
+      // Five sixteenths of red occupy five sixths of a three-eighths block.
+      let edge = text("▍", { color: "#d80304", bg: "#121216" });
+      await expectMiddle(
+        edge,
+        box("red", "#ff0000", 0, 1.3125),
+        box("green", "#00ff00", 2, 3),
+      );
+    });
+
+    it("keeps the paper between a moving edge and a stationary edge", async () => {
+      let stationary = box("fixed", "#00ff00", 1.75, 3, { stationary: true });
+      let gap = text("▍", { color: "#ff0000", bg: paper });
+      // Rounding up blends the ink. Rounding down blends the paper.
+      for (let amount of [5 / 16, 13 / 32]) {
+        let moving = box("red", "#ff0000", 0, 1 + amount);
+        await expectMiddle(gap, moving, stationary);
+        await expectMiddle(gap, stationary, moving);
+      }
+    });
+
+    for (let vertical of [false, true]) {
+      let axis = vertical ? "vertical" : "horizontal";
+
+      it(`keeps a ${axis} gap when a moving sliver rounds to zero`, async () => {
+        let moving = vertical
+          ? box("red", "#ff0000", 0, 1 + 1 / 32, { vertical })
+          : box("green", "#00ff00", 2 - 1 / 32, 3);
+        let stationary = vertical
+          ? box("green", "#00ff00", 1.75, 3, { vertical, stationary: true })
+          : box("red", "#ff0000", 0, 1.25, { stationary: true });
+        let cells = [
+          text(" ", { bg: "#ff0000" }),
+          vertical
+            ? text("▂", { color: "#00ff00", bg: paper })
+            : text("▎", { color: "#ff0000", bg: paper }),
+          text(" ", { bg: "#00ff00" }),
+        ];
+        await expectStrip(vertical, cells, moving, stationary);
+        await expectStrip(vertical, cells, stationary, moving);
+      });
+
+      it(`keeps the brighter edge at a ${axis} gap centered on 7/8`, async () => {
+        let dim = box("dim", "#101010", 0, 1.875 - 1 / 128, { vertical });
+        let bright = box("bright", "#ffffff", 1.875 + 1 / 128, 3, { vertical });
+        // White covers 15/16 of the last eighth. The rest is paper.
+        let cells = [
+          text(" ", { bg: "#101010" }),
+          vertical
+            ? text("▁", { color: "#f0f0f0", bg: paper })
+            : text("▉", { color: paper, bg: "#f0f0f0" }),
+          text(" ", { bg: "#ffffff" }),
+        ];
+        await expectStrip(vertical, cells, dim, bright);
+        await expectStrip(vertical, cells, bright, dim);
+      });
+    }
+
+    it("prefers a horizontal gap between two diagonal corners", async () => {
+      let term = await createTerm({
+        width: 3,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let layout = { width: fixed(1.25), height: fixed(1.25) };
+      let frame = term.render([
+        open("root", {
+          layout: { width: grow(), height: grow() },
+          bg: "#000000",
+        }),
+        open("red", { layout, bg: "#ff0000", transition }),
+        close(),
+        open("green", {
+          layout,
+          bg: "#00ff00",
+          transition,
+          floating: { x: 1.75, y: 1.75, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ]);
+      expect(trim(print(decode(frame.output), 3, 3))).toEqual(
+        [" ▎", "▆▆▂", " ▊"].join("\n"),
+      );
+    });
+
+    it("shows both touching edges in either paint order", async () => {
+      await expectMiddle(split, red, green);
+      await expectMiddle(split, green, red);
+    });
+
+    it("keeps both touching colors beside a label", async () => {
+      await expectStrip(
+        false,
+        [
+          ...[..."Save"].map((ch) => text(ch, { bg: "#ff0000" })),
+          split,
+          text(" ", { bg: "#00ff00" }),
+        ],
+        box("left", "#ff0000", 0, 4.25, { label: "Save" }),
+        box("right", "#00ff00", 4.25, 6),
+      );
+    });
+
+    it("paints an edge over a letter on the seam in order", async () => {
+      // X inherits green beneath it. The red edge clears X and keeps that paper.
+      await expectMiddle(
+        text("▍", { color: "#ff0000", bg: "#00ff00" }),
+        box("green", "#00ff00", 1.25, 3, { label: "X" }),
+        box("red", "#ff0000", 0, 1.3125),
+      );
+    });
+
+    it("gives the overlap to the last rectangle", async () => {
+      await expectMiddle(split, box("red", "#ff0000", 0, 1.75), green);
+    });
+
+    it("uses a full cover as the paper for later edges", async () => {
+      let blue = box("blue", "#0000ff", 0, 1.75);
+      let cover = box("red", "#ff0000", 0, 2);
+      await expectMiddle(split, blue, cover, green);
+    });
+
+    it("keeps the first edge when a third rectangle hides the second", async () => {
+      let blue = box("blue", "#0000ff", 1.625, 3);
+      await expectMiddle(split, red, blue, green);
+    });
   });
 
   for (let axis of ["vertical", "horizontal"]) {

@@ -172,6 +172,59 @@ describe("repainting sub-cell edges", () => {
     });
   });
 
+  it("interrupts a shared edge only where a letter lands", async (test) => {
+    await using t = await fixture(test);
+    let left = box("left", RED, {
+      y: 1,
+      width: 3.3125,
+      height: 3,
+      moving: true,
+    });
+    let right = (label: string) =>
+      box("right", "#00ff00", {
+        x: 3.25,
+        y: 1,
+        height: 3,
+        moving: true,
+        label,
+      });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(right(""), left));
+      let plain = t.element("right").edge("left");
+      await draw(scene(right("X"), left));
+      let labelled = t.element("right").edge("left");
+
+      expect(labelled.cells()[0]).not.toEqual(plain.cells()[0]);
+      expect(labelled.edge("top")).toHaveTextStyle("▍", {
+        foreground: RED,
+        background: "#00ff00",
+      });
+      expect(labelled.cells().slice(1)).toEqual(plain.cells().slice(1));
+    });
+  });
+
+  it("gives overlapping corners to the last box", async (test) => {
+    await using t = await fixture(test);
+    let red = box("red", RED, { x: 1.5, y: 1.5, moving: true });
+    let blue = box("blue", BLUE, { x: 1.5, y: 1.5, moving: true });
+    await t.capture(async ({ draw }) => {
+      await draw(scene(red, blue));
+      let corner = t.element("blue").edge("top").edge("left");
+      expect(corner).toHaveTextStyle("▗", {
+        foreground: BLUE,
+        background: PAPER,
+      });
+
+      await draw(scene(blue, red));
+      corner = t.element("red").edge("top").edge("left");
+      expect(corner).toHaveTextStyle("▗", {
+        foreground: RED,
+        background: PAPER,
+      });
+    });
+  });
+
   let moving = box("moving", RED, { x: 1.5, y: 1.5, moving: true });
 
   it("leaves a corner on the terminal's default background", async (test) => {
@@ -283,6 +336,7 @@ function box(
     width = 3,
     height = 2,
     moving = false,
+    label = "",
     clipped = false,
   },
 ): Op[] {
@@ -303,6 +357,7 @@ function box(
         ? { duration: 0.5, properties: ["position"] }
         : undefined,
     }),
+    ...(label ? [text(label)] : []),
     close(),
   ];
 }

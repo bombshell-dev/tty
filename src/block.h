@@ -19,7 +19,7 @@ typedef struct {
   uint32_t ch, fg, bg;
 } Block;
 
-/* Fit one opaque rectangle over uniform paper. Both colors are 0xRRGGBB. */
-Block fit_block(Fill fill, uint32_t paper);
+/* One or more opaque RGB fills clipped to this cell, in paint order. */
+Block fit_block(const Fill *fills, int count, uint32_t paper);
 
 #endif

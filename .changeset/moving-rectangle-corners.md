@@ -2,4 +2,4 @@
 '@bomb.sh/tty': patch
 ---
 
-Draw fractional corners during diagonal rectangle transitions on truecolor terminals without Kitty graphics. Corners use ordinary block glyphs and blend the rectangle color with its background.
+Draw fractional edges and corners of transitioning rectangles on truecolor terminals without Kitty graphics. When boxes share a cell, ordinary block glyphs show the visible colors in paint order and preserve gaps between boxes.
