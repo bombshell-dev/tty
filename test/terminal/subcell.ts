@@ -8,6 +8,41 @@ const RED = "#ff0000";
 const BLUE = "#0000ff";
 
 describe("sub-cell edges in a terminal", () => {
+  it("keeps a half-cell gap between two boxes", async (test) => {
+    await using t = await fixture(test);
+    let left = box("left", RED, { x: 0.25, y: 1 });
+    let right = box("right", BLUE, { x: 3.75, y: 1 });
+
+    await t.capture(async ({ draw }) => {
+      // The shared cell is ¼ red, ½ paper, ¼ blue.
+      await draw(scene(right, left));
+      let gap = t.between("left", "right");
+      expect(gap).toHaveTextStyle("▎", { foreground: RED, background: PAPER });
+      expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+
+      await draw(scene(left, right));
+      expect(t.between("left", "right").cells()).toEqual(gap.cells());
+      expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+    });
+  });
+
+  it("keeps a half-cell gap between stacked boxes", async (test) => {
+    await using t = await fixture(test);
+    let top = box("top", RED, { x: 2, y: 0.25 });
+    let bottom = box("bottom", BLUE, { x: 2, y: 2.75 });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(top, bottom));
+      let gap = t.between("top", "bottom");
+      expect(gap).toHaveTextStyle("▆", { foreground: PAPER, background: RED });
+      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
+
+      await draw(scene(bottom, top));
+      expect(t.between("top", "bottom").cells()).toEqual(gap.cells());
+      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
+    });
+  });
+
   it("shows both colors when the rows meet", async (test) => {
     await using t = await fixture(test);
     let top = box("top", RED, { x: 2, y: 0.5 });
@@ -17,6 +52,40 @@ describe("sub-cell edges in a terminal", () => {
       await draw(scene(top, bottom));
       let seam = t.between("top", "bottom");
       expect(seam).toHaveTextStyle("▄", { foreground: BLUE, background: RED });
+    });
+  });
+
+  it("keeps the gap when one box sits lower", async (test) => {
+    await using t = await fixture(test);
+    let left = box("left", RED, { x: 2.25, y: 2.5 });
+    let right = box("right", BLUE, { x: 5.75, y: 2 });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(right, left));
+      let gap = t.between("left", "right");
+      expect(gap).toHaveTextStyle("▎", { foreground: RED, background: PAPER });
+      expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+
+      await draw(scene(left, right));
+      expect(t.between("left", "right").cells()).toEqual(gap.cells());
+      expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+    });
+  });
+
+  it("keeps the gap when stacked boxes are offset sideways", async (test) => {
+    await using t = await fixture(test);
+    let top = box("top", RED, { x: 1.5, y: 0.25 });
+    let bottom = box("bottom", BLUE, { x: 2.5, y: 2.75 });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(top, bottom));
+      let gap = t.between("top", "bottom");
+      expect(gap).toHaveTextStyle("▆", { foreground: PAPER, background: RED });
+      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
+
+      await draw(scene(bottom, top));
+      expect(t.between("top", "bottom").cells()).toEqual(gap.cells());
+      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
     });
   });
 });
