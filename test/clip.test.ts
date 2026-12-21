@@ -188,4 +188,40 @@ describe("clip", () => {
       );
     }
   });
+
+  // The menu closes inside an invisible 14×1 clip(outer); the tip hangs below it.
+  //   menu
+  //   after tip
+  it("does not clip a floating element to a closed clip", async () => {
+    let term = await createTerm({ width: 14, height: 2 });
+
+    let out = term.render([
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      open("outer", {
+        layout: { width: fixed(14), height: fixed(1) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("menu", {
+        layout: { width: fixed(4), height: fixed(1) },
+        clip: { vertical: true, horizontal: true },
+        floating: { attachTo: "root" },
+      }),
+      text("menu"),
+      close(),
+      close(),
+      open("after", { layout: { width: fixed(14), height: fixed(1) } }),
+      text("after"),
+      open("tip", {
+        floating: { attachTo: "parent", clipTo: "attached-parent", x: 6 },
+      }),
+      text("tip"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 14, 2))).toEqual("menu\nafter tip");
+  });
 });
