@@ -172,6 +172,16 @@ describe("repainting sub-cell edges", () => {
     });
   });
 
+  it("keeps the seam beside a moving label", async (test) => {
+    await using t = await fixture(test);
+    await slideLabel(t, { inset: 0, columns: [0, 1, 2] });
+  });
+
+  it("keeps the edge beside an inset label", async (test) => {
+    await using t = await fixture(test);
+    await slideLabel(t, { inset: 1, columns: [1, 2, 3] });
+  });
+
   it("interrupts a shared edge only where a letter lands", async (test) => {
     await using t = await fixture(test);
     let left = box("left", RED, {
@@ -193,6 +203,13 @@ describe("repainting sub-cell edges", () => {
       await draw(scene(right(""), left));
       let plain = t.element("right").edge("left");
       await draw(scene(right("X"), left));
+      expect(t.element("right").edge("left").cells()).toEqual(plain.cells());
+      expect(t.screen.getByText("X").bounds.column).toBe(
+        plain.bounds.column + 1,
+      );
+
+      // With only two whole columns, a three-letter label must stay put.
+      await draw(scene(right("XYZ"), left));
       let labelled = t.element("right").edge("left");
 
       expect(labelled.cells()[0]).not.toEqual(plain.cells()[0]);
@@ -319,6 +336,57 @@ function redChannel(color: TerminalColor) {
   return color.kind === "rgb" ? color.red : 0;
 }
 
+// Draw the same boxes twice. Only the four cells spelling Save may differ.
+async function slideLabel(
+  t: Awaited<ReturnType<typeof fixture>>,
+  { inset, columns }: { inset: number; columns: number[] },
+) {
+  function pair(x: number, y: number, label: string) {
+    let left = box("left" + y, RED, {
+      x,
+      y,
+      width: 5.5,
+      moving: true,
+      label,
+      inset,
+    });
+    let right = box("right" + y, BLUE, { x: x + 5.5, y, moving: true });
+    return [...left, ...right];
+  }
+
+  let at = (x: number) => scene(pair(x, 0, ""), pair(x, 3, "Save"));
+  function checkLabel() {
+    let rows = t.screen.current().lines;
+    let plain = rows[0].cells;
+    let labelled = rows[3].cells;
+    let label = t.screen.getByText("Save", {
+      within: t.element("left3").edge("top").bounds,
+    });
+    let start = label.bounds.column;
+    let end = start + label.bounds.width;
+    // A letter must not replace either edge of the unlabelled box.
+    expect(plain[start].text).toBe(" ");
+    expect(plain[end - 1].text).toBe(" ");
+    expect(labelled.slice(0, start)).toEqual(plain.slice(0, start));
+    expect(labelled.slice(end)).toEqual(plain.slice(end));
+    expect(rows[4].cells).toEqual(rows[1].cells);
+    return start;
+  }
+
+  let slide = animate({ durationMs: 500, fps: 64 }, (_, { nextDeltaMs }) => {
+    // TTY advances its clock after painting each draw.
+    t.render(at(2), nextDeltaMs / 1000);
+    return checkLabel();
+  });
+
+  await t.capture(async (scope) => {
+    await scope.draw(at(0));
+    expect(checkLabel()).toBe(inset);
+    let positions = await slide(scope);
+    expect([...new Set(positions)]).toEqual(columns);
+  });
+}
+
 function scene(...children: Op[][]): Op[] {
   return [
     open("root", { layout: ROOT, bg: PAPER }),
@@ -337,6 +405,7 @@ function box(
     height = 2,
     moving = false,
     label = "",
+    inset = 0,
     clipped = false,
   },
 ): Op[] {
@@ -345,6 +414,7 @@ function box(
       layout: {
         width: fixed(width),
         height: fixed(height),
+        padding: { left: inset },
       },
       floating: {
         x,

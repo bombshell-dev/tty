@@ -321,13 +321,52 @@ describe("cell coverage", () => {
       );
     });
 
-    it("paints an edge over a letter on the seam in order", async () => {
+    it("paints over the first letter when the label cannot move inward", async () => {
       // X inherits green beneath it. The red edge clears X and keeps that paper.
-      await expectMiddle(
-        text("▍", { color: "#ff0000", bg: "#00ff00" }),
-        box("green", "#00ff00", 1.25, 3, { label: "X" }),
+      await expectStrip(
+        false,
+        [
+          text(" ", { bg: "#ff0000" }),
+          text("▍", { color: "#ff0000", bg: "#00ff00" }),
+          text("Y", { bg: "#00ff00" }),
+        ],
+        box("green", "#00ff00", 1.25, 3, { label: "XY" }),
         box("red", "#ff0000", 0, 1.3125),
       );
+    });
+
+    it("keeps a right-aligned label inside the moving edge", async () => {
+      await expectStrip(false, [
+        text(" ", { bg: "#ff0000" }),
+        text("X", { bg: "#ff0000" }),
+        text("▊", { color: "#ff0000", bg: paper }),
+      ], [
+        open("box", {
+          layout: { width: fixed(2.75), height: fixed(1), alignX: "right" },
+          bg: "#ff0000",
+          transition,
+        }),
+        text("X"),
+        close(),
+      ]);
+    });
+
+    it("does not move a letter into its sibling", async () => {
+      await expectStrip(false, [
+        text("X", { bg: "#ff0000" }),
+        text("Y", { bg: "#ff0000" }),
+        text(" ", { bg: "#ff0000" }),
+      ], [
+        open("box", {
+          layout: { width: fixed(2.5), height: fixed(1) },
+          floating: { x: 0.5, y: 0, attachTo: "parent" },
+          bg: "#ff0000",
+          transition,
+        }),
+        text("X"),
+        text("Y"),
+        close(),
+      ]);
     });
 
     it("gives the overlap to the last rectangle", async () => {

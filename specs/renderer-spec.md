@@ -577,11 +577,11 @@ applies its clip rect, on exactly the cells it covers, and the pointer is over
 an element when its cell is covered.
 
 **Rectangle edges.** A rectangle background (`bg`) that fully covers at least
-one cell is the one exception to drawing on covered cells. The renderer fills
-every cell the box fully covers, and draws each cell the box covers only part of
-along one edge, beside a fully covered cell, as an edge cell. An edge cell shows
-the fraction the box covers, rounded to the nearest eighth of the cell, as a
-block element glyph whose two colors are the background color and the cell's
+one cell also draws on partially covered cells. The renderer fills every cell
+the box fully covers, and draws each cell the box covers only part of along one
+edge, beside a fully covered cell, as an edge cell. An edge cell shows the
+fraction the box covers, rounded to the nearest eighth of the cell, as a block
+element glyph whose two colors are the background color and the cell's
 background before the rectangle drew (the paper). A cell rounded to no coverage
 is left as it was, and one rounded to full coverage is filled.
 
@@ -634,9 +634,15 @@ before blending.
   Choose the closer fit, preferring ink above or to the left on a tie. Prefer a
   horizontal gap when both orientations occur.
 
+**Labels.** When such a transitioning rectangle contains a single text label as
+its only layout child, keep the label off the fractional left and right edges.
+If a line would replace an edge, move it one column inward only if the entire
+line then fits in whole cells of the rectangle. Otherwise keep its covered-cell
+position. This changes only where the line and its caret are drawn. Layout and
+pointer hit testing still use the original bounds.
+
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
-its covered cells. Borders, text, and pointer hit testing are unchanged: they
-follow covered cells.
+its covered cells. Borders and all other text follow covered cells.
 
 ### 7.12 Window title
 

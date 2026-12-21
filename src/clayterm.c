@@ -907,8 +907,7 @@ static int covers_whole_cell(Clay_BoundingBox b) {
   return xi0 < (int)r && yi0 < (int)btm;
 }
 
-/* The first cell whose center lies at or past a layout edge (renderer-spec
- * 7.11), so an element draws on exactly the cells the hit test gives it. */
+/* First cell whose center lies at or past a layout edge (§7.11). */
 static int cell_edge(float v) { return (int)__builtin_ceilf(v - 0.5f); }
 
 /* Intervening text splits a run only where it paints. */
@@ -1084,15 +1083,49 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
     fit_cell(ct, run, xi1, yi1, 0, 0);
 }
 
+/* Adjust the paint command before both text_covers and render_text read it.
+ * The layout and hit-test bounds stay where Clay placed them. */
+static void place_label(struct Clayterm *ct, const Clay_RenderCommand *box,
+                        Clay_RenderCommand *line) {
+  Clay_BoundingBox b = box->boundingBox;
+  int left = (int)__builtin_ceilf(b.x);
+  int right = (int)(b.x + b.width);
+  int y = cell_edge(line->boundingBox.y);
+  if ((left == b.x && right == b.x + b.width) || y < b.y ||
+      y + 1 > b.y + b.height)
+    return;
+
+  int x = cell_edge(line->boundingBox.x);
+  Clay_StringSlice text = line->renderData.text.stringContents;
+  int width = text_width(text.chars, text.length);
+  if (width > right - left || x < cell_edge(b.x) ||
+      x + width > cell_edge(b.x + b.width))
+    return;
+  int shift = x < left ? 1 : x + width > right ? -1 : 0;
+  if (!shift)
+    return;
+
+  /* Adjacent paint commands need not be parent and child. */
+  Clay_LayoutElement *parent = Clay__GetHashMapItem(box->id)->layoutElement;
+  if (!parent || parent->isTextElement || parent->children.length != 1)
+    return;
+  Clay_LayoutElement *child =
+      &ct->clay->layoutElements.internalArray[parent->children.elements[0]];
+  if (child->isTextElement && child->textConfig.userData == line->userData)
+    line->boundingBox.x = x + shift;
+}
+
 static bool begin_paint_run(struct Clayterm *ct, PaintRun *run,
-                            const Clay_RenderCommand *first,
+                            Clay_RenderCommand *first,
                             const Clay_RenderCommand *limit) {
   run->first = first;
   run->end = first + 1;
   int count = 1;
-  for (const Clay_RenderCommand *p = first + 1; p < limit; p++) {
-    if (p->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT)
+  for (Clay_RenderCommand *p = first + 1; p < limit; p++) {
+    if (p->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
+      place_label(ct, run->end - 1, p);
       continue;
+    }
     if (!eligible_box(ct, p))
       break;
     run->end = p + 1;
