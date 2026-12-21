@@ -1,10 +1,11 @@
-import { animate } from "ghostwright";
+import { animate, regionLocator, type TerminalColor } from "ghostwright";
 import {
   initialState,
   slideDiagonal,
   view,
 } from "../../examples/transitions/subcell.ts";
 import { close, fixed, grow, type Op, open, text } from "../../mod.ts";
+import { TRUECOLOR_INFO } from "../caps.ts";
 import { describe, it } from "../suite.ts";
 import { expect, fixture } from "./terminal.ts";
 
@@ -146,6 +147,95 @@ describe("repainting sub-cell edges", () => {
       expect(t.screen.current().lines).toEqual(empty);
     });
   });
+
+  it("keeps a nearly full corner painted until the box settles", async (test) => {
+    await using t = await fixture(test);
+    let size = { width: 4, height: 4 };
+    let position = (x: number) =>
+      scene(box("moving", RED, { ...size, x, y: x, moving: true }));
+    let still = box("still", RED, { ...size, x: 1, y: 1 });
+
+    await t.capture(async ({ draw, frame }) => {
+      await draw(scene(still));
+      let settled = t.screen.current().lines;
+      await draw(position(1.01));
+      let corner = t.element("moving").cells()[0];
+      // Over 98% of the cell is red, including most of either side of the block.
+      expect(redChannel(corner.style.background)).toBeGreaterThan(200);
+      if (corner.text !== " ") {
+        expect(redChannel(corner.style.foreground)).toBeGreaterThan(200);
+      }
+
+      await frame(0, () => t.render(position(1), 0.5));
+      await frame(500, () => t.render(position(1)));
+      expect(t.screen.current().lines).toEqual(settled);
+    });
+  });
+
+  let moving = box("moving", RED, { x: 1.5, y: 1.5, moving: true });
+
+  it("leaves a corner on the terminal's default background", async (test) => {
+    await using t = await fixture(test);
+    await t.capture(async ({ draw }) => {
+      await draw([open("root", { layout: ROOT }), ...moving, close()]);
+      let card = t.element("moving");
+      expect(card.edge("top").edge("left")).toHaveTextStyle(" ", {
+        background: "default",
+      });
+      expect(card.edge("bottom")).toHaveTextStyle(" ", { background: RED });
+    });
+  });
+
+  it("uses ordinary edges on a 256-color terminal", async (test) => {
+    await using t = await fixture(test, {
+      terminfo: {
+        ...TRUECOLOR_INFO,
+        capabilities: { ...TRUECOLOR_INFO.capabilities, trueColor: false },
+      },
+    });
+    await t.capture(async ({ draw }) => {
+      await draw(scene(moving));
+      let top = t.element("moving").edge("top");
+      let paper = t.element("root").cells()[0].style.background;
+      expect(top.edge("left")).toHaveTextStyle(" ", { background: paper });
+      expect(top.cells()[1]).toMatchObject({
+        text: "▄",
+        style: {
+          foreground: { kind: "palette" },
+          background: { kind: "palette" },
+        },
+      });
+    });
+  });
+
+  it("keeps fractional edges inside their clip", async (test) => {
+    await using t = await fixture(test);
+    await t.capture(async ({ draw }) => {
+      await draw(scene([
+        open("clip", {
+          layout: { width: fixed(4), height: grow() },
+          clip: { horizontal: true },
+        }),
+        ...box("moving", RED, {
+          x: 1.5,
+          y: 1.5,
+          moving: true,
+          clipped: true,
+        }),
+        close(),
+      ]));
+      let edge = t.element("clip").edge("right");
+      expect(t.element("moving").edge("bottom").edge("right")).toHaveStyle({
+        background: RED,
+      });
+      let outside = t.screen.getBy(regionLocator({
+        ...edge.bounds,
+        column: edge.bounds.column + 1,
+      }));
+      expect(outside).toHaveStyle({ background: PAPER });
+      expect(outside.text().trim()).toBe("");
+    });
+  });
 });
 
 describe("sub-cell demo", () => {
@@ -154,19 +244,27 @@ describe("sub-cell demo", () => {
     await using t = await fixture(test, { viewport });
     let start = initialState();
     let end = { ...start, boxes: slideDiagonal(start.boxes) };
+    let topLeft = `box:${end.boxes[0].id}`;
 
     let slide = animate({ durationMs: 500, fps: 64 }, (_, { nextDeltaMs }) => {
       t.render(view(end, viewport.columns), nextDeltaMs / 1000);
+      return t.element(topLeft).edge("top").edge("left");
     });
 
     await t.capture(async (scope) => {
       await scope.draw(view(start, viewport.columns));
-      await slide(scope);
+      let corners = await slide(scope);
+      let lastMoving = corners[corners.length - 2];
+      expect(lastMoving).not.toHaveStyle({ background: PAPER });
       expect(t.element("grid").edge("top").text().trim()).toBe("");
       expect(t.element("hintbar")).toContainText("q quit");
     });
   });
 });
+
+function redChannel(color: TerminalColor) {
+  return color.kind === "rgb" ? color.red : 0;
+}
 
 function scene(...children: Op[][]): Op[] {
   return [
@@ -184,6 +282,8 @@ function box(
     y = 0,
     width = 3,
     height = 2,
+    moving = false,
+    clipped = false,
   },
 ): Op[] {
   return [
@@ -196,8 +296,12 @@ function box(
         x,
         y,
         attachTo: "parent",
+        clipTo: clipped ? "attached-parent" : undefined,
       },
       bg,
+      transition: moving
+        ? { duration: 0.5, properties: ["position"] }
+        : undefined,
     }),
     close(),
   ];

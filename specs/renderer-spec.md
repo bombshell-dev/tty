@@ -602,9 +602,20 @@ is left as it was, and one rounded to full coverage is filled.
   round that portion to a full cell, use a half block to keep the gap visible.
   Edges that touch or overlap paint in order.
 - A cell the box covers only part of along both axes (a corner) is left as it
-  was. One block glyph cannot show an L-shaped corner.
+  was, except for the motion rule below.
 - An edge cell clears the cell's character, combining marks, underline and link
   like any other background fill. Clip rects still apply by covered cells.
+
+**Corners in motion.** On a truecolor terminal without Kitty graphics, a named
+opaque RGB rectangle with a position or size transition draws fractional corners
+over plain RGB paper. This applies at rest as well as during the transition. The
+rectangle must fit within the viewport, cover at least one whole cell and have
+no clipping, border or rounded corners. Leave text, links, marks, rules and
+existing edge cells alone.
+
+Choose an eighth block or quadrant that best approximates the covered area. Each
+side of the glyph takes the average RGB color of the fill and paper on that
+side, weighted by area. Later content still paints in order.
 
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
 its covered cells. Borders, text, and pointer hit testing are unchanged: they

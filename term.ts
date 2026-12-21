@@ -208,13 +208,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     },
   );
 
-  let native = await createTermNative(width, height, {
-    syncOutput: currentCaps.syncOutput,
-    pointerShape: currentCaps.pointerShape,
-    colors: currentCaps.colors,
-    trueColor: currentCaps.trueColor,
-    styledUnderline: currentCaps.styledUnderline,
-  });
+  let native = await createTermNative(width, height, currentCaps);
   let { memory } = native;
 
   let prev = new Set<string>();
@@ -370,15 +364,10 @@ export async function createTerm(options: TermOptions): Promise<Term> {
           next.pointerShape !== currentCaps.pointerShape ||
           next.colors !== currentCaps.colors ||
           next.trueColor !== currentCaps.trueColor ||
-          next.styledUnderline !== currentCaps.styledUnderline
+          next.styledUnderline !== currentCaps.styledUnderline ||
+          next.kittyGraphics !== currentCaps.kittyGraphics
         ) {
-          native.setCapabilities({
-            syncOutput: next.syncOutput,
-            pointerShape: next.pointerShape,
-            colors: next.colors,
-            trueColor: next.trueColor,
-            styledUnderline: next.styledUnderline,
-          });
+          native.setCapabilities(next);
         }
         if (
           next.theme.foreground !== currentCaps.theme.foreground ||

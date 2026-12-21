@@ -1,6 +1,7 @@
 import { describe, expect, it } from "./suite.ts";
 import { createTerm } from "../term.ts";
 import { close, fixed, grow, type Op, open, text } from "../ops.ts";
+import { TRUECOLOR_INFO } from "./caps.ts";
 import { print } from "./print.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -59,6 +60,52 @@ describe("cell coverage", () => {
   it("draws an edge exactly halfway into a cell from that cell", async () => {
     expect(await draw(panel(0.5), 12, 4)).toEqual(
       ["zero", "one", "two-long", "three"].join("\n"),
+    );
+  });
+
+  it("fits all four corners of a transitioning box at rest", async () => {
+    let term = await createTerm({
+      width: 4,
+      height: 3,
+      terminfo: TRUECOLOR_INFO,
+    });
+    let box = (offset: number, ...behind: Op[]): Op[] => [
+      open("root", {
+        layout: { width: grow(), height: grow() },
+        bg: "#121216",
+      }),
+      ...behind,
+      open("box", {
+        layout: { width: fixed(3), height: fixed(2) },
+        floating: { x: offset, y: offset, attachTo: "parent" },
+        bg: "#ff0000",
+        transition: { duration: 0.5, properties: ["position"] },
+      }),
+      close(),
+      close(),
+    ];
+
+    let frame = term.render(box(0.25));
+    expect(trim(print(decode(frame.output), 4, 3))).toEqual(
+      ["▎▆▆▎", "▎  ▎", "▆▆▆▎"].join("\n"),
+    );
+    // print() strips colors. Check the top-left corner by drawing its exact
+    // match underneath it. The background of ▎ is 3/4 red and 1/4 paper.
+    let corner = text("▎", { color: "#121216", bg: "#c40506" });
+    expect(term.render(box(0.25, corner)).output).toHaveLength(0);
+
+    term.update([{ type: "capability", key: "kitty-graphics", value: true }]);
+    let fallback = term.render(box(0.25), { mode: "line" });
+    expect(trim(print(decode(fallback.output), 4, 3))).toEqual(
+      [" ▆▆", "▎  ▎", " ▆▆"].join("\n"),
+    );
+    term.update([{ type: "capability", key: "kitty-graphics", value: false }]);
+
+    // A half-cell offset puts an exact quadrant in each corner.
+    term.render(box(0.5), { deltaTime: 0.5 });
+    let settled = term.render(box(0.5), { mode: "line", deltaTime: 0.5 });
+    expect(trim(print(decode(settled.output), 4, 3))).toEqual(
+      ["▗▄▄▖", "▌  ▌", "▝▄▄▘"].join("\n"),
     );
   });
 

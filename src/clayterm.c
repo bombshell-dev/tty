@@ -17,6 +17,7 @@
 #include "clayterm.h"
 #include "transitions.h"
 #include "../clay/clay.h"
+#include "block.h"
 #include "buffer.h"
 #include "cell.h"
 #include "frame.h"
@@ -40,6 +41,8 @@ struct Clayterm {
   int w, h;
   uint32_t runlist_capacity;
   FrameContext frames;
+  /* Its address identifies plain boxes with a position or size transition. */
+  ElementPaint motion_paint;
   Clay_Context *clay;
   /* RENDER_CAP_* bits pushed by the host via set_capabilities(), retained
    * across resize updates. */
@@ -900,16 +903,21 @@ static int covers_whole_cell(Clay_BoundingBox b) {
   return xi0 < (int)r && yi0 < (int)btm;
 }
 
-/* Solid interior plus four coverage boundary lines. Corners are left empty:
- * both fractions meet in one cell and a single eighth-block can't express
- * an L-corner, and the quadrant/octant glyphs that could are either too
- * coarse (quadrant = hard half-by-half paint regardless of sliver size) or
- * too poorly supported in terminal fonts (Unicode 16 octants) to be safe
- * mid-animation. A missing corner sliver reads as a faint notch, which is
- * far less distracting than the over-ink one axis claiming the cell would
- * produce. */
+/* Fit only over plain RGB paper. A blank cell can still be the trailing
+ * half of a wide glyph. */
+static void render_corner(struct Clayterm *ct, int x, int y, Fill fill) {
+  Cell *c = visible_cell(ct, x, y);
+  if (!c || c->ch != ' ' || c->fg != ATTR_DEFAULT || (c->bg & ATTR_DEFAULT) ||
+      c->combining[0] || c->link || c->ul || c->edge_side ||
+      (x > 0 && wcwidth(c[-1].ch) > 1))
+    return;
+  Block block = fit_block(fill, c->bg);
+  if (block.fg != c->bg || block.bg != c->bg)
+    setcell(ct, x, y, block.ch, block.fg, block.bg, 0);
+}
+
 static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
-                            uint32_t fill) {
+                            uint32_t fill, bool corners) {
   float l = b.x, r = b.x + b.width;
   float t = b.y, btm = b.y + b.height;
 
@@ -929,7 +937,7 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
   float tf = (float)yi0 - t;
   float bf = btm - (float)yi1;
 
-  /* edges span the interior extent only; corner cells stay blank (see above) */
+  /* Leave the corners for the two-axis fit below. */
   for (int x = xi0; x < xi1; x++) {
     if (tf > 0.0f)
       edge_cell(ct, x, yi0 - 1, EDGE_TOP, tf, fill);
@@ -942,6 +950,18 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
     if (rf > 0.0f)
       edge_cell(ct, xi1, y, EDGE_RIGHT, rf, fill);
   }
+
+  if (!corners || ct->frames.current->clip.enabled || l < 0 || t < 0 ||
+      r > ct->w || btm > ct->h)
+    return;
+  if (lf > 0 && tf > 0)
+    render_corner(ct, xi0 - 1, yi0 - 1, (Fill){{1 - lf, 1 - tf, 1, 1}, fill});
+  if (rf > 0 && tf > 0)
+    render_corner(ct, xi1, yi0 - 1, (Fill){{0, 1 - tf, rf, 1}, fill});
+  if (lf > 0 && bf > 0)
+    render_corner(ct, xi0 - 1, yi1, (Fill){{1 - lf, 0, 1, bf}, fill});
+  if (rf > 0 && bf > 0)
+    render_corner(ct, xi1, yi1, (Fill){{0, 0, rf, bf}, fill});
 }
 
 /* Return the byte length of the first `cps` code points of `start`,
@@ -1898,6 +1918,14 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
 
       if (!opened)
         break;
+      /* Use the declared transition so corners keep their shape at rest.
+       * Borders and thin lines already use userData for their own paint. */
+      if (id_len && !decl.userData &&
+          (decl.transition.properties &
+           CLAY_TRANSITION_PROPERTY_BOUNDING_BOX) &&
+          !(mask & (CLAYTERM_PROP_CLIP | CLAYTERM_PROP_CORNER_RADIUS |
+                    CLAYTERM_PROP_BG_SYMBOLIC)))
+        decl.userData = &ct->motion_paint;
       Clay__ConfigureOpenElement(decl);
 
       if (cursor < POINTER_SHAPE_COUNT && (ct->caps & RENDER_CAP_POINTER_SHAPE))
@@ -2074,9 +2102,14 @@ static void draw_current_frame(struct Clayterm *ct,
     switch (cmd->commandType) {
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
       if (covers_whole_cell(box)) {
-        render_rect_cov(ct, box,
-                        color(cmd->renderData.rectangle.backgroundColor));
-        render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
+        Clay_Color bg = cmd->renderData.rectangle.backgroundColor;
+        bool motion = cmd->userData == &ct->motion_paint;
+        bool corners = motion && bg.a == 255 && !ct_color_is_terminal(bg) &&
+                       (ct->caps & RENDER_CAP_TRUE_COLOR) &&
+                       !(ct->caps & RENDER_CAP_KITTY_GRAPHICS);
+        render_rect_cov(ct, box, color(bg), corners);
+        if (!motion)
+          render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
       } else
         render_rect(ct, x0, y0, x1, y1, cmd);
       break;

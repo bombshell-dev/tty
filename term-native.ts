@@ -56,12 +56,14 @@ export interface RenderCapabilities {
   colors: number;
   trueColor: boolean;
   styledUnderline: boolean;
+  kittyGraphics?: boolean;
 }
 
 const RENDER_CAP_SYNC_OUTPUT = 1 << 0;
 const RENDER_CAP_POINTER_SHAPE = 1 << 1;
 const RENDER_CAP_TRUE_COLOR = 1 << 2;
 const RENDER_CAP_STYLED_UNDERLINE = 1 << 3;
+const RENDER_CAP_KITTY_GRAPHICS = 1 << 4;
 
 /** Pointer passed to reduce(): absent, up, or down. */
 export const POINTER_ABSENT = 0;
@@ -210,7 +212,8 @@ export async function createTermNative(
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
       (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0) |
       (next.trueColor ? RENDER_CAP_TRUE_COLOR : 0) |
-      (next.styledUnderline ? RENDER_CAP_STYLED_UNDERLINE : 0);
+      (next.styledUnderline ? RENDER_CAP_STYLED_UNDERLINE : 0) |
+      (next.kittyGraphics ? RENDER_CAP_KITTY_GRAPHICS : 0);
     ct.set_capabilities(statePtr!, flags, next.colors);
   }
 
