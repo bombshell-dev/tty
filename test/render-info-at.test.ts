@@ -117,6 +117,26 @@ describe("RenderInfo.at", () => {
     expect(info.at(0, Infinity)).toEqual([]);
   });
 
+  it("finds elements after many frames of ids that never repeat", () => {
+    let rows = (frame: number) => [
+      open("root", {
+        layout: { width: grow(), height: grow(), direction: "ttb" },
+      }),
+      ...Array.from({ length: 20 }, (_, i) => [
+        open(`frame-${frame}-row-${i}`, {
+          layout: { width: grow(), height: fixed(1) },
+        }),
+        close(),
+      ]).flat(),
+      close(),
+    ];
+    // Far more distinct ids than the element capacity of a 40x10 grid.
+    for (let frame = 0; frame < 500; frame++) {
+      let { info } = term.render(rows(frame));
+      expect(info.at(0, 0)).toEqual([`frame-${frame}-row-0`, "root"]);
+    }
+  });
+
   it("returns [] after the next render", () => {
     let first = term.render(layout());
     term.render(layout());

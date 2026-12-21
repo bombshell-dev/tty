@@ -1,0 +1,101 @@
+Drop element ids that no element declared last frame. Clay never frees an
+id, so ids that come and go fill the map for the life of the context, and
+every element after that gets no hash map item: no hit testing, pointer
+events or at() until a resize re-creates the context. A frame that exceeds
+the element capacity declares nothing new, since Clay discards its layout.
+Ids that transition data still refers to stay. Look an id up before refusing
+a full map, so the frame after an overflow finds the ids it shares with it.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -1813,9 +1813,6 @@
+ 
+ Clay_LayoutElementHashMapItem* Clay__AddHashMapItem(Clay_ElementId elementId, Clay_LayoutElement* layoutElement) {
+     Clay_Context* context = Clay_GetCurrentContext();
+-    if (context->layoutElementsHashMapInternal.length == context->layoutElementsHashMapInternal.capacity - 1) {
+-        return NULL;
+-    }
+     Clay_LayoutElementHashMapItem item = { .elementId = elementId, .layoutElement = layoutElement, .nextIndex = -1, .generation = context->generation + 1, .appearedThisFrame = true };
+     uint32_t hashBucket = elementId.id % context->layoutElementsHashMap.capacity;
+     int32_t hashItemPrevious = -1;
+@@ -1848,6 +1845,10 @@
+         hashItemPrevious = hashItemIndex;
+         hashItemIndex = hashItem->nextIndex;
+     }
++    // Checked after the lookup, so an id already in the map is found even when the map is full.
++    if (context->layoutElementsHashMapInternal.length == context->layoutElementsHashMapInternal.capacity - 1) {
++        return NULL;
++    }
+     Clay_LayoutElementHashMapItem *hashItem = Clay__LayoutElementHashMapItemArray_Add(&context->layoutElementsHashMapInternal, item);
+     hashItem->debugData = Clay__DebugElementDataArray_Add(&context->debugElementData, CLAY__INIT(Clay__DebugElementData) CLAY__DEFAULT_STRUCT);
+     if (hashItemPrevious != -1) {
+@@ -1858,6 +1859,60 @@
+     return hashItem;
+ }
+ 
++bool Clay__HashMapItemHasTransition(Clay_Context* context, uint32_t id) {
++    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
++        Clay__TransitionDataInternal *data = Clay__TransitionDataInternalArray_Get(&context->transitionDatas, i);
++        if (data->elementId == id || data->parentId == id) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// Whether an id stays in the map at the start of a layout, after the generation bump: an item last frame
++// declared equals the generation. Last frame declared nothing new if it exceeded the element capacity, since
++// Clay discarded its layout.
++bool Clay__HashMapItemIsCurrent(Clay_Context* context, Clay_LayoutElementHashMapItem *item) {
++    if (item->generation < context->generation) {
++        return false;
++    }
++    return !(context->booleanWarnings.maxElementsExceeded && item->appearedThisFrame);
++}
++
++// Drop the ids that no element declared last frame. Nothing else frees them, so ids that come and go would fill
++// the map for the life of the context, and every element after that would get no hash map item (no hit testing).
++// Ids that transition data still refers to stay. Runs before booleanWarnings resets.
++void Clay__RemoveStaleHashMapItems(Clay_Context* context) {
++    Clay__LayoutElementHashMapItemArray *items = &context->layoutElementsHashMapInternal;
++    int32_t kept = 0;
++    while (kept < items->length && Clay__HashMapItemIsCurrent(context, &items->internalArray[kept])) {
++        kept++;
++    }
++    if (kept == items->length) {
++        return;
++    }
++    for (int32_t i = kept; i < items->length; i++) {
++        Clay_LayoutElementHashMapItem item = items->internalArray[i];
++        if (!Clay__HashMapItemIsCurrent(context, &item) && !Clay__HashMapItemHasTransition(context, item.elementId.id)) {
++            continue;
++        }
++        // Items and their debug data are added together, so they share an index.
++        context->debugElementData.internalArray[kept] = *item.debugData;
++        item.debugData = &context->debugElementData.internalArray[kept];
++        items->internalArray[kept++] = item;
++    }
++    items->length = kept;
++    context->debugElementData.length = kept;
++    for (int32_t i = 0; i < context->layoutElementsHashMap.capacity; i++) {
++        context->layoutElementsHashMap.internalArray[i] = -1;
++    }
++    for (int32_t i = 0; i < kept; i++) {
++        uint32_t hashBucket = items->internalArray[i].elementId.id % context->layoutElementsHashMap.capacity;
++        items->internalArray[i].nextIndex = context->layoutElementsHashMap.internalArray[hashBucket];
++        context->layoutElementsHashMap.internalArray[hashBucket] = i;
++    }
++}
++
+ Clay_LayoutElementHashMapItem *Clay__GetHashMapItem(uint32_t id) {
+     Clay_Context* context = Clay_GetCurrentContext();
+     uint32_t hashBucket = id % context->layoutElementsHashMap.capacity;
+@@ -4366,6 +4421,7 @@
+     Clay_Context* context = Clay_GetCurrentContext();
+     Clay__InitializeEphemeralMemory(context);
+     context->generation++;
++    Clay__RemoveStaleHashMapItems(context);
+     context->dynamicElementIndex = 0;
+     // Set up the root container that covers the entire window
+     Clay_Dimensions rootDimensions = {context->layoutDimensions.width, context->layoutDimensions.height};
