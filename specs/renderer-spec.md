@@ -652,6 +652,11 @@ is left as it was, and one rounded to full coverage is filled.
   the two rounded portions together span the cell, the paper is that box's
   background color. Boxes that meet inside a cell show both of their colors, in
   either paint order.
+- When two opposite edges share a cell and their rounded coverage leaves a gap,
+  draw the larger portion against the paper beneath both edges. On a tie, draw
+  the portion at the top or left of the cell. If a right or upper block would
+  round that portion to a full cell, use a half block to keep the gap visible.
+  Overlapping edges paint in order.
 - A cell the box covers only part of along both axes (a corner) is left as it
   was. One block glyph cannot show an L-shaped corner.
 - An edge cell clears the cell's character, combining marks, underline and link
