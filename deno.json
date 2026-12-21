@@ -3,6 +3,7 @@
   "license": "MIT",
   "tasks": {
     "test": "deno test --allow-read --allow-write",
+    "test:terminal": "deno test --node-modules-dir=manual --allow-read --allow-write=build/terminal test/terminal/subcell.ts -- --artifacts",
     "fmt": "deno fmt && clang-format -i src/*.c src/*.h",
     "fmt:check": "deno fmt --check && clang-format --dry-run --Werror src/*.c src/*.h",
     "build:npm": "deno run -A tasks/build-npm.ts",
@@ -15,6 +16,7 @@
     "@std/testing": "jsr:@std/testing@1",
     "@std/expect": "jsr:@std/expect@1",
     "@sinclair/typebox": "npm:@sinclair/typebox@^0.34",
+    "@types/node": "npm:@types/node@24",
     "dnt": "jsr:@deno/dnt@0.42.3",
     "effection": "npm:effection@^4.0.2",
     "@std/encoding": "jsr:@std/encoding@1",
