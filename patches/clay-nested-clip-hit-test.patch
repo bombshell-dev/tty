@@ -1,0 +1,45 @@
+Test a point against every clip region above an element, not just the nearest,
+so the pointer is never over a cell the element is not drawn on (renderer-spec
+7.5). A floating element is drawn inside only its own clip region, so the walk
+stops there.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -4094,6 +4094,22 @@
+     Clay_GetCurrentContext()->layoutDimensions = dimensions;
+ }
+ 
++// Test the point against every clip region above an element, up to the one its tree root is drawn inside.
++bool Clay__PointIsInsideClips(Clay_Vector2 point, uint32_t clipElementId, uint32_t rootClipElementId) {
++    Clay_Context* context = Clay_GetCurrentContext();
++    while (clipElementId != 0) {
++        Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
++        if (!Clay__PointIsInsideRect(point, clipItem->boundingBox)) {
++            return false;
++        }
++        if (clipElementId == rootClipElementId || clipItem->generation <= context->generation) {
++            break;
++        }
++        clipElementId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(clipItem->layoutElement - context->layoutElements.internalArray));
++    }
++    return true;
++}
++
+ CLAY_WASM_EXPORT("Clay_SetPointerState")
+ void Clay_SetPointerState(Clay_Vector2 position, bool isPointerDown) {
+     Clay_Context* context = Clay_GetCurrentContext();
+@@ -4137,12 +4153,11 @@
+ 
+             Clay_LayoutElementHashMapItem *mapItem = Clay__GetHashMapItem(currentElement->id); // TODO think of a way around this, maybe the fact that it's essentially a binary tree limits the cost, but the worst case is not great
+             int32_t clipElementId = Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(currentElement - context->layoutElements.internalArray));
+-            Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
+             if (mapItem && mapItem->generation > context->generation) {
+                 Clay_BoundingBox elementBox = mapItem->boundingBox;
+                 elementBox.x -= root->pointerOffset.x;
+                 elementBox.y -= root->pointerOffset.y;
+-                if ((Clay__PointIsInsideRect(position, elementBox)) && (clipElementId == 0 || (Clay__PointIsInsideRect(position, clipItem->boundingBox)) || context->externalScrollHandlingEnabled)) {
++                if ((Clay__PointIsInsideRect(position, elementBox)) && (context->externalScrollHandlingEnabled || Clay__PointIsInsideClips(position, (uint32_t)clipElementId, root->clipElementId))) {
+                     if (!skipTree) {
+                         if (mapItem->onHoverFunction) {
+                             mapItem->onHoverFunction(mapItem->elementId, context->pointerInfo, mapItem->hoverFunctionUserData);

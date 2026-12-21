@@ -195,6 +195,82 @@ after1`.slice(1));
     expect(info.at(12, 0)).toEqual(["item", "menu"]);
   });
 
+  // The outer clip shows rows 0-2. The inner clip is taller, so its box still
+  // covers rows 3-7, which are not drawn.
+  function nestedClips(children: Op[]): Op[] {
+    return [
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("outer", {
+        layout: { width: fixed(10), height: fixed(3) },
+        clip: { vertical: true },
+      }),
+      open("inner", {
+        layout: { width: fixed(10), height: fixed(8), direction: "ttb" },
+        clip: { horizontal: true },
+      }),
+      ...children,
+      close(),
+      close(),
+      close(),
+    ];
+  }
+
+  let tall = open("tall", { layout: { width: fixed(10), height: fixed(8) } });
+
+  it("excludes the part of an element outside an outer clip", () => {
+    let { info } = term.render(nestedClips([tall, close()]));
+    expect(info.at(1, 2)).toEqual(["tall", "inner", "outer", "root"]);
+    expect(info.at(1, 3)).toEqual(["root"]);
+    expect(info.at(1, 7)).toEqual(["root"]);
+  });
+
+  it("applies every clip above an element", () => {
+    let { info } = term.render(nestedClips([
+      open("innermost", {
+        layout: { width: fixed(10), height: fixed(8) },
+        clip: { horizontal: true },
+      }),
+      tall,
+      close(),
+      close(),
+    ]));
+    expect(info.at(1, 2)).toEqual([
+      "tall",
+      "innermost",
+      "inner",
+      "outer",
+      "root",
+    ]);
+    expect(info.at(1, 3)).toEqual(["root"]);
+  });
+
+  it("does not clip an unclipped floating element declared in nested clips", () => {
+    let { info } = term.render(nestedClips([
+      open("menu", {
+        layout: { width: fixed(10), height: fixed(8) },
+        floating: { attachTo: "parent", clipTo: "none" },
+      }),
+      close(),
+    ]));
+    expect(info.at(1, 2)).toEqual(["menu"]);
+    expect(info.at(1, 7)).toEqual(["menu"]);
+  });
+
+  it("covers the drawn cells of a floating element clipped to its parent", () => {
+    let { info, output } = term.render(nestedClips([
+      open("menu", {
+        layout: { width: fixed(10), height: fixed(9) },
+        floating: { attachTo: "parent", clipTo: "attached-parent" },
+      }),
+      text("1\n2\n3\n4\n5\n6\n7\n8\n9"),
+      close(),
+    ]));
+    let drawn = print(new TextDecoder().decode(output), 40, 10).split("\n");
+    for (let y = 0; y < 10; y++) {
+      expect(info.at(0, y).includes("menu")).toBe(drawn[y].trim() !== "");
+    }
+  });
+
   it("puts higher floating layers first", () => {
     let { info } = term.render(layout([
       ...overlay("high", { zIndex: 2, pointerCaptureMode: "passthrough" }, [
