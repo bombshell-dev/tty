@@ -1249,6 +1249,49 @@ hi
       ]);
     });
 
+    it("has no cell size until the terminal reports one", () => {
+      expect(term.capabilities.cellSize).toBeUndefined();
+    });
+
+    it("takes a cell-size event as is", () => {
+      term.update([cellSize(9, 19)]);
+      expect(term.capabilities.cellSize).toEqual({ width: 9, height: 19 });
+      expect(Object.isFrozen(term.capabilities.cellSize)).toBe(true);
+    });
+
+    it("divides a text-area-size event by the grid, rounding down", async () => {
+      let term = await createTerm({ width: 40, height: 10 });
+      term.update([textAreaSize(405, 209)]);
+      expect(term.capabilities.cellSize).toEqual({ width: 10, height: 20 });
+    });
+
+    it("divides by the grid in effect when the event is folded", async () => {
+      let term = await createTerm({ width: 40, height: 10 });
+      term.update([
+        { type: "resize", width: 20, height: 5 },
+        textAreaSize(400, 200),
+      ]);
+      expect(term.capabilities.cellSize).toEqual({ width: 20, height: 40 });
+    });
+
+    it("keeps the cell size when a text area is smaller than the grid", async () => {
+      let term = await createTerm({ width: 40, height: 10 });
+      term.update([cellSize(8, 17), textAreaSize(39, 200)]);
+      expect(term.capabilities.cellSize).toEqual({ width: 8, height: 17 });
+    });
+
+    it("ends with the reported cell size when both queries are answered", async () => {
+      let term = await createTerm({ width: 40, height: 10 });
+      term.update([textAreaSize(400, 200), cellSize(8, 17)]);
+      expect(term.capabilities.cellSize).toEqual({ width: 8, height: 17 });
+    });
+
+    it("keeps the cell size across a resize", async () => {
+      let term = await createTerm({ width: 40, height: 10 });
+      term.update([cellSize(8, 17), { type: "resize", width: 20, height: 5 }]);
+      expect(term.capabilities.cellSize).toEqual({ width: 8, height: 17 });
+    });
+
     it("treats probe-complete as a no-op", () => {
       let before = term.capabilities;
       term.update([{ type: "probe-complete" }]);
@@ -1606,3 +1649,15 @@ hi
     });
   });
 });
+
+function cellSize(width: number, height: number): InputEvent {
+  return { type: "capability", key: "cell-size", value: { width, height } };
+}
+
+function textAreaSize(width: number, height: number): InputEvent {
+  return {
+    type: "capability",
+    key: "text-area-size",
+    value: { width, height },
+  };
+}

@@ -6,7 +6,7 @@ import {
   POINTER_DOWN,
   POINTER_UP,
 } from "./term-native.ts";
-import type { InputEvent, KittyKeyboardFlag } from "./input.ts";
+import type { InputEvent, KittyKeyboardFlag, PixelSize } from "./input.ts";
 import type { Capabilities, Rgb, TerminalInfo } from "./terminfo.ts";
 
 export type { BoundingBox };
@@ -31,6 +31,8 @@ export interface RuntimeCapabilities extends Capabilities {
   readonly kittyKeyboard: boolean;
   readonly kittyKeyboardFlags: readonly KittyKeyboardFlag[];
   readonly kittyGraphics: boolean;
+  /** One cell's size in pixels; absent until the terminal reports it. */
+  readonly cellSize?: PixelSize;
   readonly theme: {
     readonly foreground?: Rgb;
     readonly background?: Rgb;
@@ -46,6 +48,7 @@ export interface RuntimeCapabilities extends Capabilities {
 function applyUpdate(
   current: RuntimeCapabilities,
   event: InputEvent,
+  grid: { width: number; height: number },
 ): RuntimeCapabilities {
   if (event.type !== "capability") {
     return current;
@@ -93,6 +96,17 @@ function applyUpdate(
     case "pointer-shape":
       next = { ...current, pointerShape: event.value };
       break;
+    case "cell-size":
+      next = { ...current, cellSize: Object.freeze({ ...event.value }) };
+      break;
+    case "text-area-size": {
+      let width = Math.floor(event.value.width / grid.width);
+      let height = Math.floor(event.value.height / grid.height);
+      next = width > 0 && height > 0
+        ? { ...current, cellSize: Object.freeze({ width, height }) }
+        : current;
+      break;
+    }
     default:
       next = current;
   }
@@ -335,7 +349,7 @@ export async function createTerm(options: TermOptions): Promise<Term> {
 
     update(events: readonly InputEvent[]): void {
       for (let c of events) {
-        let next = applyUpdate(currentCaps, c);
+        let next = applyUpdate(currentCaps, c, { width, height });
 
         if (c.type === "resize") {
           let w = c.width;

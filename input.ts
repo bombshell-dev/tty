@@ -8,6 +8,7 @@
 
 import {
   CAP_BACKGROUND_COLOR,
+  CAP_CELL_SIZE,
   CAP_COLOR_SCHEME,
   CAP_COLORDEPTH,
   CAP_CURSOR_COLOR,
@@ -17,6 +18,7 @@ import {
   CAP_KITTY_KEYBOARD_FLAGS,
   CAP_POINTER_SHAPE,
   CAP_SYNC_OUTPUT,
+  CAP_TEXT_AREA_SIZE,
   COLOR_SCHEME_DARK,
   COLORDEPTH_TRUECOLOR,
   createInputNative,
@@ -480,7 +482,23 @@ export type CapabilityEvent =
     readonly type: "capability";
     readonly key: "pointer-shape";
     readonly value: boolean;
+  }
+  | {
+    readonly type: "capability";
+    readonly key: "text-area-size";
+    readonly value: PixelSize;
+  }
+  | {
+    readonly type: "capability";
+    readonly key: "cell-size";
+    readonly value: PixelSize;
   };
+
+/** A size in pixels, as XTWINOPS reports it. */
+export interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
 
 export type { Rgb };
 
@@ -805,6 +823,18 @@ function mapCapEvent(
         type: "capability",
         key: "pointer-shape",
         value: native.ch !== 0,
+      };
+    case CAP_TEXT_AREA_SIZE:
+      return {
+        type: "capability",
+        key: "text-area-size",
+        value: { width: native.w, height: native.h },
+      };
+    case CAP_CELL_SIZE:
+      return {
+        type: "capability",
+        key: "cell-size",
+        value: { width: native.w, height: native.h },
       };
     default:
       return undefined;
