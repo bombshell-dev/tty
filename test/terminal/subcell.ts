@@ -1,6 +1,7 @@
 import { animate, regionLocator, type TerminalColor } from "ghostwright";
 import {
   initialState,
+  rotateGrid,
   slideDiagonal,
   view,
 } from "../../examples/transitions/subcell.ts";
@@ -328,6 +329,36 @@ describe("sub-cell demo", () => {
       expect(lastMoving).not.toHaveStyle({ background: PAPER });
       expect(t.element("grid").edge("top").text().trim()).toBe("");
       expect(t.element("hintbar")).toContainText("q quit");
+    });
+  });
+
+  it("brings all six boxes through the center of a half-turn", async (test) => {
+    let viewport = { columns: 39, rows: 14 };
+    await using t = await fixture(test, { viewport });
+    let start = initialState();
+    let end = { ...start, boxes: rotateGrid(start.boxes) };
+    let positions = () =>
+      start.boxes.map(({ id }) => t.element(`box:${id}`).bounds);
+
+    await t.capture(async (scope) => {
+      await scope.draw(view(start, viewport.columns));
+      let slots = positions();
+      let orange = t.element("box:0").cells()[0].style.background;
+      let center = { ...slots[1], row: (slots[1].row + slots[4].row) / 2 };
+
+      let turn = animate(
+        { durationMs: 500, fps: 64 },
+        (_, { timeMs, nextDeltaMs }) => {
+          t.render(view(end, viewport.columns), nextDeltaMs / 1000);
+          if (timeMs === 250) {
+            expect(positions()).toEqual(slots.map(() => center));
+            expect(t.element("box:0")).toHaveStyle({ background: orange });
+          }
+        },
+      );
+
+      await turn(scope);
+      expect(positions()).toEqual(slots.toReversed());
     });
   });
 });
