@@ -89,8 +89,11 @@ interface Term {
 ```
 
 `addAsset()` copies the bytes into the Term and returns a handle. The Term
-assigns the id, so independent consumers cannot collide. It emits nothing: the
-upload happens in the first render that draws the asset.
+assigns the id, so independent consumers cannot collide. Ids are also the
+terminal's image ids, which every program drawing on that terminal shares, and
+sending an id again replaces that image. So each Term numbers its assets from a
+random start between 1 and 2^32 − 1, counting up and skipping 0. It emits
+nothing: the upload happens in the first render that draws the asset.
 
 An asset is immutable. To change pixels, a caller adds a new asset, draws it,
 and removes the old one.
