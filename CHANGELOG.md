@@ -1,5 +1,11 @@
 # @bomb.sh/tty
 
+## 0.14.2
+
+### Patch Changes
+
+- [#215](https://github.com/bombshell-dev/tty/pull/215) [`f5a00f9`](https://github.com/bombshell-dev/tty/commit/f5a00f90b92a524f86296bd6a31fd8ca94f993b4) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes children of an off-screen `clip` element drawing unclipped where they overflow back on screen. Drawing now matches pointer events and `info.at(x, y)`.
+
 ## 0.14.1
 
 ### Patch Changes
