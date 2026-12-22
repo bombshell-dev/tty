@@ -1322,9 +1322,10 @@ terminal-management operations:
 
 These are the caller's responsibility. The renderer's output contains only the
 escape sequences needed to render the frame content (cursor positioning for cell
-writes, SGR attributes for styling, OSC 8 for linked text (§7.13), and UTF-8
-text) and, when a `caret` declaration is present, the cursor-positioning and
-cursor-visibility sequences specified in §7.6.
+writes, SGR attributes for styling, OSC 8 for linked text (§7.13), Kitty
+graphics commands for graphics (§7.6), and UTF-8 text) and, when a `caret`
+declaration is present, the cursor-positioning and cursor-visibility sequences
+specified in §7.6.
 
 Capability-specific output modes are not terminal-state management owned by the
 foundation renderer. Each capability section of §7 defines its own state

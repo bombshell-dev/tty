@@ -96,7 +96,8 @@ An asset is immutable. To change pixels, a caller adds a new asset, draws it,
 and removes the old one.
 
 `removeAsset()` releases the copy. The next render deletes the terminal's image
-and its placements. Removing an asset twice has no effect.
+and its placements. Removing an asset twice, or an asset from another Term, has
+no effect.
 
 The Term stores and uploads the bytes as given, and neither encodes nor decodes
 them. An encoded bitmap saves memory in the Term and output, but not memory in
@@ -115,9 +116,10 @@ An asset can occupy memory in two places, and each has its own limit.
 **In the Term.** An asset stays until the caller removes it. The Term never
 evicts one, because a handle the caller holds must stay valid.
 `createTerm({
-assetBytes })` sets the limit. Space from removed assets is
-reused, but WebAssembly memory does not shrink, so a Term keeps its peak size
-until it is collected. A Term without assets reserves no storage for them.
+assetBytes })` sets the limit, an integer from 0 to 2^32 − 1. Any
+other value throws a `RangeError`. Space from removed assets is reused, but
+WebAssembly memory does not shrink, so a Term keeps its peak size until it is
+collected. A Term without assets reserves no storage for them.
 
 **In the terminal.** The Term counts the decoded size of every image it has
 uploaded. When a frame would pass the limit, the render deletes images the frame
@@ -273,6 +275,9 @@ _This section is normative._
 - `pixels` has no `encoding` and is not exactly `width * height * 4` bytes
 - the stored bytes would pass `assetBytes`
 
+It throws a `TypeError`, and changes nothing, when `pixels` is not a
+`Uint8Array` or `encoding` is neither `"deflate"` nor `"png"`.
+
 A frame holds at most 1024 placements. A graphic whose pieces do not all fit is
 not drawn at all, and the render reports `GRAPHICS_CAPACITY` in its errors.
 
@@ -280,7 +285,13 @@ A graphic that uses a removed asset is not drawn, and the render reports
 `GRAPHICS_ASSET`.
 
 A `source` or `slice` that reaches outside the asset is invalid input and fails
-validation.
+validation, and so does a graphic whose asset came from another Term. Without
+validation, a graphic whose `source` or `slice` reaches outside the asset the
+Term stores under its id is not drawn, and the render reports `GRAPHICS_ASSET`.
+
+`x` and `y` are integers from −2^24 to 2^24, and each side of `outset` is an
+integer from 0 to 2^24. Values outside those ranges fail validation, and are
+clamped to them without validation.
 
 ## 10. Testing
 
