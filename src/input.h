@@ -80,6 +80,9 @@
 #define CAP_POINTER_SHAPE 8
 #define CAP_COLOR_SCHEME 9
 #define CAP_KITTY_KEYBOARD_FLAGS 10
+/* Pixel sizes travel in the w and h fields instead of ch. */
+#define CAP_TEXT_AREA_SIZE 11
+#define CAP_CELL_SIZE 12
 
 /* CAP_COLOR_SCHEME ch values (DECDSR 997 Ps). */
 #define COLOR_SCHEME_DARK 1

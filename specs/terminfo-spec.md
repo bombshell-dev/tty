@@ -300,7 +300,22 @@ type CapabilityEvent =
     readonly type: "capability";
     readonly key: "pointer-shape";
     readonly value: boolean;
+  }
+  | {
+    readonly type: "capability";
+    readonly key: "text-area-size";
+    readonly value: PixelSize;
+  }
+  | {
+    readonly type: "capability";
+    readonly key: "cell-size";
+    readonly value: PixelSize;
   };
+
+interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
 ```
 
 Each variant maps to at least one probe query. The `key` identifies the
@@ -319,6 +334,8 @@ capability; the `value` is the terminal's answer. Capability references per
 | `kitty-keyboard-flags` | `CSI ? u`                          | [`kitty-keyboard-protocol`](https://terminfo.dev/extensions/kitty-keyboard-protocol)            |
 | `kitty-graphics`       | APC `_G…`                          | [`kitty-graphics-protocol`](https://terminfo.dev/extensions/kitty-graphics-protocol)            |
 | `pointer-shape`        | OSC 22                             | [`osc-22-pointer-shape`](https://terminfo.dev/extensions/osc-22-pointer-shape)                  |
+| `text-area-size`       | XTWINOPS 14 (`CSI 14 t`)           | —                                                                                               |
+| `cell-size`            | XTWINOPS 16 (`CSI 16 t`)           | —                                                                                               |
 
 **Color values.** `Rgb` values in probe responses MUST be recognized in at least
 the `rgb:RR/GG/BB` (1–4 hex digits per channel) and `#`-hash forms.
@@ -393,6 +410,14 @@ releases and repeats, except for Enter, Tab and Backspace: those report releases
 only when `"report-all-keys-as-escape-codes"` is also in the list. Both flags
 together are the evidence that every key reports its release.
 
+**XTWINOPS 14 and 16.** The terminal answers `CSI 14 t` with
+`CSI 4 ; height ; width t`, the text area size in pixels, and `CSI 16 t` with
+`CSI 6 ; height ; width t`, the size of one cell in pixels. The parser emits
+`{ key: "text-area-size", value: { width, height } }` for the first and
+`{ key: "cell-size", value: { width, height } }` for the second. A reply with
+zero in either dimension, or a dimension that overflows the parser's numeric
+parameter limit, is consumed and emits no event.
+
 **DA1.** The DA1 reply is the probe fence. It MUST NOT surface as a
 `CapabilityEvent`. The parser emits a `ProbeCompleteEvent` for it (§9.2).
 
@@ -404,6 +429,7 @@ interface RuntimeCapabilities extends Capabilities {
   readonly kittyKeyboard: boolean;
   readonly kittyKeyboardFlags: readonly KittyKeyboardFlag[];
   readonly kittyGraphics: boolean;
+  readonly cellSize?: PixelSize;
   readonly theme: {
     readonly foreground?: Rgb;
     readonly background?: Rgb;
@@ -423,6 +449,17 @@ CapabilityEvent) plus all other `CapabilityEvent` values folded in so far. The
 `trueColor` field reflects the latest evidence at any precedence level; a
 `colordepth` probe event overrides the static value. `theme.scheme` holds the
 latest `color-scheme` event and is absent until one arrives.
+
+`cellSize` is the size of one terminal cell in pixels, absent until evidence
+arrives. A `cell-size` event sets it to the event's value. A `text-area-size`
+event sets it to the text area divided by the grid dimensions the Term holds
+when the event is folded, each axis rounded down; a result of zero in either
+axis leaves `cellSize` unchanged. The probe orders query 13 after query 12, so a
+terminal that answers both ends with the cell size it reports directly.
+
+A resize leaves `cellSize` unchanged. A font size change resizes the cell, so a
+host that draws in pixels re-sends `CSI 16 t` when the terminal resizes.
+
 `RuntimeCapabilities` is exposed as `term.capabilities` and is a frozen snapshot
 at the moment of access.
 
@@ -527,7 +564,9 @@ order:
 | 9  | Kitty keyboard      | `CSI ? u`                                            | `kitty-keyboard`      |
 | 10 | Kitty graphics      | `APC _G i=31,s=1,v=1,a=q,t=d,f=24 ; AAAA ST`         | `kitty-graphics`      |
 | 11 | Color scheme        | `CSI ? 996 n` (DECDSR)                               | `color-scheme`        |
-| 12 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
+| 12 | Text area size      | `CSI 14 t` (XTWINOPS)                                | `text-area-size`      |
+| 13 | Cell size           | `CSI 16 t` (XTWINOPS)                                | `cell-size`           |
+| 14 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
 
 Terminals answer queries in order and ignore queries they do not understand. DA1
 is answered by every terminal, so its response marks the probe complete. Any

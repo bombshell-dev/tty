@@ -1428,6 +1428,37 @@ describe("terminfo integration", () => {
       });
     });
 
+    it("surfaces text-area-size from an XTWINOPS 14 reply", async () => {
+      let { input } = await withTerminfo();
+      expect(input.scan(str("\x1b[4;480;1280t")).events).toEqual([{
+        type: "capability",
+        key: "text-area-size",
+        value: { width: 1280, height: 480 },
+      }]);
+    });
+
+    it("surfaces cell-size from an XTWINOPS 16 reply", async () => {
+      let { input } = await withTerminfo();
+      expect(input.scan(str("\x1b[6;20;10t")).events).toEqual([{
+        type: "capability",
+        key: "cell-size",
+        value: { width: 10, height: 20 },
+      }]);
+    });
+
+    it("keeps End and Page Down apart from size reports", async () => {
+      let { input } = await withTerminfo();
+      expect(input.scan(str("\x1b[4~\x1b[6~\x1b[6;5~")).events).toEqual([
+        expect.objectContaining({ type: "keydown", key: "End" }),
+        expect.objectContaining({ type: "keydown", key: "PageDown" }),
+        expect.objectContaining({
+          type: "keydown",
+          key: "PageDown",
+          ctrl: true,
+        }),
+      ]);
+    });
+
     it("emits probe-complete for a DA1 report", async () => {
       let { input } = await withTerminfo();
       let result = input.scan(str("\x1b[?65;1;9c"));
@@ -1536,6 +1567,13 @@ describe("terminfo integration", () => {
         ],
         ["\x1b[?99999999999u", []],
         ["\x1b_Gi=31;OK\x1b\\", [cap("kitty-graphics", true)]],
+        ["\x1b[4;480;1280t", [
+          cap("text-area-size", { width: 1280, height: 480 }),
+        ]],
+        ["\x1b[6;20;10t", [cap("cell-size", { width: 10, height: 20 })]],
+        ["\x1b[6;0;10t", []],
+        ["\x1b[4;480;0t", []],
+        ["\x1b[6;20;99999999999t", []],
         ["\x1b[?65;1;9c", [{ type: "probe-complete" }]],
       ];
       let x = expect.objectContaining({ type: "keydown", key: "x" });
