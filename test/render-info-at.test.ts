@@ -304,6 +304,30 @@ after1`.slice(1));
     expect(info.at(1, 7)).toEqual(["root"]);
   });
 
+  it("covers the drawn cells of a child overflowing an off-screen clip", () => {
+    let { info, output } = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("wrap", {
+        layout: { width: fixed(8), height: fixed(3) },
+        floating: { attachTo: "root", y: -5 },
+      }),
+      open("clip", {
+        layout: { width: fixed(8), height: fixed(3) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("tall", { layout: { width: fixed(8), height: fixed(8) } }),
+      text("0\n1\n2\n3\n4\n5\n6\n7"),
+      close(),
+      close(),
+      close(),
+      close(),
+    ]);
+    let drawn = print(new TextDecoder().decode(output), 40, 10).split("\n");
+    for (let y = 0; y < 10; y++) {
+      expect(info.at(0, y).includes("tall")).toBe(drawn[y].trim() !== "");
+    }
+  });
+
   it("puts higher floating layers first", () => {
     let { info } = term.render(layout([
       ...overlay("high", { zIndex: 2, pointerCaptureMode: "passthrough" }, [

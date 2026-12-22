@@ -330,6 +330,57 @@ row 6
 row 7
 `.trim());
   });
+
+  // The clip sits above the screen; rows 5-7 of its text reach back into view.
+  it("draws nothing of a clip element's overflow when the clip is off screen", async () => {
+    let term = await createTerm({ width: 12, height: 6 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("wrap", {
+        layout: { width: fixed(8), height: fixed(3) },
+        floating: { attachTo: "root", y: -5 },
+      }),
+      open("clip", {
+        layout: { width: fixed(8), height: fixed(3) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      text("0\n1\n2\n3\n4\n5\n6\n7"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 12, 6)).trim()).toEqual("");
+  });
+
+  // The off-screen inner clip must close without ending outer, which shows
+  // columns 0-3 of the sibling.
+  it("restores the outer clip after an off-screen nested clip", async () => {
+    let term = await createTerm({ width: 12, height: 3 });
+
+    let out = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("wrap", {
+        layout: { width: fixed(4), height: fixed(6), direction: "ttb" },
+        floating: { attachTo: "root", y: -4 },
+        clip: { vertical: true, horizontal: true },
+      }),
+      open("inner", {
+        layout: { width: fixed(4), height: fixed(3) },
+        clip: { vertical: true, horizontal: true },
+      }),
+      text("0\n1\n2\n3\n4\n5\n6"),
+      close(),
+      open("sibling", { layout: { width: fixed(8), height: fixed(3) } }),
+      text("a\nabcdefgh\nijklmnop"),
+      close(),
+      close(),
+      close(),
+    ]).output;
+
+    expect(trim(print(decode(out), 12, 3)).trim()).toEqual("abcd\nijkl");
+  });
 });
 
 function menu(clipTo: "none" | "attached-parent"): Op[] {

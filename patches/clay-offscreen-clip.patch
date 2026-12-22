@@ -1,0 +1,32 @@
+Emit the scissor commands of a clip element that is off screen, so children that
+overflow back on screen stay clipped (renderer-spec 7.5).
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -2893,11 +2893,10 @@ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bo
+                     continue;
+                 }
+                 Clay_LayoutElementHashMapItem *currentElementData = Clay__GetHashMapItem(currentElement->id);
+-                if (generateRenderCommands && !Clay__ElementIsOffscreen(&currentElementData->boundingBox)) {
++                bool closeClipElement = currentElement->config.clip.horizontal || currentElement->config.clip.vertical;
++                if (generateRenderCommands && (closeClipElement || !Clay__ElementIsOffscreen(&currentElementData->boundingBox))) {
+                     // DFS is returning upwards backwards
+-                    bool closeClipElement = false;
+-                    if (currentElement->config.clip.horizontal || currentElement->config.clip.vertical) {
+-                        closeClipElement = true;
++                    if (closeClipElement) {
+                         for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
+                             Clay__ScrollContainerDataInternal *mapping = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
+                             if (mapping->layoutElement == currentElement) {
+@@ -3039,7 +3038,9 @@ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bo
+                 }
+             }
+ 
+-            bool offscreen = Clay__ElementIsOffscreen(&currentElementBoundingBox);
++            // A clip element is never culled: its children are still walked, and can overflow back on screen
++            bool isClipElement = !currentElement->isTextElement && (currentElement->config.clip.horizontal || currentElement->config.clip.vertical);
++            bool offscreen = !isClipElement && Clay__ElementIsOffscreen(&currentElementBoundingBox);
+ 
+             // Generate render commands for current element
+             if (generateRenderCommands && !offscreen) {
