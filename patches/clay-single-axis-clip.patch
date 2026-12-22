@@ -1,0 +1,58 @@
+Narrow the effective clip box on only the axes each clip element selects, for
+floating elements and the hit test (renderer-spec 7.5). Applies on top of
+clay-nested-clip-intersection.patch.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -1927,25 +1927,29 @@ Clay_LayoutElementHashMapItem *Clay__GetHashMapItem(uint32_t id) {
+     return &Clay_LayoutElementHashMapItem_DEFAULT;
+ }
+ 
+-// Intersect a clip element's bounding box with those of every clip element above it.
++// Narrow the screen by every clip element from clipElementId up, each on only the axes it selects.
+ // The chain leads to ever earlier elements. Counting them keeps the walk finite even if it does not.
+ Clay_BoundingBox Clay__GetEffectiveClipBox(uint32_t clipElementId) {
+     Clay_Context* context = Clay_GetCurrentContext();
+-    Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
+-    Clay_BoundingBox box = clipItem->boundingBox;
+-    for (int32_t i = 0; i < context->layoutElements.length && clipItem->generation > context->generation; ++i) {
+-        clipElementId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(clipItem->layoutElement - context->layoutElements.internalArray));
+-        if (clipElementId == 0) {
++    Clay_BoundingBox box = { 0, 0, context->layoutDimensions.width, context->layoutDimensions.height };
++    for (int32_t i = 0; i < context->layoutElements.length && clipElementId != 0; ++i) {
++        Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
++        if (clipItem->generation <= context->generation) {
+             break;
+         }
+-        clipItem = Clay__GetHashMapItem(clipElementId);
++        Clay_ClipElementConfig *clip = &clipItem->layoutElement->config.clip;
+         Clay_BoundingBox outer = clipItem->boundingBox;
+-        float right = CLAY__MIN(box.x + box.width, outer.x + outer.width);
+-        float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
+-        box.x = CLAY__MAX(box.x, outer.x);
+-        box.y = CLAY__MAX(box.y, outer.y);
+-        box.width = CLAY__MAX(right - box.x, 0);
+-        box.height = CLAY__MAX(bottom - box.y, 0);
++        if (clip->horizontal) {
++            float right = CLAY__MIN(box.x + box.width, outer.x + outer.width);
++            box.x = CLAY__MAX(box.x, outer.x);
++            box.width = CLAY__MAX(right - box.x, 0);
++        }
++        if (clip->vertical) {
++            float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
++            box.y = CLAY__MAX(box.y, outer.y);
++            box.height = CLAY__MAX(bottom - box.y, 0);
++        }
++        clipElementId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(clipItem->layoutElement - context->layoutElements.internalArray));
+     }
+     return box;
+ }
+@@ -2892,6 +2896,7 @@ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bo
+                 if (generateRenderCommands) {
+                     Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
+                         .boundingBox = Clay__GetEffectiveClipBox(root->clipElementId),
++                        .renderData = { .clip = { .horizontal = true, .vertical = true } }, // the box already accounts for unselected axes
+                         .userData = 0,
+                         .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 10).id, // TODO need a better strategy for managing derived ids
+                         .zIndex = root->zIndex,

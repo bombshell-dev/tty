@@ -328,6 +328,30 @@ after1`.slice(1));
     }
   });
 
+  it("covers the drawn cells of an element in a single-axis clip", () => {
+    let ansi = "";
+    for (let clip of [{ vertical: true }, { horizontal: true }]) {
+      let { info, output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("clip", { layout: { width: fixed(3), height: fixed(2) }, clip }),
+        open("child", { layout: { width: fixed(6), height: fixed(4) } }),
+        text("aaaaaa\nbbbbbb\ncccccc\ndddddd"),
+        close(),
+        close(),
+        close(),
+      ]);
+      ansi += new TextDecoder().decode(output);
+      let drawn = print(ansi, 40, 10).split("\n");
+      for (let y = 0; y < 10; y++) {
+        for (let x = 0; x < 40; x++) {
+          expect(info.at(x, y).includes("child")).toBe(drawn[y][x] !== " ");
+        }
+      }
+      expect(info.at(5, 1).includes("child")).toBe(clip.vertical === true);
+      expect(info.at(1, 3).includes("child")).toBe(clip.horizontal === true);
+    }
+  });
+
   it("puts higher floating layers first", () => {
     let { info } = term.render(layout([
       ...overlay("high", { zIndex: 2, pointerCaptureMode: "passthrough" }, [

@@ -1938,8 +1938,11 @@ static void draw_current_frame(struct Clayterm *ct,
       render_border(ct, x0, y0, x1, y1, cmd);
       break;
     case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
-      /* intersect the child box with the current active rect (if any) */
-      int nx0 = x0, ny0 = y0, nx1 = x1, ny1 = y1;
+      /* intersect the child box, on the axes it clips, with the current active
+       * rect (if any) */
+      Clay_ClipRenderData axes = cmd->renderData.clip;
+      int nx0 = axes.horizontal ? x0 : 0, nx1 = axes.horizontal ? x1 : ct->w;
+      int ny0 = axes.vertical ? y0 : 0, ny1 = axes.vertical ? y1 : ct->h;
       if (frame->clip.depth > 0) {
         ClipRect top = frame->clip.stack[frame->clip.depth - 1];
         if (top.x > nx0)
