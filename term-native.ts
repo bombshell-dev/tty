@@ -73,6 +73,9 @@ const ENCODINGS = { rgba: 0, deflate: 1, png: 2 };
 /** How an asset's stored bytes encode its pixels. */
 export type AssetEncoding = keyof typeof ENCODINGS;
 
+/* Whether a Term issued an asset handle, for validated(). */
+export const ownsAsset = Symbol("owns asset");
+
 /** Pointer passed to reduce(): absent, up, or down. */
 export const POINTER_ABSENT = 0;
 export const POINTER_UP = 1;
@@ -257,12 +260,13 @@ export async function createTermNative(
   // Native storage keeps both frames' runlists and metadata before the cells,
   // output buffer, and Clay arena rebuilt on resize. The transfer buffer comes
   // next and may move; native execution borrows strings from the retained
-  // runlist, never from this transfer/query workspace. Assets come
-  // after it, and move up when it needs their room. Memory above the assets
-  // belongs to the renderer: reduce() moves a frame's output there, growing memory itself, when the output outgrows the fixed output
-  // buffer. That region is rebuilt by every render that needs it, so a later
-  // layout may reuse it. Memory keeps its high-water mark when the viewport
-  // shrinks (renderer-spec 7.7).
+  // runlist, never from this transfer/query workspace. Assets come after it,
+  // and move up when it needs their room. Memory above the assets belongs to
+  // the renderer: reduce() moves a frame's output there, growing memory
+  // itself, when the output outgrows the fixed output buffer. That region is
+  // rebuilt by every render that needs it, so a later layout may reuse it.
+  // Memory keeps its high-water mark when the viewport shrinks (renderer-spec
+  // 7.7).
   function layout(lw: number, lh: number): void {
     let heap = ct.__heap_base.value as number;
     let size = ct.clayterm_size(lw, lh, transferBytes);

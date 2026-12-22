@@ -241,6 +241,38 @@ describe("graphics", () => {
       ).toThrow(RangeError);
     });
 
+    it("rejects pixels that are not bytes, and unknown encodings", () => {
+      let bad = [
+        { width: 1, height: 1, pixels: [255, 255, 255, 255] },
+        { width: 1, height: 1, pixels: new Uint16Array(4) },
+        { width: 1, height: 1, pixels: new Uint8Array(3), encoding: "rgba" },
+        { width: 1, height: 1, pixels: new Uint8Array(3), encoding: "jpeg" },
+      ];
+      for (let bitmap of bad) {
+        expect(() => term.addAsset(bitmap as never)).toThrow(TypeError);
+      }
+    });
+
+    it("rejects an assetBytes that is not a 32-bit size", async () => {
+      for (let assetBytes of [-1, 0.5, NaN, Infinity, 2 ** 32]) {
+        let error = await createTerm({ width: 2, height: 2, assetBytes })
+          .then(() => undefined, (e) => e);
+        expect(error).toBeInstanceOf(RangeError);
+      }
+    });
+
+    it("ignores removing an asset from another Term", async () => {
+      let other = await createTerm({ width: 2, height: 2 });
+      let theirs = other.addAsset({
+        width: 1,
+        height: 1,
+        pixels: pixels(1, 1),
+      });
+      expect(theirs.id).toBe(asset.id);
+      term.removeAsset(theirs);
+      expect(uploads(draw().output)).toEqual([asset.id]);
+    });
+
     it("rejects bytes past assetBytes, and reuses removed space", async () => {
       let small = await createTerm({ width: 2, height: 2, assetBytes: 64 });
       let first = small.addAsset({ width: 4, height: 4, pixels: pixels(4, 4) });
@@ -854,6 +886,48 @@ describe("graphics", () => {
       ]);
     });
 
+    it("does not draw a source or slice outside the stored asset", () => {
+      let forged = { id: asset.id, width: 1000, height: 1000 };
+      for (
+        let props of [
+          { source: { x: 500, y: 500, width: 40, height: 40 } },
+          { source: { x: 0, y: 0, width: 30, height: 30 }, slice: 20 },
+        ]
+      ) {
+        let result = term.render(
+          box([0, 0, 10, 5], [graphic({ asset: forged, ...props })]),
+        );
+        expect(errorTypes(result.errors)).toEqual(["GRAPHICS_ASSET"]);
+        expect(placements(result.output)).toEqual([]);
+      }
+    });
+
+    it("clamps offsets and outsets to 2^24", () => {
+      let max = 2 ** 24;
+      let wide = (x: number, side: number) =>
+        placements(
+          term.render(box([0, 0, 4, 2], [
+            graphic({
+              asset,
+              repeat: true,
+              x,
+              outset: { top: 0, right: side, bottom: 0, left: side },
+            }),
+          ])).output,
+        );
+      let clamped = wide(-max, max);
+      expect(clamped.length).toBeGreaterThan(0);
+      term.render([]);
+      expect(wide(-(2 ** 31), 2 ** 31 - 1)).toEqual(clamped);
+    });
+
+    it("skips a graphic that a replay cuts short", () => {
+      term.render([graphic({ asset })]);
+      let result = term.render([{ directive: 0x05, offset: 0, length: 4 }]);
+      expect(result.errors).toEqual([]);
+      expect(placements(result.output)).toEqual([]);
+    });
+
     it("reports a removed asset and draws the rest", () => {
       let gone = term.addAsset({ width: 1, height: 1, pixels: pixels(1, 1) });
       term.removeAsset(gone);
@@ -933,6 +1007,36 @@ describe("graphics", () => {
       expect(check({ x: 0.5 })).toThrow(TypeError);
       expect(check({ outset: 0.5 })).toThrow(TypeError);
       expect(check({ slice: -1 })).toThrow(TypeError);
+    });
+
+    it("rejects offsets and outsets past 2^24", () => {
+      let max = 2 ** 24;
+      expect(check({ x: -max, y: max, outset: max })).not.toThrow();
+      expect(check({ x: max + 1 })).toThrow(TypeError);
+      expect(check({ y: -max - 1 })).toThrow(TypeError);
+      expect(check({ outset: { top: 0, right: max + 1, bottom: 0, left: 0 } }))
+        .toThrow(TypeError);
+    });
+
+    it("rejects an asset from another Term", async () => {
+      let other = await createTerm({ width: 2, height: 2 });
+      let theirs = other.addAsset({
+        width: 1,
+        height: 1,
+        pixels: pixels(1, 1),
+      });
+      let checked = validated(validated(term));
+      let ops = box([0, 0, 1, 1], [graphic({ asset: theirs })]);
+      expect(() => checked.render(ops)).toThrow(TypeError);
+      let ours = checked.addAsset({
+        width: 1,
+        height: 1,
+        pixels: pixels(1, 1),
+      });
+      expect(() =>
+        checked.render(box([0, 0, 1, 1], [graphic({ asset: ours })]))
+      )
+        .not.toThrow();
     });
 
     it("passes assets through a validated term", () => {

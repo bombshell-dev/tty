@@ -250,9 +250,22 @@ static int band_over(const Graphics *g, const Cell *cells, int x, int y) {
   return band;
 }
 
+static bool inside_asset(const Asset *a, const Graphic *graphic) {
+  if (a->decoded == UINT32_MAX)
+    return true;
+  PixelRect s = graphic->source;
+  PixelInsets cut = graphic->slice;
+  return s.x >= 0 && s.y >= 0 && s.w > 0 && s.h > 0 &&
+         (int64_t)s.x + s.w <= a->width && (int64_t)s.y + s.h <= a->height &&
+         cut.left >= 0 && cut.right >= 0 && cut.top >= 0 && cut.bottom >= 0 &&
+         (int64_t)cut.left + cut.right <= s.w &&
+         (int64_t)cut.top + cut.bottom <= s.h;
+}
+
 void graphics_draw(Graphics *g, const Graphic *graphic, PixelRect clip,
                    const Cell *cells) {
-  if (asset_find(g, graphic->asset) == NULL) {
+  Asset *a = asset_find(g, graphic->asset);
+  if (a == NULL || !inside_asset(a, graphic)) {
     g->asset_missing = true;
     return;
   }

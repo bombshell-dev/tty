@@ -3,6 +3,7 @@ import {
   type AssetEncoding,
   type BoundingBox,
   createTermNative,
+  ownsAsset,
   POINTER_ABSENT,
   POINTER_DOWN,
   POINTER_UP,
@@ -236,6 +237,13 @@ export interface Term {
 
 export async function createTerm(options: TermOptions): Promise<Term> {
   let { width, height, terminfo, assetBytes = DEFAULT_ASSET_BYTES } = options;
+  if (
+    !Number.isInteger(assetBytes) || assetBytes < 0 || assetBytes > 0xFFFFFFFF
+  ) {
+    throw new RangeError(
+      `assetBytes must be an integer from 0 to 2^32 - 1, not ${assetBytes}.`,
+    );
+  }
 
   let currentCaps: RuntimeCapabilities = runtimeFromStatic(
     terminfo?.capabilities ?? {
@@ -268,8 +276,9 @@ export async function createTerm(options: TermOptions): Promise<Term> {
   let lastRenderAt: number | undefined;
   let wasAnimating = false;
   let currentInfo: RenderInfo | undefined;
+  let issued = new WeakSet<Asset>();
 
-  return {
+  let term: Term = {
     get capabilities(): RuntimeCapabilities {
       return currentCaps;
     },
@@ -385,23 +394,37 @@ export async function createTerm(options: TermOptions): Promise<Term> {
     },
 
     addAsset({ width, height, pixels, encoding }: Bitmap): Asset {
+      if (!(pixels instanceof Uint8Array)) {
+        throw new TypeError("Asset pixels must be a Uint8Array.");
+      }
+      if (
+        encoding !== undefined && encoding !== "deflate" && encoding !== "png"
+      ) {
+        throw new TypeError(
+          `Asset encoding must be "deflate" or "png", not ${String(encoding)}.`,
+        );
+      }
       for (let size of [width, height]) {
         if (!Number.isInteger(size) || size <= 0) {
-          throw new RangeError(`invalid asset size ${width}x${height}`);
+          throw new RangeError(
+            `Asset size must be positive integers, not ${width}x${height}.`,
+          );
         }
       }
       if (encoding === undefined && pixels.length !== width * height * 4) {
         throw new RangeError(
-          `a ${width}x${height} asset takes ${width * height * 4} bytes, ` +
-            `not ${pixels.length}`,
+          `A ${width}x${height} asset takes ${width * height * 4} bytes, ` +
+            `not ${pixels.length}.`,
         );
       }
       let id = native.addAsset(width, height, encoding ?? "rgba", pixels);
-      return Object.freeze({ id, width, height });
+      let asset = Object.freeze({ id, width, height });
+      issued.add(asset);
+      return asset;
     },
 
     removeAsset(asset: Asset): void {
-      native.removeAsset(asset.id);
+      if (issued.has(asset)) native.removeAsset(asset.id);
     },
 
     update(events: readonly InputEvent[]): void {
@@ -459,4 +482,8 @@ export async function createTerm(options: TermOptions): Promise<Term> {
       }
     },
   };
+  Object.defineProperty(term, ownsAsset, {
+    value: (asset: unknown) => issued.has(asset as Asset),
+  });
+  return term;
 }

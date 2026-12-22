@@ -3,6 +3,7 @@ import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { resolveColor } from "./color.ts";
 import type { Graphic, Op } from "./ops.ts";
 import { POINTER_SHAPES } from "./pointer-shape.ts";
+import { ownsAsset } from "./term-native.ts";
 import type { RenderInfo, RenderOptions, RenderResult, Term } from "./term.ts";
 
 /* ── Range helpers (match bit-packing in pack()) ──────────────────── */
@@ -242,15 +243,17 @@ const Replay = Type.Object({
   length: Type.Integer({ minimum: 4, maximum: 0xFFFFFFFF, multipleOf: 4 }),
 });
 
-/* Lengths in device pixels, packed as 32-bit integers. */
-const pixels = Type.Integer({ minimum: -0x80000000, maximum: 0x7FFFFFFF });
+/* Lengths in device pixels, packed as 32-bit integers (graphics-spec 9). */
+const offset = Type.Integer({ minimum: -0x1000000, maximum: 0x1000000 });
+const spread = Type.Integer({ minimum: 0, maximum: 0x1000000 });
 const extent = Type.Integer({ minimum: 0, maximum: 0x7FFFFFFF });
 const size = Type.Integer({ minimum: 1, maximum: 0x7FFFFFFF });
 
-const Insets = Type.Union([
-  extent,
-  Type.Object({ top: extent, right: extent, bottom: extent, left: extent }),
-]);
+const insets = (side: typeof extent) =>
+  Type.Union([
+    side,
+    Type.Object({ top: side, right: side, bottom: side, left: side }),
+  ]);
 
 const GraphicOp = Type.Object({
   directive: Type.Literal(0x07),
@@ -262,12 +265,12 @@ const GraphicOp = Type.Object({
   source: Type.Optional(
     Type.Object({ x: extent, y: extent, width: size, height: size }),
   ),
-  slice: Type.Optional(Insets),
+  slice: Type.Optional(insets(extent)),
   fill: Type.Optional(Type.Boolean()),
   repeat: Type.Optional(Type.Boolean()),
-  x: Type.Optional(pixels),
-  y: Type.Optional(pixels),
-  outset: Type.Optional(Insets),
+  x: Type.Optional(offset),
+  y: Type.Optional(offset),
+  outset: Type.Optional(insets(spread)),
 });
 
 const Ops = Type.Array(
@@ -340,7 +343,11 @@ interface ReplayFrame {
 }
 
 export function validated(term: Term): Term {
-  return {
+  let owns: ((asset: unknown) => boolean) | undefined = Reflect.get(
+    term,
+    ownsAsset,
+  );
+  let checked: Term = {
     get capabilities() {
       return term.capabilities;
     },
@@ -354,6 +361,12 @@ export function validated(term: Term): Term {
             "Replay is not from the latest completed render. " +
               "Obtain a fresh replay from the latest result.info.get(id).",
           );
+        }
+      }
+
+      for (let op of ops) {
+        if (op.directive === 0x07 && owns && !owns(op.asset)) {
+          throw new TypeError("Graphic asset was not added to this Term.");
         }
       }
 
@@ -388,4 +401,6 @@ export function validated(term: Term): Term {
       term.removeAsset(asset);
     },
   };
+  Object.defineProperty(checked, ownsAsset, { value: owns });
+  return checked;
 }

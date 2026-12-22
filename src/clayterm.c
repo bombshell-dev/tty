@@ -1931,7 +1931,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     }
 
     case CLAYTERM_OP_GRAPHIC:
-      if (ct->graphics.active)
+      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS)
         record_graphic(buf, i);
       i += CLAYTERM_GRAPHIC_WORDS;
       break;
@@ -2002,6 +2002,11 @@ static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box) {
                      pixel_edge(box.y + box.height, ch) - y};
 }
 
+static int graphic_offset(int32_t v, int32_t min) {
+  const int32_t limit = 1 << 24;
+  return v < min ? min : v > limit ? limit : v;
+}
+
 static void render_graphics(struct Clayterm *ct, uint32_t last) {
   Frame *frame = ct->frames.current;
   uint32_t i = last;
@@ -2011,13 +2016,17 @@ static void render_graphics(struct Clayterm *ct, uint32_t last) {
     PixelRect box = pixel_box(
         ct, Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT])->boundingBox);
     const int32_t *v = (const int32_t *)w;
+    int x = graphic_offset(v[10], -(1 << 24));
+    int y = graphic_offset(v[11], -(1 << 24));
+    int top = graphic_offset(v[12], 0), right = graphic_offset(v[13], 0);
+    int bottom = graphic_offset(v[14], 0), left = graphic_offset(v[15], 0);
     Graphic graphic = {
         .asset = w[0],
         .source = {v[1], v[2], v[3], v[4]},
         .flags = w[5],
         .slice = {v[6], v[7], v[8], v[9]},
-        .target = {box.x + v[10] - v[15], box.y + v[11] - v[12],
-                   box.w + v[13] + v[15], box.h + v[12] + v[14]},
+        .target = {box.x + x - left, box.y + y - top, box.w + right + left,
+                   box.h + top + bottom},
     };
     PixelRect clip = frame->clip.enabled
                          ? frame->clip.active.px
