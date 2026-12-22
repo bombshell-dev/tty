@@ -76,10 +76,11 @@ void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
  * clayterm_resize(); it returns 0 when memory cannot grow. */
 void set_asset_limit(struct Clayterm *ct, uint32_t bytes);
 int set_assets_base(struct Clayterm *ct, uint32_t base);
-/* Returns the new asset's id, 0 when its bytes would pass the limit, or -1 when
- * memory cannot grow. The host writes the bytes at asset_ptr(). Adding an asset
- * may grow memory and overwrites output above the assets. */
-int add_asset(struct Clayterm *ct, double width, double height,
+/* Stores a new asset under `id`. Returns 1, 0 when its bytes would pass the
+ * limit, or -1 when memory cannot grow. The host writes the bytes at
+ * asset_ptr(). Adding an asset may grow memory and overwrites output above the
+ * assets. */
+int add_asset(struct Clayterm *ct, uint32_t id, double width, double height,
               uint32_t encoding, uint32_t length);
 int asset_ptr(struct Clayterm *ct, uint32_t id);
 void remove_asset(struct Clayterm *ct, uint32_t id);

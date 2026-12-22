@@ -1384,9 +1384,9 @@ int set_assets_base(struct Clayterm *ct, uint32_t base) {
   return assets_rebase(&ct->graphics, align8(base));
 }
 
-int add_asset(struct Clayterm *ct, double width, double height,
+int add_asset(struct Clayterm *ct, uint32_t id, double width, double height,
               uint32_t encoding, uint32_t length) {
-  return asset_add(&ct->graphics, width, height, encoding, length);
+  return asset_add(&ct->graphics, id, width, height, encoding, length);
 }
 
 int asset_ptr(struct Clayterm *ct, uint32_t id) {

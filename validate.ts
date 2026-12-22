@@ -258,7 +258,7 @@ const insets = (side: typeof extent) =>
 const GraphicOp = Type.Object({
   directive: Type.Literal(0x07),
   asset: Type.Object({
-    id: Type.Integer({ minimum: 1 }),
+    id: Type.Integer({ minimum: 1, maximum: 0xFFFFFFFF }),
     width: size,
     height: size,
   }),

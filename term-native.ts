@@ -209,6 +209,7 @@ export async function createTermNative(
     set_assets_base(ct: number, base: number): number;
     add_asset(
       ct: number,
+      id: number,
       width: number,
       height: number,
       encoding: number,
@@ -242,6 +243,7 @@ export async function createTermNative(
     CLAY_DEFAULT_MAX_ELEMENT_COUNT * MAX_FIXED_ELEMENT_WIRE_BYTES;
 
   let statePtr: number | undefined;
+  let nextAssetId = Math.floor(Math.random() * 0xFFFFFFFF) + 1;
   let opsBuf = 0;
   function setCaps(next: RenderCapabilities): void {
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
@@ -340,24 +342,27 @@ export async function createTermNative(
       }
     },
     addAsset(width, height, encoding, bytes): number {
-      let id = ct.add_asset(
+      let id = nextAssetId;
+      let added = ct.add_asset(
         statePtr!,
+        id,
         width,
         height,
         ENCODINGS[encoding],
         bytes.length,
       );
-      if (id === 0) {
+      if (added === 0) {
         throw new RangeError(
           `${bytes.length} more asset bytes would pass the limit of ` +
             `${assetBytes} (assetBytes). Remove unused assets or raise it.`,
         );
       }
-      if (id < 0) {
+      if (added < 0) {
         throw new RangeError("Renderer could not grow memory for the asset.");
       }
       new Uint8Array(memory.buffer, ct.asset_ptr(statePtr!, id), bytes.length)
         .set(bytes);
+      nextAssetId = id % 0xFFFFFFFF + 1;
       return id;
     },
     removeAsset(id): void {

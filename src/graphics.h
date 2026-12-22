@@ -117,7 +117,6 @@ typedef struct {
   char *assets_end;
   uint32_t asset_limit;
   uint32_t asset_bytes;
-  uint32_t last_id;
 
   uint32_t frame;
   DrawnGraphic drawn[GRAPHICS_MAX_PLACEMENTS];
@@ -152,11 +151,11 @@ void graphics_set_cell_size(Graphics *g, int w, int h);
  */
 int assets_rebase(Graphics *g, uint32_t base);
 
-/* Store a new asset and return its id. Its bytes are uninitialized until the
- * host writes them at asset_data(). Returns 0 when they would pass the limit
- * and -1 when memory cannot grow; both change nothing. */
-int asset_add(Graphics *g, double width, double height, uint32_t encoding,
-              uint32_t length);
+/* Store a new asset under `id` and return 1. Its bytes are uninitialized until
+ * the host writes them at asset_data(). Returns 0 when they would pass the
+ * limit and -1 when memory cannot grow; both change nothing. */
+int asset_add(Graphics *g, uint32_t id, double width, double height,
+              uint32_t encoding, uint32_t length);
 char *asset_data(Graphics *g, uint32_t id);
 void asset_remove(Graphics *g, uint32_t id);
 

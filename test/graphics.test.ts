@@ -261,16 +261,33 @@ describe("graphics", () => {
       }
     });
 
-    it("ignores removing an asset from another Term", async () => {
-      let other = await createTerm({ width: 2, height: 2 });
-      let theirs = other.addAsset({
-        width: 1,
-        height: 1,
-        pixels: pixels(1, 1),
-      });
-      expect(theirs.id).toBe(asset.id);
-      term.removeAsset(theirs);
+    it("ignores a handle it did not issue", () => {
+      term.removeAsset({ ...asset });
       expect(uploads(draw().output)).toEqual([asset.id]);
+    });
+
+    it("numbers assets from a random start", async () => {
+      let first = async () => {
+        let t = await createTerm({ width: 2, height: 2 });
+        return t.addAsset({ width: 1, height: 1, pixels: pixels(1, 1) }).id;
+      };
+      let ids = await Promise.all([first(), first(), first()]);
+      expect(new Set(ids).size).toBe(3);
+      let next = term.addAsset({ width: 1, height: 1, pixels: pixels(1, 1) });
+      expect(next.id).toBe(asset.id % 0xFFFFFFFF + 1);
+    });
+
+    it("writes ids past 2^31 unsigned", async () => {
+      for (let tries = 0; tries < 64; tries++) {
+        let t = await createTerm({ width: 2, height: 2 });
+        t.update(GRAPHICS);
+        let big = t.addAsset({ width: 1, height: 1, pixels: pixels(1, 1) });
+        if (big.id <= 0x80000000) continue;
+        let out = t.render(box([0, 0, 1, 1], [graphic({ asset: big })])).output;
+        expect(uploads(out)).toEqual([big.id]);
+        return;
+      }
+      throw new Error("no id past 2^31 in 64 Terms");
     });
 
     it("rejects bytes past assetBytes, and reuses removed space", async () => {

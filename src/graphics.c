@@ -54,8 +54,8 @@ int assets_rebase(Graphics *g, uint32_t base) {
   return 1;
 }
 
-int asset_add(Graphics *g, double width, double height, uint32_t encoding,
-              uint32_t length) {
+int asset_add(Graphics *g, uint32_t id, double width, double height,
+              uint32_t encoding, uint32_t length) {
   if (length > g->asset_limit - g->asset_bytes)
     return 0;
   uint64_t size =
@@ -66,7 +66,7 @@ int asset_add(Graphics *g, double width, double height, uint32_t encoding,
   bool fits = decoded <= GRAPHICS_TERMINAL_BYTES;
   Asset *a = (Asset *)g->assets_end;
   *a = (Asset){
-      .id = ++g->last_id,
+      .id = id,
       .width = fits ? (uint32_t)width : 0,
       .height = fits ? (uint32_t)height : 0,
       .encoding = encoding,
@@ -75,7 +75,7 @@ int asset_add(Graphics *g, double width, double height, uint32_t encoding,
   };
   g->assets_end += size;
   g->asset_bytes += length;
-  return (int)a->id;
+  return 1;
 }
 
 char *asset_data(Graphics *g, uint32_t id) {
@@ -522,6 +522,17 @@ static void write_key(Buffer *out, const char *key, int value) {
   buf_num(out, value);
 }
 
+static void write_id(Buffer *out, const char *key, uint32_t id) {
+  char digits[10];
+  int n = 0;
+  do {
+    digits[sizeof digits - ++n] = (char)('0' + id % 10);
+    id /= 10;
+  } while (id);
+  buf_str(out, key);
+  buf_put(out, digits + sizeof digits - n, n);
+}
+
 static void write_base64(Buffer *out, const uint8_t *bytes, uint32_t length) {
   static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
                                "abcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -549,7 +560,7 @@ static void write_upload(Buffer *out, const Asset *a) {
     uint32_t left = a->length - at;
     uint32_t n = left < CHUNK_BYTES ? left : CHUNK_BYTES;
     if (at == 0) {
-      write_key(out, "\x1b_Ga=t,i=", (int)a->id);
+      write_id(out, "\x1b_Ga=t,i=", a->id);
       if (a->encoding == ASSET_PNG) {
         buf_str(out, ",f=100");
       } else {
@@ -581,7 +592,7 @@ static void write_placement(Buffer *out, const Placement *p) {
   buf_num(out, p->row);
   buf_put(out, ";", 1);
   buf_num(out, p->col);
-  write_key(out, "H\x1b_Ga=p,i=", (int)p->image);
+  write_id(out, "H\x1b_Ga=p,i=", p->image);
   write_key(out, ",p=", (int)p->id);
   if (p->sx)
     write_key(out, ",x=", p->sx);
@@ -615,13 +626,13 @@ void graphics_write_placements(Graphics *g, Buffer *out) {
     const Placement *p = &g->shown->items[i];
     if (!BIT_GET(g->dropped, i) || !stays_resident(g, p->image))
       continue;
-    write_key(out, "\x1b_Ga=d,d=i,i=", (int)p->image);
+    write_id(out, "\x1b_Ga=d,d=i,i=", p->image);
     write_key(out, ",p=", (int)p->id);
     buf_str(out, ",q=2\x1b\\");
   }
   EACH_ASSET(g, a) {
     if (a->resident && !a->resident_next) {
-      write_key(out, "\x1b_Ga=d,d=I,i=", (int)a->id);
+      write_id(out, "\x1b_Ga=d,d=I,i=", a->id);
       buf_str(out, ",q=2\x1b\\");
     }
   }
