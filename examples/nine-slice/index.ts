@@ -52,9 +52,11 @@ async function main() {
   let reader = Deno.stdin.readable.getReader();
   write(info.probe);
   let deadline = performance.now() + 2000;
+  let next = reader.read();
   for (let done = false; !done && performance.now() < deadline;) {
-    let chunk = await Promise.race([reader.read(), sleep(500)]);
+    let chunk = await Promise.race([next, sleep(500)]);
     if (!chunk?.value) break;
+    next = reader.read();
     let { events } = input.scan(chunk.value);
     term.update(events);
     done = events.some((e) => e.type === "probe-complete");
@@ -93,7 +95,8 @@ async function main() {
   let running = true;
   (async () => {
     while (running) {
-      let { value } = await reader.read();
+      let { value } = await next;
+      next = reader.read();
       if (!value || value.includes(0x71) || value.includes(0x03)) {
         running = false;
       }
