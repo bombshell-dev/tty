@@ -140,3 +140,33 @@ it("limits the backing canvas at high zoom without changing the grid", async () 
     display.dispose();
   }
 });
+
+it("composites RGBA images in paint order and preserves transparency", async () => {
+  let canvas = createCanvas(10, 20);
+  let image = (id: number, z: number, rgba: number[]) =>
+    `\x1b_Ga=T,f=32,s=1,v=1,i=${id},z=${z},C=1;${
+      Buffer.from(rgba).toString("base64")
+    }\x1b\\`;
+  let recording = {
+    version: 1,
+    viewport: { columns: 1, rows: 1, widthPixels: 10, heightPixels: 20 },
+    events: [{
+      kind: "output",
+      timestamp: 0,
+      base64: btoa(
+        image(1, -1, [0, 0, 255, 128]) + image(2, -2, [255, 0, 0, 255]),
+      ),
+    }],
+  } as const;
+  let display = await openDisplay(canvas as unknown as HTMLCanvasElement, {
+    recording,
+    overlays: await kittyLayers(recording),
+  });
+  try {
+    display.show(0);
+    expect([...canvas.getContext("2d").getImageData(0, 0, 1, 1).data])
+      .toEqual([127, 0, 128, 255]);
+  } finally {
+    display.dispose();
+  }
+});

@@ -1,26 +1,22 @@
 /**
  * Sub-cell rect smoothing demo.
  *
- * A 2x3 grid of filled boxes (no borders) that animate between slots. Because
- * the boxes are rectangle fills, their leading/trailing edges land on
- * fractional cells mid-transition and render as block glyphs instead of
- * snapping cell to cell:
+ * The grid uses six solid images when the terminal reports Kitty graphics,
+ * truecolor and a cell size. Otherwise each box uses an ordinary background.
+ * Both versions use the same Clay layout and transitions.
  *
- *   s — shuffle within rows  horizontal: eighth-block columns (▏▎▍▌▋▊▉)
- *   v — swap each column     vertical:   eighth-block rows (▁▂▃▄▅▆▇)
- *   d — slide diagonally     diagonal:   both ramps at once
- *   r — rotate 180° through the center
- *   w — toggle wide/narrow (animates width)
+ *   s — shuffle within rows
+ *   v — swap rows
+ *   d — slide diagonally through three pairwise crossings
+ *   r — rotate 180° through one shared center
+ *   w — toggle wide/narrow
  *   q or Ctrl+C — quit
- *
- * Filled, border-free boxes are deliberate: a border would emit a separate
- * (still integer-snapped) command that overdraws the fill's fractional edge.
- * easeInOut's shallow ends are where the snapping was worst, so it's also
- * where the sub-cell ramp is easiest to see.
  */
 
+import { deflateSync } from "node:zlib";
 import {
   createChannel,
+  createSignal,
   each,
   ensure,
   main,
@@ -34,12 +30,16 @@ import {
 import {
   close,
   createTerm,
+  detectTerminal,
   fixed,
+  type Graphic,
+  graphic,
   grow,
   type InputEvent,
   type Op,
   open,
   rgba,
+  type Term,
   text,
 } from "../../mod.ts";
 import {
@@ -76,6 +76,11 @@ interface State {
 }
 
 const COLS = 3;
+const MARGIN = 2;
+const GAP = 2;
+const BOX_WIDTH = 7;
+const BOX_HEIGHT = 5;
+const MAX_PIXELS = 1_048_576;
 
 function shuffleRows<T>(arr: T[]): T[] {
   let out = arr.slice();
@@ -119,7 +124,7 @@ export function rotateGrid<T>(arr: T[]): T[] {
   return arr.toReversed();
 }
 
-export function view(state: State, columns: number): Op[] {
+export function view(state: State, columns: number, fills?: Graphic[]): Op[] {
   let ops: Op[] = [];
 
   function hint(key: string, label: string, short = label): Op[] {
@@ -166,7 +171,7 @@ export function view(state: State, columns: number): Op[] {
         width: grow(),
         height: grow(),
         direction: "ttb",
-        padding: { left: 2, right: 2, top: 1, bottom: 1 },
+        padding: { left: MARGIN, right: MARGIN, top: 1, bottom: 1 },
         gap: 1,
       },
     }),
@@ -179,7 +184,7 @@ export function view(state: State, columns: number): Op[] {
           width: grow(),
           height: grow(),
           direction: "ltr",
-          gap: 2,
+          gap: GAP,
           alignX: "center",
           alignY: "center",
         },
@@ -187,19 +192,21 @@ export function view(state: State, columns: number): Op[] {
     );
     for (let c = 0; c < COLS; c++) {
       let b = state.boxes[r * COLS + c];
+      let fill = fills?.[b.id];
       ops.push(
         open(`box:${b.id}`, {
           layout: {
-            width: state.wide ? grow() : fixed(7),
-            height: fixed(5),
+            width: state.wide ? grow() : fixed(BOX_WIDTH),
+            height: fixed(BOX_HEIGHT),
           },
-          bg: b.color,
+          bg: fill ? undefined : b.color,
           transition: {
             duration: 0.5,
             easing: "easeInOut",
             properties: ["width", "position"],
           },
         }),
+        ...(fill ? [fill] : []),
         close(),
       );
     }
@@ -210,6 +217,48 @@ export function view(state: State, columns: number): Op[] {
   ops.push(close());
 
   return ops;
+}
+
+// Allocate once per color. The terminal crops each image to the box on
+// every draw, including when it passes through a whole-cell position.
+export function boxGraphics(term: Term) {
+  let fills: Graphic[] = [];
+  return (columns: number) => {
+    let { kittyGraphics, trueColor, cellSize } = term.capabilities;
+    let available = columns - 2 * MARGIN - (COLS - 1) * GAP;
+    let maxColumns = Math.max(BOX_WIDTH, available / COLS);
+    // Leave a pixel for independently rounded edges during interpolation.
+    let width = cellSize ? Math.ceil(maxColumns * cellSize.width) + 1 : 0;
+    let height = cellSize ? BOX_HEIGHT * cellSize.height + 1 : 0;
+    let useImages = kittyGraphics && trueColor && width > 0 &&
+      width * height * PALETTE.length <= MAX_PIXELS;
+    if (
+      useImages && fills[0]?.asset.width >= width &&
+      fills[0].asset.height >= height
+    ) return fills;
+    // A resize can outgrow the sources or the demo’s pixel budget.
+    for (let { asset } of fills) term.removeAsset(asset);
+    fills = [];
+    if (!useImages) return;
+
+    let pixels = new Uint8Array(width * height * 4);
+    for (let color of PALETTE) {
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = color >> 16;
+        pixels[i + 1] = color >> 8;
+        pixels[i + 2] = color;
+        pixels[i + 3] = 255;
+      }
+      let asset = term.addAsset({
+        width,
+        height,
+        pixels: deflateSync(pixels),
+        encoding: "deflate",
+      });
+      fills.push(graphic({ asset }));
+    }
+    return fills;
+  };
 }
 
 function ticker(flag: { animating: boolean }): Stream<void, void> {
@@ -268,10 +317,13 @@ function* run() {
   Deno.stdin.setRaw(true);
   yield* ensure(() => Deno.stdin.setRaw(false));
 
+  let terminfo = yield* until(detectTerminal());
   let stdin = yield* useStdin();
-  let input = useInput(stdin);
+  let input = useInput(stdin, { terminfo });
 
-  let term = yield* until(createTerm({ width: columns, height: rows }));
+  let term = yield* until(
+    createTerm({ width: columns, height: rows, terminfo }),
+  );
 
   let tty = settings(alternateBuffer(), cursor(false), mouseTracking());
   Deno.stdout.writeSync(tty.apply);
@@ -279,12 +331,16 @@ function* run() {
     Deno.stdout.writeSync(tty.revert);
   });
 
+  Deno.stdout.writeSync(terminfo.probe);
   let state = initialState();
 
+  let graphics = boxGraphics(term);
   let flag = { animating: false };
 
   function draw(): void {
-    let { output, animating } = term.render(view(state, columns));
+    let { output, animating } = term.render(
+      view(state, columns, graphics(columns)),
+    );
     flag.animating = animating;
     Deno.stdout.writeSync(output);
   }
@@ -292,12 +348,25 @@ function* run() {
   draw();
 
   let ticks = ticker(flag);
-  let events = merge(input, ticks);
+  let resizes = createSignal<{ type: "resize" }, void>();
+  let onWinch = () => resizes.send({ type: "resize" });
+  if (Deno.build.os !== "windows" && Deno.stdout.isTerminal()) {
+    Deno.addSignalListener("SIGWINCH", onWinch);
+    yield* ensure(() => Deno.removeSignalListener("SIGWINCH", onWinch));
+  }
+  let events = merge(merge(input, ticks), resizes);
 
   for (let ev of yield* each(events)) {
     if (ev !== undefined && typeof ev === "object" && "type" in ev) {
+      if (ev.type === "resize") {
+        ({ columns, rows } = Deno.consoleSize());
+        term.update([{ type: "resize", width: columns, height: rows }]);
+        // CSI 16 t asks for cell pixels again after a font or window resize.
+        Deno.stdout.writeSync(new TextEncoder().encode("\x1b[16t"));
+      }
       let e = ev as InputEvent;
 
+      if (e.type === "capability") term.update([e]);
       if (e.type === "keydown") {
         if (e.ctrl && e.key === "c") {
           break;
