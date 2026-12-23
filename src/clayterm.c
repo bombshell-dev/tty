@@ -255,11 +255,12 @@ static uint32_t underline_cell(const struct Clayterm *ct, Underline ul,
 
 /* Draw a glyph `width` columns wide: its background composites first, then its
  * foreground and underline over that background. A transparent foreground draws
- * no glyph and leaves the cell's glyph in place. Returns 1 when the glyph was
- * drawn. */
+ * no glyph and leaves the cell's glyph in place. `text` is the text the glyph
+ * belongs to, or NULL for a border glyph. Returns 1 when the glyph was drawn.
+ */
 static int draw_glyph(struct Clayterm *ct, int x, int y, uint32_t ch, int width,
                       uint32_t fg, uint32_t bg, uint32_t style,
-                      Underline underline, uint32_t link) {
+                      const TextStyle *text) {
   Cell *c = writable_cell(ct, x, y);
   if (c == NULL)
     return 0;
@@ -270,22 +271,25 @@ static int draw_glyph(struct Clayterm *ct, int x, int y, uint32_t ch, int width,
       paint_bg(ct, next, x + 1, y, bg);
     return 0;
   }
-  uint32_t ul = underline_cell(ct, underline, c->bg);
-  /* A glyph without its own underline keeps a thin bottom border line already
-   * in the cell (renderer-spec 7.15), the way a transparent bg keeps the cell
-   * background, but never another glyph's underline. A thin top line's
-   * overline is always kept. */
-  uint32_t overline = c->ul & UL_OVERLINE;
-  if (ul == 0 && (c->fg & ATTR_UNDERLINE) && (c->ul & UL_THIN)) {
-    ul = c->ul;
-    style |= ATTR_UNDERLINE;
+  uint32_t ul = 0;
+  if (text != NULL) {
+    /* A text without its own underline keeps a thin bottom border line already
+     * in the cell (renderer-spec 7.15), the way a transparent bg keeps the
+     * cell background, but never another text's underline. A thin top line's
+     * overline is always kept. */
+    ul = underline_cell(ct, text->underline, c->bg);
+    if (ul == 0 && (c->fg & ATTR_UNDERLINE) && (c->ul & UL_THIN)) {
+      ul = c->ul;
+      style |= ATTR_UNDERLINE;
+    }
+    ul |= c->ul & UL_OVERLINE;
   }
   c->ch = ch;
   c->fg = composite(ct, fg, c->bg, 0, 1) | style;
-  c->ul = ul | overline;
+  c->ul = ul;
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
     c->combining[i] = 0;
-  c->link = link;
+  c->link = text != NULL ? text->link : 0;
   graphics_painted(&ct->graphics, x, y, false);
   if (width > 1)
     graphics_painted(&ct->graphics, x + 1, y, painted);
@@ -970,9 +974,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     __builtin_trap();
   }
   uint32_t bg = text_style->bg;
-  Underline ul = text_style->underline;
-  uint32_t link = text_style->link;
-  if (link)
+  if (text_style->link)
     ct->frames.current->has_links = true;
   /* reduce() packs the style flags and the color's alpha byte into the
    * alpha channel. */
@@ -1034,7 +1036,7 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       int n2 = utf8_decode(&next, p + n);
       if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
         draw_glyph(ct, x, y0, cp, 2, fg, fg ? CLAYTERM_COLOR_BG_DEFAULT : bg,
-                   style, ul, link);
+                   style, text_style);
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -1045,7 +1047,8 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     if (cw < 0)
       cw = 1;
     if (cw > 0) {
-      last_x = draw_glyph(ct, x, y0, cp, cw, fg, bg, style, ul, link) ? x : -1;
+      last_x =
+          draw_glyph(ct, x, y0, cp, cw, fg, bg, style, text_style) ? x : -1;
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -1095,6 +1098,22 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   int left = b->width.left > 0;
   int right = b->width.right > 0;
 
+  /* Opposite sides that share a cell paint one background between them
+   * (renderer-spec 7.16): the last side's, or the first's when that is
+   * transparent. The side drawn first paints it. */
+  if (y1 - y0 == 1 && top && bot) {
+    top_bg = bot_bg ? bot_bg : top_bg;
+    bot_bg = 0;
+  }
+  uint32_t top_right_bg = top_bg;
+  uint32_t bottom_right_bg = bot_bg;
+  if (x1 - x0 == 1 && left && right) {
+    left_bg = right_bg ? right_bg : left_bg;
+    right_bg = 0;
+    top_right_bg = 0;
+    bottom_right_bg = 0;
+  }
+
   /* corners — rounded when corner radius > 0. Drawn only when both adjacent
    * sides are enabled; a terminal cell holds a single fg/bg, so top corners
    * take the top side attributes and bottom corners take the bottom side
@@ -1105,31 +1124,29 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   uint32_t br = b->cornerRadius.bottomRight > 0 ? 0x256f : 0x2518;
 
   if (top && left)
-    draw_glyph(ct, x0, y0, tl, 1, top_fg, top_bg, 0, (Underline){0}, 0);
+    draw_glyph(ct, x0, y0, tl, 1, top_fg, top_bg, 0, NULL);
   if (top && right)
-    draw_glyph(ct, x1 - 1, y0, tr, 1, top_fg, top_bg, 0, (Underline){0}, 0);
+    draw_glyph(ct, x1 - 1, y0, tr, 1, top_fg, top_right_bg, 0, NULL);
   if (bot && left)
-    draw_glyph(ct, x0, y1 - 1, bl, 1, bot_fg, bot_bg, 0, (Underline){0}, 0);
+    draw_glyph(ct, x0, y1 - 1, bl, 1, bot_fg, bot_bg, 0, NULL);
   if (bot && right)
-    draw_glyph(ct, x1 - 1, y1 - 1, br, 1, bot_fg, bot_bg, 0, (Underline){0}, 0);
+    draw_glyph(ct, x1 - 1, y1 - 1, br, 1, bot_fg, bottom_right_bg, 0, NULL);
 
   /* horizontal edges */
   if (top)
     for (int x = x0 + left; x < x1 - right; x++)
-      draw_glyph(ct, x, y0, 0x2500, 1, top_fg, top_bg, 0, (Underline){0}, 0);
+      draw_glyph(ct, x, y0, 0x2500, 1, top_fg, top_bg, 0, NULL);
   if (bot)
     for (int x = x0 + left; x < x1 - right; x++)
-      draw_glyph(ct, x, y1 - 1, 0x2500, 1, bot_fg, bot_bg, 0, (Underline){0},
-                 0);
+      draw_glyph(ct, x, y1 - 1, 0x2500, 1, bot_fg, bot_bg, 0, NULL);
 
   /* vertical edges — excluding joined corner cells owned by top/bottom */
   if (left)
     for (int y = y0 + top; y < y1 - bot; y++)
-      draw_glyph(ct, x0, y, 0x2502, 1, left_fg, left_bg, 0, (Underline){0}, 0);
+      draw_glyph(ct, x0, y, 0x2502, 1, left_fg, left_bg, 0, NULL);
   if (right)
     for (int y = y0 + top; y < y1 - bot; y++)
-      draw_glyph(ct, x1 - 1, y, 0x2502, 1, right_fg, right_bg, 0,
-                 (Underline){0}, 0);
+      draw_glyph(ct, x1 - 1, y, 0x2502, 1, right_fg, right_bg, 0, NULL);
 
   /* Thin border lines (renderer-spec 7.15) cover the border cells of their
    * rows too. Clay draws borders after children, so put them back in just the
@@ -1872,7 +1889,9 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         uint32_t ul_color = rd(buf, len, &i);
         if (ul_style > UL_DASHED)
           ul_style = 0;
-        thin_ul = resolve_underline(ct, wire_color(ul_color, own), ul_style);
+        uint32_t line = resolve_field(ct, wire_color(ul_color, own), 0);
+        if (line != 0)
+          thin_ul = (Underline){.style = ul_style, .paint = line};
       }
       uint32_t overline_fg = 0;
       if (mask & CLAYTERM_PROP_THIN_TOP)

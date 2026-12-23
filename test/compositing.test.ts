@@ -370,6 +370,51 @@ BBBB`.trim());
     });
   });
 
+  describe("opposite border sides sharing a cell", () => {
+    let border = (
+      width: number,
+      height: number,
+      sides: Parameters<typeof open>[1],
+    ) =>
+      render(root(
+        { bg: BLUE },
+        open("shared", {
+          layout: { width: fixed(width), height: fixed(height) },
+          ...sides,
+        }),
+        close(),
+      ));
+    let legend = { B: [0, 0, 255], m: [128, 0, 127] } as const;
+
+    it("blend one background on a one-row element", async () => {
+      let ansi = await border(3, 1, {
+        border: { bg: RED_50, top: 1, right: 1, bottom: 1, left: 1 },
+      });
+      expect(picture(ansi, "bg", legend)).toEqual("mmmB\nBBBB");
+    });
+
+    it("blend one background on a one-column element", async () => {
+      let ansi = await border(1, 2, {
+        border: { bg: RED_50, top: 1, right: 1, bottom: 1, left: 1 },
+      });
+      expect(picture(ansi, "bg", legend)).toEqual("mBBB\nmBBB");
+    });
+
+    it("take the last side's background, or the first's when it has none", async () => {
+      let over = await border(2, 1, {
+        border: {
+          top: { width: 1, bg: WHITE },
+          bottom: { width: 1, bg: RED_50 },
+        },
+      });
+      expect(picture(over, "bg", legend)).toEqual("mmBB\nBBBB");
+      let first = await border(2, 1, {
+        border: { top: { width: 1, bg: RED_50 }, bottom: 1 },
+      });
+      expect(picture(first, "bg", legend)).toEqual("mmBB\nBBBB");
+    });
+  });
+
   describe("lines", () => {
     let underlined = (underlineColor: number | string, bg?: number) =>
       text("Hi", { underline: "wavy", underlineColor, bg });

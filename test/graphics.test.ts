@@ -672,7 +672,7 @@ describe("graphics", () => {
       expect(decode(out)).toContain("\x1b[48;5;");
     });
 
-    it("stays whole under a later background that leaves the cell unchanged", () => {
+    it("stays whole under a later background too faint to blend", () => {
       for (let bg of [rgba(255, 0, 0, 0), rgba(255, 0, 0, 64)]) {
         term.render([]);
         let out = layers(

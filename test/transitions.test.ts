@@ -209,6 +209,52 @@ describe("transitions", () => {
         expect(reds[i][1]).toBeLessThan(reds[i - 1][1]);
       }
     });
+
+    it("keeps a color's hue through a fade to or from transparent", async () => {
+      let red = rgba(255, 0, 0);
+      let fade = async (from: number | string, to: number | string) => {
+        let term = await createTerm({
+          width: 1,
+          height: 1,
+          terminfo: TRUECOLOR_INFO,
+        });
+        let frame = (bg: number | string, deltaTime: number) =>
+          decode(
+            term.render([
+              open("root", {
+                layout: { width: grow(), height: grow() },
+                bg: rgba(255, 255, 255),
+              }),
+              open("box", {
+                layout: { width: fixed(1), height: fixed(1) },
+                bg,
+                transition: {
+                  duration: 1,
+                  easing: "linear",
+                  properties: ["bg"],
+                },
+              }),
+              close(),
+              close(),
+            ], { deltaTime, mode: "line" }).output,
+          );
+        frame(from, 0);
+        frame(to, 0);
+        return [0.25, 0.25, 0.25, 0.25, 0.25].map((dt) =>
+          /48;2;([\d;]+)m/.exec(frame(to, dt))?.[1]
+        );
+      };
+      let steps = [
+        "255;255;255",
+        "255;191;191",
+        "255;127;127",
+        "255;64;64",
+        "255;0;0",
+      ];
+      expect(await fade("transparent", red)).toEqual(steps);
+      expect(await fade("#00ff0000", red)).toEqual(steps);
+      expect(await fade(red, "transparent")).toEqual(steps.toReversed());
+    });
   });
 
   describe("line mode", () => {
