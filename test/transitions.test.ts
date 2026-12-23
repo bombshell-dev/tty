@@ -166,6 +166,51 @@ describe("transitions", () => {
     });
   });
 
+  describe("alpha", () => {
+    it("fades a background between alpha values", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let frame = (bg: number, deltaTime: number) =>
+        decode(
+          term.render([
+            open("root", {
+              layout: { width: grow(), height: grow() },
+              bg: rgba(0, 0, 255),
+            }),
+            open("box", {
+              layout: { width: fixed(4), height: fixed(1) },
+              bg,
+              transition: {
+                duration: 0.2,
+                easing: "linear",
+                properties: ["bg"],
+              },
+            }),
+            close(),
+            close(),
+          ], { deltaTime }).output,
+        );
+
+      frame(rgba(255, 0, 0, 64), 0);
+      let steps = [0, 0.05, 0.05, 0.05, 0.05, 0.05];
+      let reds = steps
+        .map((dt) => frame(rgba(255, 0, 0), dt))
+        .map((out) => /48;2;(\d+);0;(\d+)m/.exec(out))
+        .filter((match) => match !== null)
+        .map((match) => [Number(match[1]), Number(match[2])]);
+
+      expect(reds.length).toBeGreaterThan(2);
+      expect(reds.at(-1)).toEqual([255, 0]);
+      for (let i = 1; i < reds.length; i++) {
+        expect(reds[i][0]).toBeGreaterThan(reds[i - 1][0]);
+        expect(reds[i][1]).toBeLessThan(reds[i - 1][1]);
+      }
+    });
+  });
+
   describe("line mode", () => {
     it("runs color transitions in line mode", async () => {
       let term = await createTerm({ width: 20, height: 5 });

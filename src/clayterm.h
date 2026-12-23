@@ -38,16 +38,13 @@ struct Clayterm;
 #define CLAYTERM_PROP_FLOATING 0x20
 #define CLAYTERM_PROP_TRANSITION 0x40
 #define CLAYTERM_PROP_CURSOR 0x80
-#define CLAYTERM_PROP_BG_SYMBOLIC 0x100
 #define CLAYTERM_PROP_COLOR 0x200
-#define CLAYTERM_PROP_COLOR_SYMBOLIC 0x400
 #define CLAYTERM_PROP_THIN_BOTTOM 0x800
 #define CLAYTERM_PROP_THIN_TOP 0x1000
-#define CLAYTERM_PROP_MASK 0x1fffu
+#define CLAYTERM_PROP_MASK 0x1affu
 
 /* Symbolic color words, resolved while rendering the frame (renderer-spec
- * 8.5, 12.1). Bit 31 marks the word symbolic; the low bits name what. */
-#define CLAYTERM_COLOR_SYMBOLIC 0x80000000u
+ * 8.5, 12.1). A zero alpha byte with these low bits marks the word symbolic. */
 #define CLAYTERM_COLOR_PALETTE 0x100u /* low byte is the palette index */
 #define CLAYTERM_COLOR_FG_DEFAULT 0x200u
 #define CLAYTERM_COLOR_BG_DEFAULT 0x400u

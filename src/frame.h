@@ -30,38 +30,34 @@ typedef struct {
 
 typedef struct FrameContext FrameContext;
 
-/* Per-element cell words resolved by the runlist walk and read back by the
- * element's render commands. */
+/* A line under a run of cells: a UL_* style code, 0 for none, and the paint
+ * that composites over each cell's background. */
+typedef struct {
+  uint32_t style;
+  uint32_t paint;
+} Underline;
+
+/* Per-element paints (renderer-spec 12.1) resolved by the runlist walk and read
+ * back by the element's render commands. */
 typedef struct {
   /* fg/bg pairs for the border sides, in top, right, bottom, left order. */
   uint32_t border[8];
-  /* Underline word of a thin bottom side (renderer-spec 7.15), or 0. */
-  uint32_t ul;
-  /* Whether a thin top side overlines the top row, and the foreground it
-   * gives that row's blank cells. */
-  uint32_t overline;
+  /* Line of a thin bottom side (renderer-spec 7.15). */
+  Underline underline;
+  /* Paint of a thin top side's overline, which its row's blank cells take as
+   * their foreground; 0 for no overline. */
   uint32_t overline_fg;
 } ElementPaint;
 
 /* Per-text values resolved by the runlist walk and read back by the text
  * render command. */
 typedef struct {
-  /* Resolved background cell word, or BG_KEEP. */
+  /* Resolved background paint (renderer-spec 12.1). */
   uint32_t bg;
+  Underline underline;
   /* Cell link for a valid href (see Cell.link), or 0. */
   uint32_t link;
-  /* Underline word for each glyph cell (see Cell.ul). */
-  uint32_t ul;
 } TextStyle;
-
-/* A color before or after field resolution (renderer-spec 8.5). Unresolved,
- * a symbolic word is a palette entry or a default keyword; resolved, it is a
- * cell word (ATTR_DEFAULT, optionally with ATTR_PALETTE). Otherwise word is
- * packed ARGB. */
-typedef struct {
-  uint32_t word;
-  bool symbolic;
-} ColorValue;
 
 /* A named element's identity and packed subtree range within its frame.
  * Duplicate IDs keep the first declaration's entry, matching Clay's lookup.
@@ -281,7 +277,7 @@ struct FrameContext {
   int open_elements[FRAME_ELEMENT_CAPACITY];
   /* Own color of each open element in directive nesting order, before field
    * resolution. Reused by current while walking its runlist. */
-  ColorValue open_colors[FRAME_ELEMENT_CAPACITY];
+  uint32_t open_colors[FRAME_ELEMENT_CAPACITY];
   /* Resolved paint of each bordered or underlined element, referenced by its
    * Clay commands during one render. The runlist keeps the unresolved words so
    * replays resolve afresh. */
