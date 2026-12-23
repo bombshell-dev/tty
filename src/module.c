@@ -6,6 +6,7 @@
 #include "terminfo.c"
 #include "buffer.c"
 #include "cell.c"
+#include "block.c"
 #include "utf8.c"
 #include "wcwidth.c"
 #include "frame.c"

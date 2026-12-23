@@ -990,7 +990,8 @@ describe("transitions", () => {
         await expectCells(ops, gray, [[
           ...blank(1),
           ...cells,
-          text("▍", { color: red }),
+          // The last 0.025 cell of red blends into the remaining 5/8.
+          text("▍", { color: red, bg: rgba(49, 38, 38) }),
         ]]),
       ).toEqual(" abcdef▍");
     });

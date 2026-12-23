@@ -253,7 +253,9 @@ Name terminal tests `*.spec.ts` anywhere under `test/terminal/`. Vitest
 discovers them automatically and Deno skips them in its ordinary test run.
 
 `subcell.spec.ts` checks the renderer with small scenes. `demo.spec.ts` checks
-the hint bar at 39 columns. Both write each draw directly to an emulator.
+the hint bar, diagonal slide and half-turn. Both write each draw directly to an
+emulator. Run `deno task test:terminal:ui -t "diagonal slide"` to see the corner
+as the box settles.
 
 Use `await using t = await fixture(test)` in an ordinary `it` callback. Keep the
 draws and assertions together so the replay ends at the failing assertion.

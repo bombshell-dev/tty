@@ -1,4 +1,10 @@
+import {
+  animate,
+  type EmulatorExecution,
+  type TerminalColor,
+} from "ghostwright";
 import { close, fixed, grow, type Op, open, text } from "../../mod.ts";
+import { TRUECOLOR_INFO } from "../caps.ts";
 import "ghostwright/vitest";
 import { describe, expect, it } from "vitest";
 import { fixture } from "./terminal.ts";
@@ -9,6 +15,38 @@ const RED = "#ff0000";
 const BLUE = "#0000ff";
 
 describe("sub-cell edges in a terminal", () => {
+  it("keeps the seams of three equal columns crisp", async (test) => {
+    await using t = await fixture(test, { viewport: { columns: 80, rows: 3 } });
+    let columns = (moving: boolean) => [
+      open("row", { layout: { ...ROOT, direction: "ltr" }, bg: PAPER }),
+      ...[RED, "#00ff00", BLUE].flatMap((bg, i) => [
+        open("column" + i, {
+          layout: ROOT,
+          bg,
+          transition: moving
+            ? { duration: 0.5, properties: ["width"] }
+            : undefined,
+        }),
+        close(),
+      ]),
+      close(),
+    ];
+
+    await t.capture(async ({ draw }) => {
+      await draw(columns(true));
+      expect(await draw(columns(false))).toHaveLength(0);
+      // Clay divides 80 into thirds. Each seam cell must show both neighbors.
+      expect(t.screen.cell(26, 1)).toHaveTextStyle("▋", {
+        foreground: RED,
+        background: "#00ff00",
+      });
+      expect(t.screen.cell(53, 1)).toHaveTextStyle("▍", {
+        foreground: "#00ff00",
+        background: BLUE,
+      });
+    });
+  });
+
   it("keeps a half-cell gap between two boxes", async (test) => {
     await using t = await fixture(test);
     let left = box("left", RED, { x: 0.25, y: 1 });
@@ -89,18 +127,29 @@ describe("sub-cell edges in a terminal", () => {
 
   it("keeps the gap when one box sits lower", async (test) => {
     await using t = await fixture(test);
-    let left = box("left", RED, { x: 2.25, y: 2.5 });
-    let right = box("right", BLUE, { x: 5.75, y: 2 });
+    let left = (moving = false) =>
+      box("left", RED, { x: 2.25, y: 2.5, moving });
+    let right = (moving = false) =>
+      box("right", BLUE, { x: 5.75, y: 2, moving });
 
     await t.capture(async ({ draw }) => {
-      await draw(scene(right, left));
+      await draw(scene(left(true), right(true)));
+      let reference = t.screen.current().lines;
+      let bounds = [t.bounds("left"), t.bounds("right")];
+      await draw(scene(right(), left()));
+      expect([t.bounds("left"), t.bounds("right")]).toEqual(bounds);
+      expect(t.screen.current().lines).toEqual(reference);
       let gap = t.between("left", "right");
       expect(gap).toHaveTextStyle("▎", { foreground: RED, background: PAPER });
       expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+      // The lower half of the corner is three quarters red.
+      expect(t.screen.cell(2, 2)).toHaveTextStyle("▄", {
+        foreground: "#c40506",
+        background: PAPER,
+      });
 
-      await draw(scene(left, right));
-      expect(t.between("left", "right").cells()).toEqual(gap.cells());
-      expect(t.element("right")).toHaveEdgeStyle("left", { background: BLUE });
+      await draw(scene(left(), right()));
+      expect(t.screen.current().lines).toEqual(reference);
     });
   });
 
@@ -113,11 +162,16 @@ describe("sub-cell edges in a terminal", () => {
       await draw(scene(top, bottom));
       let gap = t.between("top", "bottom");
       expect(gap).toHaveTextStyle("▆", { foreground: PAPER, background: RED });
-      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
+      let edge = t.element("bottom").edge("top");
+      expect(edge.edge("left")).toHaveTextStyle("▐", {
+        foreground: BLUE,
+        background: PAPER,
+      });
+      expect(edge.edge("right")).toHaveStyle({ background: BLUE });
 
       await draw(scene(bottom, top));
       expect(t.between("top", "bottom").cells()).toEqual(gap.cells());
-      expect(t.element("bottom")).toHaveEdgeStyle("top", { background: BLUE });
+      expect(t.element("bottom").edge("top").cells()).toEqual(edge.cells());
     });
   });
 });
@@ -172,7 +226,243 @@ describe("repainting sub-cell edges", () => {
       expect(t.screen.current().lines).toEqual(empty);
     });
   });
+
+  it("keeps a nearly full corner painted until the box settles", async (test) => {
+    await using t = await fixture(test);
+    let size = { width: 4, height: 4 };
+    let position = (x: number) =>
+      scene(box("moving", RED, { ...size, x, y: x, moving: true }));
+    let still = box("still", RED, { ...size, x: 1, y: 1 });
+
+    await t.capture(async ({ draw, frame }) => {
+      await draw(scene(still));
+      let settled = t.screen.current().lines;
+      await draw(position(1.01));
+      let corner = t.element("moving").cells()[0];
+      // Over 98% of the cell is red, including most of either side of the block.
+      expect(redChannel(corner.style.background)).toBeGreaterThan(200);
+      if (corner.text !== " ") {
+        expect(redChannel(corner.style.foreground)).toBeGreaterThan(200);
+      }
+
+      await frame(0, () => t.render(position(1), 0.5));
+      await frame(500, () => t.render(position(1)));
+      expect(t.screen.current().lines).toEqual(settled);
+    });
+  });
+
+  it("keeps the seam beside a moving label", async (test) => {
+    await using t = await fixture(test);
+    await slideLabel(t, { inset: 0, columns: [0, 1, 2] });
+  });
+
+  it("keeps the edge beside an inset label", async (test) => {
+    await using t = await fixture(test);
+    await slideLabel(t, { inset: 1, columns: [1, 2, 3] });
+  });
+
+  it("keeps the seam when the red edge erases a letter", async (test) => {
+    await using t = await fixture(test);
+    let left = box("left", RED, { y: 1, width: 3.3125, height: 3 });
+    let right = (label: string) =>
+      box("right", "#00ff00", { x: 3.25, y: 1, height: 3, label });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(right(""), left));
+      let seam = t.element("right").edge("left");
+      expect(seam).toHaveTextStyle("▍", {
+        foreground: RED,
+        background: "#00ff00",
+      });
+
+      await draw(scene(right("X"), left));
+      expect(t.element("right").edge("left").cells()).toEqual(seam.cells());
+      expect(t.screen.getByText("X").bounds.column).toBe(
+        seam.bounds.column + 1,
+      );
+
+      // Only two whole columns fit. Red paints over X in the shared cell.
+      await draw(scene(right("XYZ"), left));
+      expect(t.screen.getByText("YZ").bounds.column).toBe(
+        seam.bounds.column + 1,
+      );
+      expect(t.element("right").edge("left").cells()).toEqual(seam.cells());
+    });
+  });
+
+  it("keeps a wide character over a fractional corner in its second cell", async (test) => {
+    await using t = await fixture(test);
+    let corner = box("corner", RED, { x: 1.5, y: 0.5 });
+    let label = [
+      open("label", {
+        layout: { width: fixed(2), height: fixed(1) },
+        floating: { x: 0, y: 0, attachTo: "parent" },
+      }),
+      text("中"),
+      close(),
+    ];
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(corner));
+      expect(t.screen.cell(1, 0)).toHaveTextStyle("▗", {
+        foreground: RED,
+        background: PAPER,
+      });
+      for (let layers of [[corner, label], [label, corner]]) {
+        await draw(scene(...layers));
+        expect(t.element("label").cells()).toMatchObject([
+          { text: "中", width: 2 },
+          { width: 0 },
+        ]);
+      }
+    });
+  });
+
+  it("draws the same outline with a second box hidden underneath", async (test) => {
+    await using t = await fixture(test);
+    let red = box("red", RED, { x: 1.5, y: 1.5 });
+    let blue = box("blue", BLUE, { x: 1.5, y: 1.5 });
+
+    let orders = [[blue, red, BLUE], [red, blue, RED]] as const;
+    await t.capture(async ({ draw }) => {
+      for (let [front, back, color] of orders) {
+        await draw(scene(front));
+        let alone = t.screen.current().lines;
+        await draw(scene(back, front));
+        expect(t.screen.current().lines).toEqual(alone);
+        for (let [row, glyph] of ["▗", "▐", "▝"].entries()) {
+          expect(t.screen.cell(1, 1 + row)).toHaveTextStyle(glyph, {
+            foreground: color,
+            background: PAPER,
+          });
+        }
+      }
+    });
+  });
+
+  let moving = box("moving", RED, { x: 1.5, y: 1.5, moving: true });
+
+  it("leaves a corner on the terminal's default background", async (test) => {
+    await using t = await fixture(test);
+    await t.capture(async ({ draw }) => {
+      await draw([open("root", { layout: ROOT }), ...moving, close()]);
+      let card = t.element("moving");
+      expect(card.edge("top").edge("left")).toHaveTextStyle(" ", {
+        background: "default",
+      });
+      expect(card.edge("bottom")).toHaveTextStyle(" ", { background: RED });
+    });
+  });
+
+  it("uses ordinary edges on a 256-color terminal", async (test) => {
+    await using t = await fixture(test, {
+      terminfo: {
+        ...TRUECOLOR_INFO,
+        capabilities: { ...TRUECOLOR_INFO.capabilities, trueColor: false },
+      },
+    });
+    await t.capture(async ({ draw }) => {
+      await draw(scene(moving));
+      let top = t.element("moving").edge("top");
+      let paper = t.element("root").cells()[0].style.background;
+      expect(top.edge("left")).toHaveTextStyle(" ", { background: paper });
+      expect(top.cells()[1]).toMatchObject({
+        text: "▄",
+        style: {
+          foreground: { kind: "palette" },
+          background: { kind: "palette" },
+        },
+      });
+    });
+  });
+
+  it("keeps fractional edges inside their clip", async (test) => {
+    await using t = await fixture(test);
+    await t.capture(async ({ draw }) => {
+      await draw(scene([
+        open("clip", {
+          layout: { width: fixed(4), height: grow() },
+          clip: { horizontal: true },
+        }),
+        ...box("moving", RED, {
+          x: 1.5,
+          y: 1.5,
+          moving: true,
+          clipped: true,
+        }),
+        close(),
+      ]));
+      let edge = t.element("clip").edge("right");
+      expect(t.element("moving").edge("bottom").edge("right")).toHaveStyle({
+        background: RED,
+      });
+      let outside = t.screen.region({
+        ...edge.bounds,
+        column: edge.bounds.column + 1,
+      });
+      expect(outside).toHaveStyle({ background: PAPER });
+      expect(outside.text().trim()).toBe("");
+    });
+  });
 });
+
+function redChannel(color: TerminalColor) {
+  return color.kind === "rgb" ? color.red : 0;
+}
+
+// Draw the same boxes twice. Only the four cells spelling Save may differ.
+async function slideLabel(
+  t: Awaited<ReturnType<typeof fixture>>,
+  { inset, columns }: { inset: number; columns: number[] },
+) {
+  function pair(x: number, y: number, label: string) {
+    let left = box("left" + y, RED, {
+      x,
+      y,
+      width: 5.5,
+      moving: true,
+      label,
+      inset,
+    });
+    let right = box("right" + y, BLUE, { x: x + 5.5, y, moving: true });
+    return [...left, ...right];
+  }
+
+  let at = (x: number) => scene(pair(x, 0, ""), pair(x, 3, "Save"));
+  function checkLabel() {
+    let rows = t.screen.current().lines;
+    let plain = rows[0].cells;
+    let labelled = rows[3].cells;
+    let label = t.screen.getByText("Save", {
+      within: t.element("left3").edge("top").bounds,
+    });
+    let start = label.bounds.column;
+    let end = start + label.bounds.width;
+    // A letter must not replace either edge of the unlabelled box.
+    expect(plain[start].text).toBe(" ");
+    expect(plain[end - 1].text).toBe(" ");
+    expect(labelled.slice(0, start)).toEqual(plain.slice(0, start));
+    expect(labelled.slice(end)).toEqual(plain.slice(end));
+    expect(rows[4].cells).toEqual(rows[1].cells);
+    return start;
+  }
+
+  let slide = animate(
+    { durationMs: 500, fps: 64 },
+    (_: EmulatorExecution, { nextDeltaMs }) => {
+      // TTY advances its clock after painting each draw.
+      t.render(at(2), nextDeltaMs / 1000);
+      return checkLabel();
+    },
+  );
+
+  await t.capture(async (scope) => {
+    await scope.draw(at(0));
+    expect(checkLabel()).toBe(inset);
+    let positions = await slide(scope);
+    expect([...new Set(positions)]).toEqual(columns);
+  });
+}
 
 function scene(...children: Op[][]): Op[] {
   return [
@@ -190,6 +480,10 @@ function box(
     y = 0,
     width = 3,
     height = 2,
+    moving = false,
+    label = "",
+    inset = 0,
+    clipped = false,
   },
 ): Op[] {
   return [
@@ -197,14 +491,20 @@ function box(
       layout: {
         width: fixed(width),
         height: fixed(height),
+        padding: { left: inset },
       },
       floating: {
         x,
         y,
         attachTo: "parent",
+        clipTo: clipped ? "attached-parent" : undefined,
       },
       bg,
+      transition: moving
+        ? { duration: 0.5, properties: ["position"] }
+        : undefined,
     }),
+    ...(label ? [text(label)] : []),
     close(),
   ];
 }
