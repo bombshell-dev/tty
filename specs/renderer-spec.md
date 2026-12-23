@@ -604,6 +604,9 @@ is left as it was, and one rounded to full coverage is filled.
   one eighth, half or full. When both colors are the default background, the
   cell is filled when the box covers at least half of it and left as it was
   otherwise.
+- When two edges cover the same side of a cell and the later edge covers at
+  least as much as the earlier one, draw the later edge against the paper
+  beneath both edges. The uncovered part retains that paper.
 - When two opposite edges share a cell and their rounded coverage leaves a gap,
   draw the larger portion against the paper beneath both edges. On a tie, draw
   the portion at the top or left of the cell. If a right or upper block would

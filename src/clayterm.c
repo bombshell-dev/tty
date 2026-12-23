@@ -854,17 +854,21 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
     return;
   }
 
-  /* A block has room for one ink and the paper between the boxes. Keep
-   * the larger portion, preferring the upper or left one on a tie. */
+  /* A later edge that covers the earlier one leaves the same paper
+   * exposed. The old glyph's background may be the hidden fill. */
   uint32_t paper = cell->bg;
   bool gap = cell->edge_side == -side && cell->eighths + n < 8;
-  if (gap) {
+  bool covers_edge = cell->edge_side == side && n >= cell->eighths;
+  if (gap || covers_edge) {
     paper = cell->paper_fg ? cell->fg : cell->bg;
-    if (cell->eighths > n || (cell->eighths == n && side < 0)) {
-      side = cell->edge_side;
-      n = cell->eighths;
-      fill = cell->paper_fg ? cell->bg : cell->fg;
-    }
+  }
+
+  /* A block has room for one ink and the paper between the boxes. Keep
+   * the larger portion, preferring the upper or left one on a tie. */
+  if (gap && (cell->eighths > n || (cell->eighths == n && side < 0))) {
+    side = cell->edge_side;
+    n = cell->eighths;
+    fill = cell->paper_fg ? cell->bg : cell->fg;
   }
 
   int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;

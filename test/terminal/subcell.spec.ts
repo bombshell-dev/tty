@@ -44,6 +44,37 @@ describe("sub-cell edges in a terminal", () => {
     });
   });
 
+  it("keeps the paper outside overlapping edges", async (test) => {
+    await using t = await fixture(test);
+    // Red extends farther left and stops at the same bottom edge as blue.
+    let back = box("back", BLUE, { x: 1.5, y: 1.25 });
+    let front = box("front", RED, { x: 1.25, y: 1.25 });
+    // As in the diagonal slide, a whole-cell box draws between the two.
+    let other = box("other", BLUE, { x: 7, y: 1 });
+
+    let overlap = () =>
+      t.screen.region({ column: 1, row: 1, width: 4, height: 3 });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(front));
+      let red = overlap();
+      await draw(scene(back, front));
+      let together = overlap();
+      await draw(scene(back, other, front));
+      let actual = overlap();
+      expect(actual.cells()).toEqual(together.cells());
+      expect(actual.edge("left").cells()).toEqual(red.edge("left").cells());
+      expect(t.screen.cell(1, 2)).toHaveTextStyle("▎", {
+        foreground: PAPER,
+        background: RED,
+      });
+      expect(t.screen.cell(2, 3)).toHaveTextStyle("▆", {
+        foreground: PAPER,
+        background: RED,
+      });
+    });
+  });
+
   it("shows both colors when the rows meet", async (test) => {
     await using t = await fixture(test);
     let top = box("top", RED, { x: 2, y: 0.5 });
