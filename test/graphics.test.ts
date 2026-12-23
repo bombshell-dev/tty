@@ -8,6 +8,7 @@ import {
   fixed,
   graphic,
   type GraphicProps,
+  grow,
   type Op,
   open,
   rgba,
@@ -67,11 +68,11 @@ const deletions = (bytes: Uint8Array) =>
   );
 
 /** Each placement as "source size at source position → screen position". */
-function placements(bytes: Uint8Array): string[] {
+function placements(bytes: Uint8Array, cell = CELL): string[] {
   return withAction(bytes, "p").map((c) => {
     let n = (key: string) => Number(c.keys[key] ?? 0);
-    let x = c.column * CELL.width + n("X");
-    let y = c.row * CELL.height + n("Y");
+    let x = c.column * cell.width + n("X");
+    let y = c.row * cell.height + n("Y");
     return `${n("w")}x${n("h")} at ${n("x")},${n("y")} → ${x},${y}`;
   });
 }
@@ -329,9 +330,133 @@ describe("graphics", () => {
       ]);
     });
 
+    it("shares a pixel edge across six clipped graphics in an inset row", () => {
+      let cell = { width: 19, height: 20 };
+      term.update([
+        { type: "resize", width: 31, height: 4 },
+        { type: "capability", key: "cell-size", value: cell },
+      ]);
+      let stripe = term.addAsset({
+        width: 100,
+        height: 20,
+        pixels: pixels(100, 20),
+      });
+      let row = term.render(
+        box(
+          [4, 1, 23, 1],
+          Array.from({ length: 6 }, (_, i) => [
+            open("tile" + i, {
+              layout: { width: grow(), height: fixed(1) },
+              clip: { horizontal: true },
+            }),
+            graphic({ asset: stripe }),
+            close(),
+          ]).flat(),
+        ),
+      );
+      expect(row.errors).toEqual([]);
+      // The middle seam lies at 15.5 cells, or 294.5 pixels.
+      expect(placements(row.output, cell)).toEqual([
+        "73x20 at 0,0 → 76,20",
+        "73x20 at 0,0 → 149,20",
+        "73x20 at 0,0 → 222,20",
+        "72x20 at 0,0 → 295,20",
+        "73x20 at 0,0 → 367,20",
+        "73x20 at 0,0 → 440,20",
+      ]);
+    });
+
+    it("keeps adjacent images together as their heights grow", () => {
+      let cell = { width: 10, height: 9 };
+      term.update([
+        { type: "resize", width: 2, height: 23 },
+        { type: "capability", key: "cell-size", value: cell },
+      ]);
+      let stripe = term.addAsset({
+        width: 10,
+        height: 72,
+        pixels: pixels(10, 72),
+      });
+      let column = (tall: boolean): Op[] => [
+        open("column", {
+          layout: {
+            width: fixed(1),
+            height: grow(),
+            direction: "ttb",
+            alignY: "center",
+          },
+        }),
+        ...[0, 1, 2].flatMap((i) => [
+          open("tile" + i, {
+            layout: { width: fixed(1), height: tall ? grow() : fixed(5) },
+            transition: {
+              duration: 0.5,
+              easing: "easeInOut",
+              properties: ["height", "position"],
+            },
+          }),
+          graphic({ asset: stripe }),
+          close(),
+        ]),
+        close(),
+      ];
+      term.render(column(false));
+      term.render(column(true), { deltaTime: 0.125 });
+      let frame = term.render(column(true));
+      expect(frame.errors).toEqual([]);
+      expect(placements(frame.output, cell)).toEqual([
+        "10x48 at 0,0 → 0,32",
+        "10x48 at 0,0 → 0,80",
+        "10x48 at 0,0 → 0,128",
+      ]);
+    });
+
+    it("leaves space for a neighbor still moving into place", () => {
+      let row = (width: number) => [
+        open("row", { layout: { direction: "ltr" } }),
+        open("left", { layout: { width: fixed(width), height: fixed(1) } }),
+        graphic({ asset }),
+        close(),
+        open("right", {
+          layout: { width: fixed(2), height: fixed(1) },
+          transition: { duration: 0.5, properties: ["position"] },
+        }),
+        graphic({ asset }),
+        close(),
+        close(),
+      ];
+      term.render(row(3));
+      // The left image shrinks at once. The right image is still at x = 30.
+      let frame = term.render(row(1), { deltaTime: 0.125 });
+      expect(frame.errors).toEqual([]);
+      expect(placements(frame.output)).toEqual(["10x20 at 0,0 → 0,0"]);
+    });
+
     it("rounds the box's fractional edges to pixels", () => {
       expect(placements(draw({}, [1.25, 0.5, 10, 5]).output)).toEqual([
         "30x30 at 0,0 → 13,10",
+      ]);
+    });
+
+    it("joins touching graphics at the same half-pixel edge", () => {
+      // At 10 px per cell the seam is at 21.5 px. The first image must
+      // end on the same pixel where Clay places its neighbor.
+      let row = term.render([
+        open("row", { layout: { direction: "ltr" } }),
+        open("spacer", { layout: { width: fixed(1) } }),
+        close(),
+        open("left", { layout: { width: fixed(1.15), height: fixed(1) } }),
+        graphic({ asset }),
+        close(),
+        open("right", { layout: { width: fixed(2), height: fixed(1) } }),
+        graphic({ asset }),
+        close(),
+        close(),
+      ]);
+      expect(row.errors).toEqual([]);
+      expect(placements(row.output)).toEqual([
+        "12x20 at 0,0 → 10,0",
+        "20x20 at 0,0 → 22,0",
       ]);
     });
 
