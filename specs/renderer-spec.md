@@ -823,6 +823,10 @@ foreground without knowing its RGB value.
   color. A translucent element tints the content beneath it. An underline in the
   default underline color stays so, and follows the tinted foreground.
 
+Where opposite sides of one border share a cell, because the element is one row
+tall or one column wide, one `bg` applies: the bottom side's over the top's and
+the right side's over the left's, unless that side's has `α = 0`.
+
 **Foregrounds.** A glyph's foreground (`text({ color })`, or a border side's
 `color`) composites over the cell's background, after any background from the
 same directive has been applied. The result is the glyph's foreground. A cell
