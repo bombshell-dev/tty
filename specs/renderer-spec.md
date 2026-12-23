@@ -604,6 +604,14 @@ is left as it was, and one rounded to full coverage is filled.
   one eighth, half or full. When both colors are the default background, the
   cell is filled when the box covers at least half of it and left as it was
   otherwise.
+- When two edges cover the same side of a cell and the later edge covers at
+  least as much as the earlier one, draw the later edge against the paper
+  beneath both edges. The uncovered part retains that paper.
+- When two opposite edges share a cell and their rounded coverage leaves a gap,
+  draw the larger portion against the paper beneath both edges. On a tie, draw
+  the portion at the top or left of the cell. If a right or upper block would
+  round that portion to a full cell, use a half block to keep the gap visible.
+  Edges that touch or overlap paint in order.
 - A cell the box covers only part of along both axes (a corner) is left as it
   was. One block glyph cannot show an L-shaped corner.
 - An edge cell clears the cell's character, combining marks, underline and link
