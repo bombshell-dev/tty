@@ -458,6 +458,45 @@ bbbb
 `.trim());
   });
 
+  it("lays out a clipped float before painting it behind its parent", async () => {
+    let term = await createTerm({ width: 26, height: 3 });
+    // One paint command per letter, including letters beyond the clip.
+    let letters = "abcdefghijklmnopqrstuv";
+    let ansi = "";
+    for (let [x, width] of [[2, 21], [4, 3]]) {
+      let { output, info } = term.render([
+        open("parent", {
+          layout: { width: fixed(width), height: fixed(1) },
+          floating: {
+            attachTo: "root",
+            x,
+            y: 1,
+            pointerCaptureMode: "passthrough",
+          },
+          clip: { horizontal: true, vertical: true },
+        }),
+        text("P"),
+        open("behind", {
+          layout: { width: fixed(letters.length), height: fixed(1) },
+          floating: {
+            attachTo: "parent",
+            clipTo: "attached-parent",
+            zIndex: -1,
+          },
+        }),
+        ...[...letters].map((c) => text(c)),
+        close(),
+        close(),
+      ]);
+      ansi += decode(output);
+      expect(trim(print(ansi, 26, 3))).toEqual(
+        "\n" + " ".repeat(x) + "P" + letters.slice(1, width) + "\n",
+      );
+      expect(info.at(x, 1)).toEqual(["parent", "behind"]);
+      expect(info.at(x + width, 1)).toEqual([]);
+    }
+  });
+
   it("bounds a floating element on only the selected axes of its clips", async () => {
     let term = await createTerm({ width: 8, height: 4 });
 
