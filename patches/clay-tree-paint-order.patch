@@ -1,0 +1,92 @@
+A float can paint below the element it attaches to (renderer-spec §7.5).
+Position parents before their attachments, even with negative z-index, and
+keep each root's draw commands together when ordering the finished layers.
+The hit test walks those same roots in reverse. The command count fits in
+the padding after zIndex and is bounded by TTY's element capacity.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -1335,6 +1335,7 @@
+     uint32_t parentId; // This can be zero in the case of the root layout tree
+     uint32_t clipElementId; // This can be zero if there is no clip element
+     int16_t zIndex;
++    uint16_t commandCount;
+     Clay_Vector2 pointerOffset; // Only used when scroll containers are managed externally
+ } Clay__LayoutElementTreeRoot;
+
+@@ -2676,6 +2677,38 @@
+            (boundingBox->y + boundingBox->height < 0);
+ }
+
++// Position roots in declaration order so an attachment always sees its
++// parent's bounds and clip from this pass. Insert each completed root and
++// its entire command range in stable z order for painting and hit testing.
++static void Clay__InsertRoot(Clay_Context *context, int32_t index, int32_t firstCommand) {
++    Clay__LayoutElementTreeRoot *roots = context->layoutElementTreeRoots.internalArray;
++    Clay__LayoutElementTreeRoot root = roots[index];
++    int32_t end = context->renderCommands.length;
++    root.commandCount = (uint16_t)(end - firstCommand);
++    int32_t start = firstCommand;
++    int32_t dest = index;
++    while (dest > 0 && roots[dest - 1].zIndex > root.zIndex) {
++        start -= roots[--dest].commandCount;
++    }
++    if (dest != index) {
++        __builtin_memmove(roots + dest + 1, roots + dest, (index - dest) * sizeof(*roots));
++    }
++    roots[dest] = root;
++    if (start == firstCommand) return;
++    Clay_RenderCommand *commands = context->renderCommands.internalArray;
++    // Move whole spans, in bounded batches so a large panel does not need
++    // a second command buffer or a shift for every individual command.
++    Clay_RenderCommand batch[16];
++    while (firstCommand < end) {
++        int32_t count = CLAY__MIN(end - firstCommand, (int32_t)(sizeof(batch) / sizeof(*batch)));
++        __builtin_memcpy(batch, commands + firstCommand, count * sizeof(*commands));
++        __builtin_memmove(commands + start + count, commands + start, (firstCommand - start) * sizeof(*commands));
++        __builtin_memcpy(commands + start, batch, count * sizeof(*commands));
++        start += count;
++        firstCommand += count;
++    }
++}
++
+ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bool generateRenderCommands) {
+     Clay_Context* context = Clay_GetCurrentContext();
+
+@@ -2805,20 +2838,6 @@
+         aspectElement->dimensions.width = aspectElement->config.aspectRatio.aspectRatio * aspectElement->dimensions.height;
+     }
+
+-    // Sort tree roots by z-index
+-    int32_t sortMax = context->layoutElementTreeRoots.length - 1;
+-    while (sortMax > 0) { // todo dumb bubble sort
+-        for (int32_t i = 0; i < sortMax; ++i) {
+-            Clay__LayoutElementTreeRoot current = *Clay__LayoutElementTreeRootArray_Get(&context->layoutElementTreeRoots, i);
+-            Clay__LayoutElementTreeRoot next = *Clay__LayoutElementTreeRootArray_Get(&context->layoutElementTreeRoots, i + 1);
+-            if (next.zIndex < current.zIndex) {
+-                Clay__LayoutElementTreeRootArray_Set(&context->layoutElementTreeRoots, i, next);
+-                Clay__LayoutElementTreeRootArray_Set(&context->layoutElementTreeRoots, i + 1, current);
+-            }
+-        }
+-        sortMax--;
+-    }
+-
+     // Calculate final positions and generate render commands
+     context->renderCommands.length = 0;
+     dfsBuffer.length = 0;
+@@ -2827,6 +2846,7 @@
+         dfsBuffer.length = 0;
+         Clay__LayoutElementTreeRoot *root = Clay__LayoutElementTreeRootArray_Get(&context->layoutElementTreeRoots, rootIndex);
+         Clay_LayoutElement *rootElement = Clay_LayoutElementArray_Get(&context->layoutElements, (int)root->layoutElementIndex);
++        int32_t firstCommand = context->renderCommands.length;
+         Clay_Vector2 rootPosition = CLAY__DEFAULT_STRUCT;
+         Clay_LayoutElementHashMapItem *parentHashMapItem = Clay__GetHashMapItem(root->parentId);
+         // Position root floating containers
+@@ -3303,5 +3323,6 @@
+                 Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) { .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 11).id, .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END });
+             }
+         }
++        if (generateRenderCommands) Clay__InsertRoot(context, rootIndex, firstCommand);
+     }
+ }

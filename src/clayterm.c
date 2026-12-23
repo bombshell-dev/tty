@@ -1600,6 +1600,8 @@ static uint32_t persistent_size(uint32_t runlist_capacity) {
  * Must run before Clay_MinMemorySize in both clayterm_size and
  * clayterm_resize so the queried size matches the arena setup. */
 static void set_clay_capacity(int w, int h) {
+  _Static_assert(FRAME_ELEMENT_CAPACITY <= UINT16_MAX,
+                 "Clay root command counts must fit in uint16_t");
   int64_t elems = (int64_t)w * h * 2;
   if (elems < 2048)
     elems = 2048;
