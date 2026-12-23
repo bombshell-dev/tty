@@ -151,7 +151,9 @@ Each render transaction operates on a complete, self-contained snapshot of the
 UI. The renderer MUST NOT maintain an internal component tree or UI state across
 frames. Elements from the previous render MAY be supplied through their replay
 directives (§8.3.4). The caller still supplies the complete frame on every
-render.
+render. What the renderer does keep is its record of the terminal: the previous
+frame's cells and graphic placements, and the assets the caller added
+([Graphics Specification](graphics-spec.md) §5).
 
 ### 4.4 Double-buffered diffing
 
@@ -288,9 +290,9 @@ The output reflects the complete visual state of the frame. The caller SHOULD
 write the output to the terminal without modification.
 
 The output `Uint8Array` is a view over renderer-owned memory. It is valid until
-the next `render()` or `update()` call on the same Term instance, at which point
-the buffer may be reused or detached (§7.7). Callers who need to retain the
-output beyond that point MUST copy it.
+the next `render()`, `update()` or `addAsset()` call on the same Term instance,
+at which point the buffer may be reused or detached (§7.7, §8.7). Callers who
+need to retain the output beyond that point MUST copy it.
 
 ### 7.4 Lifecycle
 
@@ -398,8 +400,9 @@ The renderer manages the terminal's hardware cursor based on the presence of
 - When the current frame contains no `caret:` declarations:
   - If the previous frame contained one, the rendered `output` MUST leave the
     hardware cursor hidden.
-  - Otherwise, the rendered `output` MUST NOT include cursor-positioning or
-    cursor-visibility bytes; the caller's cursor state is preserved.
+  - Otherwise, the rendered `output` MUST NOT include cursor-visibility bytes,
+    nor cursor-positioning bytes other than those that place changed cells or
+    graphics ([Graphics Specification](graphics-spec.md)).
 
 The byte-level path the renderer takes to satisfy these outcomes is
 implementation-defined. The renderer MAY hide the cursor before cell writes to
@@ -477,8 +480,9 @@ The renderer consumes the read-only capability snapshot maintained by
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
 shape (§7.10), window title (§7.12), hyperlinks (§7.13), underline style and
-color (§7.14), thin border sides (§7.15), and color encoding
-([Color Encoding Specification](color-encoding-spec.md)).
+color (§7.14), thin border sides (§7.15), color encoding
+([Color Encoding Specification](color-encoding-spec.md)), and Kitty graphics
+([Graphics Specification](graphics-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -766,6 +770,7 @@ createTerm(options: {
   width: number;
   height: number;
   terminfo?: TerminalInfo;
+  assetBytes?: number;
 }): Promise<Term>
 ```
 
@@ -779,6 +784,9 @@ The optional `terminfo` value (from `detectTerminal()`; see
 the Term uses the §7.1 baseline. The renderer resolves its color encoding from
 this capability snapshot; the derivation rule and downmapping behavior are
 specified in the [Color Encoding Specification](color-encoding-spec.md).
+
+The optional `assetBytes` limits the bytes of assets the Term stores
+([Graphics Specification](graphics-spec.md) §5.1).
 
 ### 8.2 Render invocation
 
@@ -922,6 +930,16 @@ fresh `ElementInfo` in the result.
 A replay is valid until the next render completes. `update()` and renders that
 throw do not expire it. To reuse the element again, obtain its replay from the
 new result. Using an expired replay is invalid input (§9.1).
+
+#### 8.3.5 graphic
+
+```
+graphic(props: GraphicProps): Graphic
+```
+
+Creates a directive that draws part of an asset in the element that contains it.
+Its properties and behavior are defined in the
+[Graphics Specification](graphics-spec.md) §6.
 
 ### 8.4 Sizing helpers
 
@@ -1182,6 +1200,17 @@ supplies directives to `term.render()` and writes the result's `output`.
 
 A resize to the Term's current dimensions is a no-op for that step.
 
+### 8.7 Assets
+
+```
+term.addAsset(bitmap: Bitmap): Asset
+term.removeAsset(asset: Asset): void
+```
+
+Add and release the bitmaps that `graphic()` draws, as defined in the
+[Graphics Specification](graphics-spec.md) §5. `addAsset()` may grow linear
+memory, so it ends the validity of earlier output (§7.3).
+
 ---
 
 ## 9. Directive Model
@@ -1293,9 +1322,10 @@ terminal-management operations:
 
 These are the caller's responsibility. The renderer's output contains only the
 escape sequences needed to render the frame content (cursor positioning for cell
-writes, SGR attributes for styling, OSC 8 for linked text (§7.13), and UTF-8
-text) and, when a `caret` declaration is present, the cursor-positioning and
-cursor-visibility sequences specified in §7.6.
+writes, SGR attributes for styling, OSC 8 for linked text (§7.13), Kitty
+graphics commands for graphics (§7.6), and UTF-8 text) and, when a `caret`
+declaration is present, the cursor-positioning and cursor-visibility sequences
+specified in §7.6.
 
 Capability-specific output modes are not terminal-state management owned by the
 foundation renderer. Each capability section of §7 defines its own state
@@ -1610,8 +1640,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
 
 - `type`: a string identifying the error category. The following types are
   defined. Most mirror Clay's error taxonomy; `"CLIP_DEPTH_EXCEEDED"`,
-  `"COMBINING_MARKS_EXCEEDED"`, `"TITLE_TOO_LONG"`, and `"INVALID_HREF"` are
-  Clayterm-specific.
+  `"COMBINING_MARKS_EXCEEDED"`, `"TITLE_TOO_LONG"`, `"INVALID_HREF"`,
+  `"GRAPHICS_CAPACITY"`, and `"GRAPHICS_ASSET"` are Clayterm-specific.
   - `"TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED"`
   - `"ARENA_CAPACITY_EXCEEDED"`
   - `"ELEMENTS_CAPACITY_EXCEEDED"`
@@ -1633,6 +1663,11 @@ the most recent `render()` call. Each error is a `ClayError` object with:
     title sequence. The `message` SHOULD identify the cap.
   - `"INVALID_HREF"` — A text directive supplied a target with a character
     outside printable ASCII (§7.13).
+  - `"GRAPHICS_CAPACITY"` — A graphic was not drawn because the frame reached a
+    limit on placements or image memory
+    ([Graphics Specification](graphics-spec.md) §9).
+  - `"GRAPHICS_ASSET"` — A graphic uses an asset that was removed
+    ([Graphics Specification](graphics-spec.md) §9).
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors

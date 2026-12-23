@@ -51,10 +51,10 @@ it converts a stream of raw bytes into structured events.
 With every frame, the entire UI tree is packed into a flat byte array and sent
 to WASM in a single call. On the C side, Clay runs layout, render commands are
 walked into a cell buffer, and the buffer is diffed against the previous frame.
-Only the cells that actually changed produce output. The result is an ANSI
-escape sequence that can be written directly to stdout. One trip to WASM per
-frame, double buffered, and only the bytes that need to change hit the output
-stream.
+Only the cells and graphics that actually changed produce output. The result is
+an ANSI escape sequence that can be written directly to stdout. One trip to WASM
+per frame, double buffered, and only the bytes that need to change hit the
+output stream.
 
 Because the WASM module is pure computation with no I/O, it runs anywhere
 WebAssembly does: Deno, Node, Bun, browsers, or any other runtime.

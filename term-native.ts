@@ -1,5 +1,6 @@
 import { f32, offsets, struct } from "./typedef.ts";
 import type { Op } from "./ops.ts";
+import type { PixelSize } from "./input.ts";
 
 export interface BoundingBox {
   x: number;
@@ -56,12 +57,24 @@ export interface RenderCapabilities {
   colors: number;
   trueColor: boolean;
   styledUnderline: boolean;
+  kittyGraphics: boolean;
+  cellSize?: PixelSize;
 }
 
 const RENDER_CAP_SYNC_OUTPUT = 1 << 0;
 const RENDER_CAP_POINTER_SHAPE = 1 << 1;
 const RENDER_CAP_TRUE_COLOR = 1 << 2;
 const RENDER_CAP_STYLED_UNDERLINE = 1 << 3;
+const RENDER_CAP_KITTY_GRAPHICS = 1 << 4;
+
+/* Asset encodings — mirrors src/graphics.h. */
+const ENCODINGS = { rgba: 0, deflate: 1, png: 2 };
+
+/** How an asset's stored bytes encode its pixels. */
+export type AssetEncoding = keyof typeof ENCODINGS;
+
+/* Whether a Term issued an asset handle, for validated(). */
+export const ownsAsset = Symbol("owns asset");
 
 /** Pointer passed to reduce(): absent, up, or down. */
 export const POINTER_ABSENT = 0;
@@ -95,6 +108,17 @@ export interface Native {
    * render, before packing ops.
    */
   setTitle(title: string | undefined): void;
+  /**
+   * Copy an asset's bytes into the renderer and return its id. Throws when they
+   * do not fit. May grow memory, which detaches prior buffer views.
+   */
+  addAsset(
+    width: number,
+    height: number,
+    encoding: AssetEncoding,
+    bytes: Uint8Array,
+  ): number;
+  removeAsset(id: number): void;
   reduce(
     ct: number,
     buf: number,
@@ -123,6 +147,7 @@ export async function createTermNative(
   w: number,
   h: number,
   caps: RenderCapabilities,
+  assetBytes = 0,
 ): Promise<Native> {
   let memory = new WebAssembly.Memory({ initial: 2 });
   let exports: Record<string, CallableFunction> = {};
@@ -178,7 +203,20 @@ export async function createTermNative(
     output(ct: number): number;
     length(ct: number): number;
     set_capabilities(ct: number, caps: number, colors: number): void;
+    set_cell_size(ct: number, w: number, h: number): void;
     set_theme(ct: number, fg: number, bg: number): void;
+    set_asset_limit(ct: number, bytes: number): void;
+    set_assets_base(ct: number, base: number): number;
+    add_asset(
+      ct: number,
+      id: number,
+      width: number,
+      height: number,
+      encoding: number,
+      length: number,
+    ): number;
+    asset_ptr(ct: number, id: number): number;
+    remove_asset(ct: number, id: number): void;
     pointer_over_count(ct: number): number;
     pointer_over_id_string_length(ct: number, index: number): number;
     pointer_over_id_string_ptr(ct: number, index: number): number;
@@ -205,31 +243,47 @@ export async function createTermNative(
     CLAY_DEFAULT_MAX_ELEMENT_COUNT * MAX_FIXED_ELEMENT_WIRE_BYTES;
 
   let statePtr: number | undefined;
+  let nextAssetId = Math.floor(Math.random() * 0xFFFFFFFF) + 1;
   let opsBuf = 0;
   function setCaps(next: RenderCapabilities): void {
     let flags = (next.syncOutput ? RENDER_CAP_SYNC_OUTPUT : 0) |
       (next.pointerShape ? RENDER_CAP_POINTER_SHAPE : 0) |
       (next.trueColor ? RENDER_CAP_TRUE_COLOR : 0) |
-      (next.styledUnderline ? RENDER_CAP_STYLED_UNDERLINE : 0);
+      (next.styledUnderline ? RENDER_CAP_STYLED_UNDERLINE : 0) |
+      (next.kittyGraphics ? RENDER_CAP_KITTY_GRAPHICS : 0);
     ct.set_capabilities(statePtr!, flags, next.colors);
+    ct.set_cell_size(
+      statePtr!,
+      next.cellSize?.width ?? 0,
+      next.cellSize?.height ?? 0,
+    );
   }
 
   // Native storage keeps both frames' runlists and metadata before the cells,
   // output buffer, and Clay arena rebuilt on resize. The transfer buffer comes
-  // last and may move; native execution borrows strings from the retained
-  // runlist, never from this transfer/query workspace. Memory above the
-  // transfer buffer belongs to the renderer: reduce() moves a frame's output
-  // there, growing memory itself, when the output outgrows the fixed output
-  // buffer. That region is rebuilt by every render that needs it, so a later
-  // layout may reuse it. Memory keeps its high-water mark when the viewport
-  // shrinks (renderer-spec 7.7).
+  // next and may move; native execution borrows strings from the retained
+  // runlist, never from this transfer/query workspace. Assets come after it,
+  // and move up when it needs their room. Memory above the assets belongs to
+  // the renderer: reduce() moves a frame's output there, growing memory
+  // itself, when the output outgrows the fixed output buffer. That region is
+  // rebuilt by every render that needs it, so a later layout may reuse it.
+  // Memory keeps its high-water mark when the viewport shrinks (renderer-spec
+  // 7.7).
   function layout(lw: number, lh: number): void {
     let heap = ct.__heap_base.value as number;
     let size = ct.clayterm_size(lw, lh, transferBytes);
     if (size <= 0) {
       throw new RangeError("Terminal dimensions exceed renderer capacity.");
     }
-    let needed = heap + size + transferBytes;
+    let buffer = (heap + size + 3) & ~3;
+    let needed = buffer + transferBytes;
+    if (
+      statePtr !== undefined && !ct.set_assets_base(statePtr, needed)
+    ) {
+      throw new RangeError(
+        "Renderer could not grow memory to keep its assets.",
+      );
+    }
     let pages = Math.ceil(needed / WASM_PAGE_BYTES);
     let current = memory.buffer.byteLength / WASM_PAGE_BYTES;
     if (pages > current) {
@@ -237,10 +291,12 @@ export async function createTermNative(
     }
     if (statePtr === undefined) {
       statePtr = ct.clayterm_init(heap, lw, lh, transferBytes);
+      ct.set_assets_base(statePtr, needed);
+      ct.set_asset_limit(statePtr, assetBytes);
     } else {
       ct.clayterm_resize(statePtr, lw, lh);
     }
-    opsBuf = (heap + size + 3) & ~3;
+    opsBuf = buffer;
   }
   layout(w, h);
   setCaps(caps);
@@ -284,6 +340,33 @@ export async function createTermNative(
         if (!ct.title_append(statePtr!, opsBuf, written)) return;
         rest = rest.slice(read);
       }
+    },
+    addAsset(width, height, encoding, bytes): number {
+      let id = nextAssetId;
+      let added = ct.add_asset(
+        statePtr!,
+        id,
+        width,
+        height,
+        ENCODINGS[encoding],
+        bytes.length,
+      );
+      if (added === 0) {
+        throw new RangeError(
+          `${bytes.length} more asset bytes would pass the limit of ` +
+            `${assetBytes} (assetBytes). Remove unused assets or raise it.`,
+        );
+      }
+      if (added < 0) {
+        throw new RangeError("Renderer could not grow memory for the asset.");
+      }
+      new Uint8Array(memory.buffer, ct.asset_ptr(statePtr!, id), bytes.length)
+        .set(bytes);
+      nextAssetId = id % 0xFFFFFFFF + 1;
+      return id;
+    },
+    removeAsset(id): void {
+      ct.remove_asset(statePtr!, id);
     },
     reduce(ptr, buf, len, mode, row, deltaTime, px, py, pointer): void {
       let status = ct.reduce(

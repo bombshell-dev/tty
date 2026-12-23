@@ -9,6 +9,7 @@
 #include "../clay/clay.h"
 #include "buffer.h"
 #include "cell.h"
+#include "graphics.h"
 
 #define FRAME_ELEMENT_CAPACITY 8192
 /* The slot past FRAME_MAX_RENDER_ERRORS is for TITLE_TOO_LONG. */
@@ -23,6 +24,8 @@
 
 typedef struct {
   int x, y, w, h;
+  /* The same region in device pixels, for graphics. */
+  PixelRect px;
 } ClipRect;
 
 typedef struct FrameContext FrameContext;

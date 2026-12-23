@@ -14,6 +14,7 @@ struct Clayterm;
 #define RENDER_CAP_POINTER_SHAPE (1u << 1)
 #define RENDER_CAP_TRUE_COLOR (1u << 2)
 #define RENDER_CAP_STYLED_UNDERLINE (1u << 3)
+#define RENDER_CAP_KITTY_GRAPHICS (1u << 4)
 
 /* Packed directives and their property-group masks. */
 #define CLAYTERM_OP_OPEN_ELEMENT 0x02
@@ -21,6 +22,14 @@ struct Clayterm;
 #define CLAYTERM_OP_CLOSE_ELEMENT 0x04
 #define CLAYTERM_OP_REPLAY 0x05
 #define CLAYTERM_OP_LINKED_TEXT 0x06
+#define CLAYTERM_OP_GRAPHIC 0x07
+
+/* Words of a graphic after its opcode. The last two are the renderer's, for
+ * the id of the containing element and the list of graphics around it. */
+#define CLAYTERM_GRAPHIC_PARENT 16
+#define CLAYTERM_GRAPHIC_NEXT 17
+#define CLAYTERM_GRAPHIC_WORDS 18
+
 #define CLAYTERM_PROP_LAYOUT 0x01
 #define CLAYTERM_PROP_BG_COLOR 0x02
 #define CLAYTERM_PROP_CORNER_RADIUS 0x04
@@ -59,11 +68,26 @@ int clayterm_size(int w, int h, int runlist_capacity);
 struct Clayterm *clayterm_init(void *mem, int w, int h, int runlist_capacity);
 void clayterm_resize(struct Clayterm *ct, int w, int h);
 void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
+/* One cell in device pixels, or 0 by 0 while unknown. */
+void set_cell_size(struct Clayterm *ct, int w, int h);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
+/* Assets live right above the transfer buffer. The host calls set_assets_base()
+ * with the address past that buffer after clayterm_init() and before every
+ * clayterm_resize(); it returns 0 when memory cannot grow. */
+void set_asset_limit(struct Clayterm *ct, uint32_t bytes);
+int set_assets_base(struct Clayterm *ct, uint32_t base);
+/* Stores a new asset under `id`. Returns 1, 0 when its bytes would pass the
+ * limit, or -1 when memory cannot grow. The host writes the bytes at
+ * asset_ptr(). Adding an asset may grow memory and overwrites output above the
+ * assets. */
+int add_asset(struct Clayterm *ct, uint32_t id, double width, double height,
+              uint32_t encoding, uint32_t length);
+int asset_ptr(struct Clayterm *ct, uint32_t id);
+void remove_asset(struct Clayterm *ct, uint32_t id);
 /* `buf` is the host's transfer buffer: runlist_capacity bytes, with `len`
- * words of packed directives. Linear memory above it belongs to the renderer,
- * which may grow memory there when a frame's output outgrows the fixed output
- * storage; growing detaches the host's views of the memory. */
+ * words of packed directives. Linear memory above the assets belongs to the
+ * renderer, which may grow memory there when a frame's output outgrows the
+ * fixed output storage; growing detaches the host's views of the memory. */
 int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
            float deltaTime, float px, float py, int pointer);
 /* Clear the next render's title. Call once per render, before title_append().
