@@ -3,11 +3,11 @@ import {
   type EmulatorExecution,
   type TerminalColor,
 } from "ghostwright";
-import { close, fixed, grow, type Op, open, text } from "../../mod.ts";
+import { close, fit, fixed, grow, type Op, open, text } from "../../mod.ts";
 import { TRUECOLOR_INFO } from "../caps.ts";
 import "ghostwright/vitest";
-import { describe, expect, it } from "vitest";
-import { fixture } from "./terminal.ts";
+import { afterAll, describe, expect, it, type TestContext } from "vitest";
+import { cellSize, fixture, KITTY } from "./terminal.ts";
 
 const ROOT = { width: grow(), height: grow() };
 const PAPER = "#121216";
@@ -406,8 +406,161 @@ describe("repainting sub-cell edges", () => {
   });
 });
 
+describe("ordinary backgrounds with Kitty enabled", () => {
+  it("fits a wide character and keeps the gap clear with padding", async (test) => {
+    expect(await slideFittedLabel(test, "中", 1)).toEqual([]);
+  });
+
+  describe("fitted labels without padding", () => {
+    // it.fails inverts every error. Check the same capture promises outside
+    // it.fails so only the final edge assertion can fail without breaking CI.
+    let captures: Promise<number[]>[] = [];
+    afterAll(async () => {
+      await Promise.all(captures);
+    });
+
+    it.fails.for([
+      { kind: "ASCII label", label: "Hi" },
+      { kind: "wide character", label: "中" },
+    ])(
+      "keeps a fitted $kind inside fractional edges",
+      async ({ label }, test) => {
+        let capture = slideFittedLabel(test, label, 0);
+        captures.push(capture);
+        let changed = await capture;
+        expect(changed, "Frames where the label replaces an edge").toEqual([]);
+      },
+    );
+  });
+
+  it("keeps the paper below overlapping boxes without a cell size", async (test) => {
+    await using t = await fixture(test);
+    t.update([KITTY]);
+    let back = box("back", BLUE, { x: 3, y: 1.25 });
+    let front = box("front", RED, { x: 1, y: 1.25 });
+
+    await t.capture(async ({ draw }) => {
+      await draw(scene(back, front));
+      // Both boxes stop a quarter of the way down row 3.
+      expect(t.screen.cell(3, 3)).toHaveTextStyle("▆", {
+        foreground: PAPER,
+        background: RED,
+      });
+      expect(t.screen.cell(4, 3)).toHaveTextStyle("▆", {
+        foreground: PAPER,
+        background: BLUE,
+      });
+      expect(t.screen.current().graphics.placements).toHaveLength(0);
+    });
+  });
+});
+
 function redChannel(color: TerminalColor) {
   return color.kind === "rgb" ? color.red : 0;
+}
+
+// The lower row is the same rectangle without text. A label can replace
+// solid red cells without changing the outline, but it erases a block edge.
+async function slideFittedLabel(test: TestContext, label: string, pad: number) {
+  await using t = await fixture(test);
+  t.update([KITTY, cellSize(10, 20)]);
+  let changed: number[] = [];
+  let width = 2 + 2 * pad;
+
+  function pair(edge: number) {
+    return scene([
+      open("card", {
+        layout: {
+          width: fit(),
+          height: fit(),
+          padding: { left: pad, right: pad, bottom: 1 },
+        },
+        floating: { x: edge - width, y: 1, attachTo: "parent" },
+        bg: RED,
+      }),
+      text(label),
+      close(),
+    ], box("neighbor", BLUE, { x: edge + 0.5, y: 1 }));
+  }
+
+  await t.capture(async ({ frame }) => {
+    for (let step = 0; step < 16; step++) {
+      let edge = 4 + step / 4;
+      await frame(step * 100, () => t.render(pair(edge)));
+      expect(t.bounds("card").width).toBe(width);
+      let top = t.element("card").edge("top");
+      let ink = t.screen.getByText(label, { within: top.bounds });
+      expect(ink.cells().map((c) => c.width)).toEqual(
+        label === "中" ? [2, 0] : [1, 1],
+      );
+
+      let { lines, graphics } = t.screen.current();
+      let start = ink.bounds.column;
+      let drawn = lines[1].cells;
+      let plain = lines[2].cells;
+      expect(drawn.slice(0, start)).toEqual(plain.slice(0, start));
+      expect(drawn.slice(start + 2)).toEqual(plain.slice(start + 2));
+      expect(start).toBe(Math.ceil(edge - width - 0.5) + pad);
+      // A wide glyph uses the lead cell's background in both columns.
+      let inkCells = ink.cells();
+      for (let i = 0; i < 2; i++) {
+        let under = plain[start + (label === "中" ? 0 : i)];
+        // The right half block keeps its fill in the foreground.
+        let color = under.text === "▐"
+          ? under.style.foreground
+          : under.style.background;
+        expect(inkCells[i].style.background).toEqual(color);
+      }
+      let replacesEdge = plain.slice(start, start + 2).some((c) =>
+        c.text !== " "
+      );
+      if (replacesEdge) changed.push(step + 1);
+      // Never let the expected failure hide damage on a whole-cell draw.
+      if (pad || Number.isInteger(edge)) {
+        expect(replacesEdge).toBe(false);
+        expect(ink).toHaveStyle({ background: RED });
+      }
+
+      let column = Math.floor(edge);
+      if (edge % 1 === 0.25) {
+        expect(graphics.placements).toHaveLength(0);
+        expect(t.screen.cell(column, 2)).toHaveTextStyle("▎", {
+          foreground: RED,
+          background: PAPER,
+        });
+        continue;
+      }
+
+      expect(graphics.placements).toHaveLength(0);
+      // Check the bare gap even when the label overwrote part of it above.
+      if (edge % 1 === 0.75) {
+        expect(t.screen.cell(column, 2)).toHaveTextStyle("▊", {
+          foreground: RED,
+          background: PAPER,
+        });
+        expect(t.screen.cell(column + 1, 2)).toHaveTextStyle("▎", {
+          foreground: PAPER,
+          background: BLUE,
+        });
+      } else {
+        let right = edge % 1 === 0;
+        expect(t.screen.cell(column, 2)).toHaveTextStyle(right ? "▐" : "▌", {
+          foreground: right ? BLUE : RED,
+          background: PAPER,
+        });
+      }
+    }
+  });
+  if (test.task.fails && changed.length) {
+    // A different set of affected frames needs a fresh look at the trace.
+    expect(changed).toEqual([2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15, 16]);
+    await test.annotate(
+      `Known defect — ${label} replaces a fractional edge in frames ${
+        changed.join(", ")
+      }.`,
+    );
+  }
+  return changed;
 }
 
 // Draw the same boxes twice. Only the four cells spelling Save may differ.
