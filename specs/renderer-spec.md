@@ -480,9 +480,9 @@ The renderer consumes the read-only capability snapshot maintained by
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
 shape (§7.10), window title (§7.12), hyperlinks (§7.13), underline style and
-color (§7.14), thin border sides (§7.15), color encoding
-([Color Encoding Specification](color-encoding-spec.md)), and Kitty graphics
-([Graphics Specification](graphics-spec.md)).
+color (§7.14), thin border sides (§7.15), color compositing (§7.16), color
+encoding ([Color Encoding Specification](color-encoding-spec.md)), and Kitty
+graphics ([Graphics Specification](graphics-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -682,7 +682,8 @@ underline in the cell's foreground color unless told otherwise. So:
   directive's cells are not underlined, whatever its `underline` style or
   underline attribute flag says, because a terminal cannot draw a transparent
   underline and would draw it opaque.
-- Any other color resolves to sRGB. Its alpha is ignored.
+- Any other color resolves to sRGB and composites over the cell's background
+  (§7.16).
 
 **Gate.** The gate is the static `styledUnderline` capability (terminfo-spec
 §6.1). While it is `false`, every underline style renders as `"solid"` and the
@@ -734,6 +735,8 @@ resolved foreground color (§12.2), and its `bg` has no effect.
   foreground of cells holding glyphs alone. A `style` on a thin top side has no
   effect. Terminals that do not support SGR `53` ignore it, so it is not gated.
 
+A thin line's color composites over each cell's background (§7.16).
+
 A thin side whose resolved color has alpha 0, such as `transparent`, draws
 nothing, and a thin left or right side in such a color takes no cell. Thin sides
 affect neither layout nor pointer events, and no corner glyph joins them (a
@@ -755,6 +758,95 @@ painted with the element's background, before the element's children, so:
 
 An element whose height is zero has no rows and draws no thin top or bottom
 line. When an element is one row tall, both lines fall on that row.
+
+### 7.16 Color compositing
+
+Every sRGB color carries an alpha channel (§8.5). The renderer composites each
+color onto the cell buffer in draw order: the layout engine's render-command
+order for the frame (painter's order). A cell's colors after the frame is drawn
+are its colors after every directive that covers it has been composited.
+
+**Source and destination.** The source is the directive's resolved color, after
+the field resolution of §8.5 (foreground inheritance, `currentcolor`, and system
+colors). An inherited or `currentcolor` color keeps the alpha of the color it
+resolves to. A terminal-themed color is opaque (§8.5), and so is a cross-field
+`Canvas` or `CanvasText` resolved to a probed theme color. The destination is
+the cell's current background, for a background source and for a glyph's
+foreground alike: a new glyph is drawn over the cell's background, not over the
+glyph it replaces. The one exception is the tint a translucent element
+background applies to the content beneath it (see **Backgrounds**), whose
+destinations are the glyph's foreground and underline color.
+
+**Blending.** When the destination's RGB is known, compositing is source-over,
+per R, G and B channel, with `α` in 0–255:
+
+```
+out = round((src × α + dst × (255 − α)) / 255)
+```
+
+The result is an opaque sRGB color. Compositing operates on 24-bit RGB and
+happens before color encoding: the renderer encodes the composited result for
+the active color tier ([Color Encoding Specification](color-encoding-spec.md)
+§7.4).
+
+A destination's RGB is known when it is an sRGB color, or a terminal default
+color that the theme has reported: `theme.background` for the default background
+and `theme.foreground` for the default foreground, from the theme in effect when
+the frame renders (terminfo-spec §6.4).
+
+**Unknown destinations.** A palette entry, or a terminal default color the theme
+has not reported, has no RGB value the renderer can blend with, and the renderer
+never guesses one (§8.5). Over such a destination, the result is whichever of
+the two colors the source is nearer to:
+
+- `α ≥ 128`: the source color, opaque.
+- `α < 128`: the destination, unchanged. It stays terminal-themed and emits as
+  §8.5 specifies.
+
+This is the same rule terminal-themed colors follow in transitions (Transitions
+Specification §7.4).
+
+A glyph's foreground or a line over an unknown background is the exception: it
+takes the source color, opaque, at any `α > 0`. Its nearer endpoint below
+`α = 128` would be the background's own color, which a terminal cannot show as a
+foreground without knowing its RGB value.
+
+**Backgrounds.** For each cell covered by a background (`open({ bg })`,
+`text({ bg })`, or a border side's `bg`):
+
+- `α = 255` replaces the cell's background. For an element background, it also
+  replaces the cell's glyph with a space.
+- `α = 0` leaves the cell unchanged. This is equivalent to omitting `bg`.
+- `0 < α < 255` composites the source over the cell's background. For an element
+  background, the cell keeps its glyph and the glyph's text attributes, and the
+  source also composites over the glyph's foreground and over its underline
+  color. A translucent element tints the content beneath it. An underline in the
+  default underline color stays so, and follows the tinted foreground.
+
+**Foregrounds.** A glyph's foreground (`text({ color })`, or a border side's
+`color`) composites over the cell's background, after any background from the
+same directive has been applied. The result is the glyph's foreground. A cell
+holds one glyph, so glyphs never blend with each other: a new glyph replaces the
+old one, and only its color is composited. A glyph whose source foreground has
+`α = 0` is not drawn: the cell keeps its existing glyph, foreground, and text
+attributes.
+
+**Lines.** An `underlineColor` (§7.14) and the color of a thin top or bottom
+side (§7.15) composite over the cell's background like a glyph's foreground,
+after any background from the same directive has been applied.
+
+**Terminal defaults in output.** A cell whose color is still a terminal default
+(nothing was drawn over it, or only colors with `α = 0`, or colors with
+`α < 128` over an unreported default) MUST be emitted as that default, so the
+terminal's own color shows. A cell whose color results from blending MUST be
+emitted as an explicit color.
+
+**Theme changes.** Compositing reads the theme at render time. A `term.update()`
+that changes `theme.foreground` or `theme.background` (§7.7) takes effect on the
+next `render()`, and cells whose composited color changes are re-emitted by
+normal diffing (§4.4).
+
+**Line mode.** Compositing is identical in line mode (§8.2.2).
 
 ---
 
@@ -974,6 +1066,11 @@ rgba(r: number, g: number, b: number, a?: number): number
 Packs color channel values (each 0–255) into a single 32-bit integer in ARGB
 format. Alpha defaults to 255 (fully opaque). The returned value is used
 wherever the directive model expects a color.
+
+The top byte of a packed number is its alpha, in every color field. A raw
+`0xRRGGBB` number therefore has alpha 0 and is fully transparent; use `rgba()`
+or a color string to write an opaque color. Colors with alpha below 255
+composite as defined in §7.16.
 
 **Color values.** A color value is either a packed ARGB `number`, as produced by
 `rgba()`, or a CSS color `string`. Every directive field described as a color —
@@ -1393,32 +1490,35 @@ likely to remain stable in structure while continuing to grow. However, specific
 opcode values, mask definitions, and field layouts are implementation details
 and are not locked down by this specification.
 
-**Color words.** Text colors and border side colors travel as one 32-bit
-attribute word each. When bit 31 is clear, the low 24 bits are an sRGB color
-(`0x00RRGGBB`). When bit 31 is set, the word is symbolic and the renderer
-resolves it while rendering the frame (§8.5): `0x80000100 | n` is ANSI palette
-entry `n` (0–15), `0x80000200` and `0x80000400` are the foreground- and
-background-default keywords, and `0x80000800` is `currentcolor`. Text foreground
-carries bit 31 in the text attribute byte rather than in the color word; an
-omitted text `color` packs as `currentcolor`. A background word of `0x40000000`
-means "keep the existing cell background" and is used for an omitted `bg`. A
-text directive's `underlineColor` travels as one more attribute word, where an
-omitted `underlineColor` packs as `currentcolor`, and its `underline` style as a
-small integer alongside it, where 0 means absent. An `underlineColor` with alpha
+**Color words.** Every color field travels as one 32-bit word, read by its alpha
+byte (bits 24–31):
+
+- **Nonzero alpha.** The word is an sRGB color in packed ARGB (`0xAARRGGBB`),
+  composited per §7.16.
+- **`0`.** The word is transparent. The packer folds every sRGB color with alpha
+  0 to this word, whatever its RGB channels, and an omitted `bg` packs as it.
+- **Zero alpha, nonzero low bits.** The word is symbolic, and the renderer
+  resolves it while rendering the frame (§8.5): `0x00000100 | n` is ANSI palette
+  entry `n` (0–15), `0x00000200` and `0x00000400` are the foreground- and
+  background-default keywords, and `0x00000800` is `currentcolor`. Symbolic
+  colors are opaque (§8.5), so they need no alpha byte.
+
+An omitted text `color` packs as `currentcolor`.
+
+A text directive's `underline` style travels as one more word, a small integer
+where 0 means absent, followed by its `underlineColor` as a color word, where an
+omitted `underlineColor` packs as `currentcolor`. An `underlineColor` with alpha
 0 packs as an absent style, with the underline attribute flag cleared (§7.14). A
-thin bottom border side (§7.15) packs into one word of the same shape, and a
-thin top side into one attribute word, each present when its own property-mask
-bit is set; their width in the border width word is 0, and a thin left or right
-side's is 1. Element backgrounds and an element's own `color` keep their full
-packed ARGB word, because alpha 0 suppresses the fill; a symbolic one sets an
-additional property-mask bit that marks the word as a color word.
+thin bottom border side (§7.15) travels as the same two words, and a thin top
+side as one color word, each present when its own property-mask bit is set;
+their width in the border width word is 0, and a thin left or right side's is 1.
 
 Packing depends on neither the enclosing directives nor the theme, so a
 directive packs to the same words wherever it appears; that is what lets a
-replayed element resolve at its new position (§8.5). Cells hold only resolved
-colors: sRGB, `0x80000000` for the terminal default of the cell's foreground or
-background, or `0x80000100 | n` for a palette entry. The keyword,
-`currentcolor`, and keep-background words never appear in a cell.
+replayed element resolve at its new position (§8.5). Cells hold only resolved,
+opaque colors: sRGB, `0x80000000` for the terminal default of the cell's
+foreground or background, or `0x80000100 | n` for a palette entry. Alpha,
+keyword, `currentcolor`, and transparent words never appear in a cell.
 
 ### 12.2 Directive property groups
 

@@ -357,6 +357,13 @@ A cross-field `Canvas` or `CanvasText` resolved to a probed theme color
 color, so it interpolates like any other color. Only same-field defaults,
 palette entries, and the unprobed cross-field fallback animate discretely.
 
+### 7.5 Alpha
+
+A color transition between two sRGB colors interpolates alpha along with R, G,
+and B, each channel linearly. Each frame's intermediate color composites onto
+the cell buffer per renderer-spec §7.16, so a transition between a transparent
+and an opaque color fades.
+
 ---
 
 ## 8. Wire Encoding
