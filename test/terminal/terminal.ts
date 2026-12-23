@@ -16,6 +16,20 @@ import { evidence } from "./evidence.ts";
 
 const VIEWPORT = { columns: 12, rows: 7 };
 
+export const KITTY = {
+  type: "capability",
+  key: "kitty-graphics",
+  value: true,
+} as const;
+
+export function cellSize(width: number, height: number) {
+  return {
+    type: "capability",
+    key: "cell-size",
+    value: { width, height },
+  } as const;
+}
+
 interface DrawScope {
   draw(ops: Op[]): Promise<Uint8Array>;
   frame: Frame<EmulatorExecution>;
@@ -62,6 +76,7 @@ export async function fixture(
     bounds,
     render,
     update: term.update,
+    term,
     graphics: emulator.graphics,
     async capture(body: (scope: DrawScope) => Promise<void>) {
       await report.attach(emulator.capture(({ frame }) =>
