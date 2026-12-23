@@ -1,0 +1,186 @@
+Keep a single far edge for touching images and their clips (graphics-spec §3).
+Reconstructing an edge from x + width can round to a different pixel than
+placing the next sibling from the parent's origin. Share the origin while
+placing the children and pass it to descendants that reach that edge.
+Resolve inherited clips from the completed layout when drawing the frame.
+
+The extra 12 bytes per layout slot hold two coordinates and the set of
+transition properties that override layout. The arena reserves at most
+8192 slots. Layout and hit testing still use Clay's original boxes.
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -697,6 +697,8 @@
+ typedef struct Clay_ClipRenderData {
+     bool horizontal;
+     bool vertical;
++    Clay_Vector2 paintEnd;
++    uint32_t clipElementId;
+ } Clay_ClipRenderData;
+
+ // Render command data when commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START || commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_END
+@@ -1227,6 +1229,9 @@
+     // Passed as the userData of a CUSTOM command without customData, emitted before this element and after its last child
+     void *paintBefore;
+     void *paintAfter;
++    // Far edges for painting. Layout, hit testing and transitions still use the original bounding box.
++    Clay_Vector2 paintEnd;
++    Clay_TransitionProperty paintOverrides;
+ } Clay_LayoutElement;
+
+ CLAY__ARRAY_DEFINE(Clay_LayoutElement, Clay_LayoutElementArray)
+@@ -1354,6 +1359,8 @@
+
+     Clay_PointerData pointerInfo;
+     Clay_Dimensions layoutDimensions;
++    // Device pixels per layout unit. Zero disables pixel-edge tracking.
++    Clay_Vector2 paintScale;
+     Clay_ElementId dynamicElementIndexBaseHash;
+     uint32_t dynamicElementIndex;
+     bool debugModeEnabled;
+@@ -1933,9 +1940,10 @@
+
+ // Narrow the screen by every clip element from clipElementId up, each on only the axes it selects.
+ // The chain leads to ever earlier elements. Counting them keeps the walk finite even if it does not.
+-Clay_BoundingBox Clay__GetEffectiveClipBox(uint32_t clipElementId) {
++Clay_BoundingBox Clay__GetEffectiveClipBox(uint32_t clipElementId, Clay_Vector2 *paintEnd) {
+     Clay_Context* context = Clay_GetCurrentContext();
+     Clay_BoundingBox box = { 0, 0, context->layoutDimensions.width, context->layoutDimensions.height };
++    if (paintEnd) *paintEnd = CLAY__INIT(Clay_Vector2) { box.width, box.height };
+     for (int32_t i = 0; i < context->layoutElements.length && clipElementId != 0; ++i) {
+         Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
+         if (clipItem->generation <= context->generation) {
+@@ -1944,11 +1952,13 @@
+         Clay_ClipElementConfig *clip = &clipItem->layoutElement->config.clip;
+         Clay_BoundingBox outer = clipItem->boundingBox;
+         if (clip->horizontal) {
++            if (paintEnd && context->paintScale.x > 0) paintEnd->x = CLAY__MIN(paintEnd->x, clipItem->layoutElement->paintEnd.x);
+             float right = CLAY__MIN(box.x + box.width, outer.x + outer.width);
+             box.x = CLAY__MAX(box.x, outer.x);
+             box.width = CLAY__MAX(right - box.x, 0);
+         }
+         if (clip->vertical) {
++            if (paintEnd && context->paintScale.x > 0) paintEnd->y = CLAY__MIN(paintEnd->y, clipItem->layoutElement->paintEnd.y);
+             float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
+             box.y = CLAY__MAX(box.y, outer.y);
+             box.height = CLAY__MAX(bottom - box.y, 0);
+@@ -2709,6 +2719,15 @@
+     }
+ }
+
++// Position and size can interpolate independently. Preserve the separation
++// unless the two sides differ only by roundoff in the interpolation.
++static float Clay__PaintJoin(float end, float start, bool displaced, float scale) {
++    if (!displaced) return start;
++    float delta = __builtin_fabsf(end - start);
++    float error = __FLT_EPSILON__ * (__builtin_fabsf(end) + __builtin_fabsf(start));
++    return delta <= error && delta * scale < 0.5f ? start : end;
++}
++
+ void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bool generateRenderCommands) {
+     Clay_Context* context = Clay_GetCurrentContext();
+
+@@ -2918,8 +2937,8 @@
+                 }
+                 if (generateRenderCommands) {
+                     Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
+-                        .boundingBox = Clay__GetEffectiveClipBox(root->clipElementId),
+-                        .renderData = { .clip = { .horizontal = true, .vertical = true } }, // the box already accounts for unselected axes
++                        // Resolve the inherited clip from completed bounds at draw time.
++                        .renderData = { .clip = { .horizontal = true, .vertical = true, .clipElementId = root->clipElementId } },
+                         .userData = 0,
+                         .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 10).id, // TODO need a better strategy for managing derived ids
+                         .zIndex = root->zIndex,
+@@ -3095,6 +3114,13 @@
+                 }
+             }
+
++            if (currentElement == rootElement || currentElement->exiting) {
++                currentElement->paintEnd = CLAY__INIT(Clay_Vector2) {
++                    currentElementBoundingBox.x + currentElementBoundingBox.width,
++                    currentElementBoundingBox.y + currentElementBoundingBox.height,
++                };
++            }
++
+             // A clip element is never culled: its children are still walked, and can overflow back on screen
+             bool isClipElement = !currentElement->isTextElement && (currentElement->config.clip.horizontal || currentElement->config.clip.vertical);
+             bool offscreen = !isClipElement && Clay__ElementIsOffscreen(&currentElementBoundingBox);
+@@ -3195,6 +3221,7 @@
+                                 .clip = {
+                                     .horizontal = currentElement->config.clip.horizontal,
+                                     .vertical = currentElement->config.clip.vertical,
++                                    .paintEnd = currentElement->paintEnd,
+                                 }
+                             },
+                             .userData = currentElement->config.userData,
+@@ -3269,6 +3296,8 @@
+             }
+
+             // Add children to the DFS buffer
++            Clay_LayoutElement *previous = CLAY__NULL;
++            bool previousDisplaced = false;
+             dfsBuffer.length += currentElement->children.length;
+             for (int32_t i = 0; i < currentElement->children.length; ++i) {
+                 Clay_LayoutElement *childElement = Clay_LayoutElementArray_Get(&context->layoutElements, currentElement->children.elements[i]);
+@@ -3297,6 +3326,33 @@
+                     currentElementBoundingBox.y + currentElementTreeNode->nextChildOffset.y + scrollOffset.y,
+                 };
+
++                // Share one coordinate between touching children. Carry it through
++                // children that reach the parent edge in local coordinates.
++                if (generateRenderCommands && context->paintScale.x > 0 && !childElement->exiting) {
++                    Clay_TransitionProperty overrides = childElement->paintOverrides;
++                    Clay_BoundingBox box = {
++                        overrides & CLAY_TRANSITION_PROPERTY_X ? childMapItem->boundingBox.x : childPosition.x,
++                        overrides & CLAY_TRANSITION_PROPERTY_Y ? childMapItem->boundingBox.y : childPosition.y,
++                        overrides & CLAY_TRANSITION_PROPERTY_WIDTH ? childMapItem->boundingBox.width : childElement->dimensions.width,
++                        overrides & CLAY_TRANSITION_PROPERTY_HEIGHT ? childMapItem->boundingBox.height : childElement->dimensions.height,
++                    };
++                    bool row = layoutConfig->layoutDirection == CLAY_LEFT_TO_RIGHT;
++                    bool displaced = row
++                        ? box.x != childPosition.x || box.width != childElement->dimensions.width
++                        : box.y != childPosition.y || box.height != childElement->dimensions.height;
++                    if (previous && !layoutConfig->childGap) {
++                        if (row) previous->paintEnd.x = Clay__PaintJoin(previous->paintEnd.x, box.x, previousDisplaced || displaced, context->paintScale.x);
++                        else previous->paintEnd.y = Clay__PaintJoin(previous->paintEnd.y, box.y, previousDisplaced || displaced, context->paintScale.y);
++                    }
++                    Clay_Vector2 offset = currentElementTreeNode->nextChildOffset;
++                    bool fillsX = box.x == childPosition.x && offset.x + scrollOffset.x + box.width == currentElementBoundingBox.width;
++                    bool fillsY = box.y == childPosition.y && offset.y + scrollOffset.y + box.height == currentElementBoundingBox.height;
++                    childElement->paintEnd.x = fillsX ? currentElement->paintEnd.x : box.x + box.width;
++                    childElement->paintEnd.y = fillsY ? currentElement->paintEnd.y : box.y + box.height;
++                    previous = childElement;
++                    previousDisplaced = displaced;
++                }
++
+                 // DFS buffer elements need to be added in reverse because stack traversal happens backwards
+                 uint32_t newNodeIndex = dfsBuffer.length - 1 - i;
+                 dfsBuffer.internalArray[newNodeIndex] = CLAY__INIT(Clay__LayoutElementTreeNode) {
+@@ -4258,7 +4314,7 @@
+                 Clay_BoundingBox elementBox = mapItem->boundingBox;
+                 elementBox.x -= root->pointerOffset.x;
+                 elementBox.y -= root->pointerOffset.y;
+-                if ((Clay__PointIsInsideRect(position, elementBox)) && (context->externalScrollHandlingEnabled || clipElementId == 0 || Clay__PointIsInsideRect(position, Clay__GetEffectiveClipBox((uint32_t)clipElementId)))) {
++                if ((Clay__PointIsInsideRect(position, elementBox)) && (context->externalScrollHandlingEnabled || clipElementId == 0 || Clay__PointIsInsideRect(position, Clay__GetEffectiveClipBox((uint32_t)clipElementId, CLAY__NULL)))) {
+                     if (!skipTree) {
+                         if (mapItem->onHoverFunction) {
+                             mapItem->onHoverFunction(mapItem->elementId, context->pointerInfo, mapItem->hoverFunctionUserData);
+@@ -4537,6 +4593,9 @@
+ };
+
+ void Clay_ApplyTransitionedPropertiesToElement(Clay_LayoutElement* currentElement, Clay_TransitionProperty properties, Clay_TransitionData currentTransitionData, Clay_BoundingBox* boundingBox, bool reparented) {
++    // Positions are interpolated outside layout. Sizes are too when the
++    // element has moved between parents and layout reserves its target size.
++    currentElement->paintOverrides = properties & (reparented ? CLAY_TRANSITION_PROPERTY_BOUNDING_BOX : CLAY_TRANSITION_PROPERTY_POSITION);
+     if (properties & CLAY_TRANSITION_PROPERTY_WIDTH) {
+         if (!reparented) {
+             currentElement->dimensions.width = currentTransitionData.boundingBox.width;
+@@ -4801,6 +4860,7 @@
+                         transitionData->elapsedTime += deltaTime;
+
+                         if (transitionComplete) {
++                            currentElement->paintOverrides = CLAY_TRANSITION_PROPERTY_NONE;
+                             if (transitionData->state == CLAY_TRANSITION_STATE_ENTERING || transitionData->state == CLAY_TRANSITION_STATE_TRANSITIONING) {transitionData->state = CLAY_TRANSITION_STATE_IDLE;
+                                 transitionData->elapsedTime = 0;
+                                 transitionData->reparented = false;

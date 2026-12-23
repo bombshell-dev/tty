@@ -24,7 +24,6 @@
 #include "mem.h"
 #include "utf8.h"
 #include "wcwidth.h"
-#include <float.h>
 
 /* ── Instance state ───────────────────────────────────────────────── */
 
@@ -2044,6 +2043,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t text_count = 0;
 
   Clay_BeginLayout();
+  ct->clay->paintScale = (Clay_Vector2){0};
 
   while (i < len) {
     uint32_t offset = i * 4;
@@ -2355,8 +2355,11 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     }
 
     case CLAYTERM_OP_GRAPHIC:
-      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS)
+      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS) {
+        ct->clay->paintScale =
+            (Clay_Vector2){ct->graphics.cell_w, ct->graphics.cell_h};
         record_graphic(buf, i);
+      }
       i += CLAYTERM_GRAPHIC_WORDS;
       break;
 
@@ -2417,71 +2420,14 @@ static int pixel_edge(float cells, int cell_size) {
   return (int)(px < -limit ? -limit : px > limit ? limit : px);
 }
 
-/* Clay accumulates child offsets relative to their parent. Adding a child's
- * width to its absolute x can miss the next child's x by a float rounding
- * error. Index zero-gap siblings in Clay's idle traversal buffer after layout.
- * A positive index points right, a negative one down. Index 0 is the root. */
-static int32_t *index_neighbors(Clay_Context *clay) {
-  Clay_LayoutElement *elements = clay->layoutElements.internalArray;
-  int32_t *next = clay->layoutElementChildrenBuffer.internalArray;
-  memset(next, 0, clay->layoutElements.length * sizeof(*next));
-  for (int i = 0; i < clay->layoutElements.length; i++) {
-    Clay_LayoutElement *parent = &elements[i];
-    if (parent->isTextElement || parent->config.layout.childGap)
-      continue;
-    bool row = parent->config.layout.layoutDirection == CLAY_LEFT_TO_RIGHT;
-    for (int j = 1; j < parent->children.length; j++) {
-      int a = parent->children.elements[j - 1];
-      int b = parent->children.elements[j];
-      if (!elements[a].isTextElement && !elements[b].isTextElement &&
-          !elements[a].exiting && !elements[b].exiting)
-        next[a] = row ? b : -b;
-    }
-  }
-  return next;
-}
-
-/* Static siblings share an edge by construction, even if a negative
- * parent offset cancels most of the child offset. During transitions,
- * positions and sizes can move independently. Only reconcile roundoff
- * there, and never bridge half a pixel of motion. */
-static float shared_edge(float end, float start, int cell_size,
-                         bool transitioning) {
-  if (!transitioning)
-    return start;
-  float delta = __builtin_fabsf(end - start);
-  float error = FLT_EPSILON * (__builtin_fabsf(end) + __builtin_fabsf(start));
-  return delta <= error && delta * cell_size < .5f ? start : end;
-}
-
 static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box,
-                           const Clay_LayoutElementHashMapItem *owner,
-                           const int32_t *neighbors) {
+                           Clay_Vector2 end) {
   int cw = ct->graphics.cell_w;
   int ch = ct->graphics.cell_h;
   int x = pixel_edge(box.x, cw);
   int y = pixel_edge(box.y, ch);
-  float right = box.x + box.width, bottom = box.y + box.height;
-  Clay_LayoutElement *elements = ct->clay->layoutElements.internalArray;
-  /* A floating subtree can have a synthetic clip with no owning element. */
-  int next = neighbors && owner && owner->generation > ct->clay->generation
-                 ? neighbors[owner->layoutElement - elements]
-                 : 0;
-  if (next) {
-    Clay_LayoutElement *sibling = &elements[next > 0 ? next : -next];
-    Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(sibling->id);
-    if (item->layoutElement == sibling) {
-      Clay_BoundingBox origin = item->boundingBox;
-      bool transitioning = owner->layoutElement->config.transition.handler ||
-                           sibling->config.transition.handler;
-      if (next > 0)
-        right = shared_edge(right, origin.x, cw, transitioning);
-      else
-        bottom = shared_edge(bottom, origin.y, ch, transitioning);
-    }
-  }
-  return (PixelRect){x, y, pixel_edge(right, cw) - x,
-                     pixel_edge(bottom, ch) - y};
+  return (PixelRect){x, y, pixel_edge(end.x, cw) - x,
+                     pixel_edge(end.y, ch) - y};
 }
 
 static int graphic_offset(int32_t v, int32_t min) {
@@ -2489,8 +2435,7 @@ static int graphic_offset(int32_t v, int32_t min) {
   return v < min ? min : v > limit ? limit : v;
 }
 
-static void render_graphics(struct Clayterm *ct, uint32_t last,
-                            const int32_t *neighbors) {
+static void render_graphics(struct Clayterm *ct, uint32_t last) {
   Frame *frame = ct->frames.current;
   uint32_t i = last;
   do {
@@ -2498,7 +2443,10 @@ static void render_graphics(struct Clayterm *ct, uint32_t last,
     const uint32_t *w = &frame->runlist[i];
     Clay_LayoutElementHashMapItem *owner =
         Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT]);
-    PixelRect box = pixel_box(ct, owner->boundingBox, owner, neighbors);
+    if (!owner->layoutElement)
+      continue;
+    PixelRect box =
+        pixel_box(ct, owner->boundingBox, owner->layoutElement->paintEnd);
     const int32_t *v = (const int32_t *)w;
     int x = graphic_offset(v[10], -(1 << 24));
     int y = graphic_offset(v[11], -(1 << 24));
@@ -2529,15 +2477,17 @@ static void draw_current_frame(struct Clayterm *ct,
    * carries no userData. The error channel already reports the overflow. */
   if (!frame->layout_valid)
     return;
-  const int32_t *neighbors = ct->graphics.active && ct->graphics.asset_bytes
-                                 ? index_neighbors(ct->clay)
-                                 : NULL;
 
   /* walk Clay render commands into back buffer */
   PaintRun run = {0};
   for (int32_t j = 0; j < cmds.length; j++) {
     Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
     Clay_BoundingBox box = cmd->boundingBox;
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START &&
+        cmd->renderData.clip.clipElementId) {
+      Clay_ClipRenderData *clip = &cmd->renderData.clip;
+      box = Clay__GetEffectiveClipBox(clip->clipElementId, &clip->paintEnd);
+    }
     int x0 = cell_edge(box.x);
     int y0 = cell_edge(box.y);
     int x1 = cell_edge(box.x + box.width);
@@ -2562,7 +2512,7 @@ static void draw_current_frame(struct Clayterm *ct,
       break;
     case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
       if (cmd->renderData.custom.customData == NULL) {
-        render_graphics(ct, (uint32_t)(uintptr_t)cmd->userData, neighbors);
+        render_graphics(ct, (uint32_t)(uintptr_t)cmd->userData);
         break;
       }
       /* Only thin border lines set custom data. With a background, the
@@ -2582,8 +2532,7 @@ static void draw_current_frame(struct Clayterm *ct,
       Clay_ClipRenderData axes = cmd->renderData.clip;
       int nx0 = axes.horizontal ? x0 : 0, nx1 = axes.horizontal ? x1 : ct->w;
       int ny0 = axes.vertical ? y0 : 0, ny1 = axes.vertical ? y1 : ct->h;
-      PixelRect px = pixel_box(
-          ct, box, neighbors ? Clay__GetHashMapItem(cmd->id) : NULL, neighbors);
+      PixelRect px = pixel_box(ct, box, axes.paintEnd);
       if (!axes.horizontal) {
         px.x = -(1 << 28);
         px.w = 1 << 29;
