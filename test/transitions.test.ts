@@ -6,6 +6,7 @@ import {
   grow,
   type Op,
   open,
+  percent,
   rgba,
   text,
 } from "../mod.ts";
@@ -15,6 +16,9 @@ import { print } from "./print.ts";
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const trim = (value: string) =>
   value.split("\n").map((line) => line.trimEnd()).join("\n");
+
+/* eighth-block ramps used for sub-cell rect edges: ▏▎▍▌▋▊▉ and ▁▂▃▄▅▆▇ */
+const EIGHTH_BLOCKS = /[▁-▇▉-▏]/;
 
 describe("transitions", () => {
   describe("deltaTime", () => {
@@ -163,6 +167,145 @@ describe("transitions", () => {
         "",
         "",
       ]);
+    });
+  });
+
+  describe("sub-cell edges", () => {
+    it("renders a partial-block edge for a fractional rect width", async () => {
+      let W = 16, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame = (w: number): Op[] => [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(w), height: fixed(2) },
+          bg: rgba(255, 0, 0),
+          transition: {
+            duration: 0.3,
+            easing: "easeInOut",
+            properties: ["width"],
+          },
+        }),
+        close(),
+        close(),
+      ];
+
+      // establish start width, then retarget so the box is mid-transition
+      term.render(frame(4), { deltaTime: 0 });
+      term.render(frame(12), { deltaTime: 0 });
+
+      // step through the curve; the leading edge lands on fractional columns,
+      // which must render as eighth-block glyphs rather than snapping.
+      let sawPartial = false;
+      for (let dt of [0.05, 0.08, 0.1, 0.12, 0.15]) {
+        let r = term.render(frame(12), { deltaTime: dt });
+        if (EIGHTH_BLOCKS.test(print(decode(r.output), W, H))) {
+          sawPartial = true;
+          break;
+        }
+      }
+      expect(sawPartial).toBe(true);
+    });
+
+    it("clears combining marks when an edge repaints a marked cell", async () => {
+      // The overlay floats at x=12.5, so its left edge lands mid-cell over
+      // cell 12. Floating elements paint after earlier siblings, so in this
+      // single frame the text first writes "e" + U+0301 into cell 12 and the
+      // overlay's edge glyph then overwrites it — the edge path must clear
+      // the mark the way setcell does.
+      let W = 21, H = 3;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", { layout: { width: percent(1), height: fixed(1) } }),
+        text("abcdefghijkl" + "e\u0301"), // U+0301 lands in cell 12
+        close(),
+        open("overlay", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: rgba(0, 0, 255),
+          floating: { x: 12.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+
+      let out = decode(term.render(frame, { deltaTime: 0 }).output);
+      // The overlay's edge glyph must be painted over the marked cell…
+      expect(EIGHTH_BLOCKS.test(print(out, W, H))).toBe(true);
+      // …and must not inherit the stale combining mark.
+      expect(out).not.toContain("\u0301");
+    });
+
+    it("renders lower-block edges for a fractional rect height", async () => {
+      let W = 14, H = 6;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(6), height: fixed(3) },
+          bg: rgba(255, 0, 0),
+          floating: { x: 2, y: 1.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+
+      let grid = print(
+        decode(term.render(frame, { deltaTime: 0 }).output),
+        W,
+        H,
+      )
+        .split("\n");
+      // top edge covers the bottom half of row 1, bottom edge the top half of
+      // row 4; x is integer-aligned so there are no side ramps or corners.
+      // The paper is the terminal's default background, which has no fg
+      // form, so the bottom edge draws the fill as an upper half block.
+      expect(grid[1].slice(2, 8)).toBe("▄▄▄▄▄▄");
+      expect(grid[4].slice(2, 8)).toBe("▀▀▀▀▀▀");
+      expect(grid[2].slice(1, 9)).toBe("        ");
+    });
+
+    it("rounds edges over the default background to one-eighth or half blocks", async () => {
+      let W = 12, H = 3;
+      let term = await createTerm({ width: W, height: H });
+      let at = (x: number): Op[] => [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x, y: 1, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let row = (x: number) =>
+        print(decode(term.render(at(x), { deltaTime: 0 }).output), W, H)
+          .split("\n")[1];
+      // the right edges draw full left-eighth ramps; on the left edge the
+      // fill must be the fg, so 7/8 coverage rounds up to a full cell
+      expect(row(2.125).slice(2, 7)).toBe("    ▏");
+      // 5/8 coverage rounds to a right half block on the left edge
+      expect(row(2.375).slice(2, 7)).toBe("▐   ▍");
+      // 1/8 coverage draws a right one-eighth block
+      expect(row(2.875).slice(2, 7)).toBe("▕   ▉");
+    });
+
+    it("draws a rect that covers no whole cell by cell coverage", async () => {
+      let W = 8, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(1), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x: 2.5, y: 1.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let out = decode(term.render(frame, { deltaTime: 0 }).output);
+      expect(out).not.toMatch(EIGHTH_BLOCKS);
+      expect(out).not.toMatch(/[▀▐▔▕]/);
+      expect(out).toContain("\x1b[48;5;196m \x1b[0m");
     });
   });
 
