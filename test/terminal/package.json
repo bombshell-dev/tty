@@ -1,6 +1,20 @@
 {
   "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "ui": "vitest --ui --watch --mode record",
+    "report": "vitest run --mode report"
+  },
   "devDependencies": {
-    "ghostwright": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-43614505182a696a3778c583ce20c237f6b4a5d4/ghostwright.tgz"
+    "@napi-rs/canvas": "1.2.1",
+    "@vitest/ui": "5.0.5",
+    "ghostty-web": "0.4.0-next.42.gd38d376",
+    "ghostwright": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-b46e0aea16ae62739509341461dae1566a2fc0bc/ghostwright.tgz",
+    "vite": "8.4.5",
+    "vitest": "5.0.5"
+  },
+  "optionalDependencies": {
+    "@ghostwright/ghostty": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-b46e0aea16ae62739509341461dae1566a2fc0bc/ghostwright-ghostty.tgz"
   }
 }

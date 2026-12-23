@@ -3,7 +3,9 @@
   "license": "MIT",
   "tasks": {
     "test": "deno test --allow-read --allow-write",
-    "test:terminal": "deno test --node-modules-dir=manual --allow-read --allow-write=build/terminal test/terminal/subcell.ts -- --artifacts",
+    "test:terminal": "npm --prefix test/terminal test --",
+    "test:terminal:ui": "npm --prefix test/terminal run ui --",
+    "test:terminal:report": "npm --prefix test/terminal run report --",
     "fmt": "deno fmt && clang-format -i src/*.c src/*.h",
     "fmt:check": "deno fmt --check && clang-format --dry-run --Werror src/*.c src/*.h",
     "build:npm": "deno run -A tasks/build-npm.ts",

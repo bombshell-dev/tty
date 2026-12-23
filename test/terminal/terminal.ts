@@ -1,10 +1,10 @@
 import {
-  createTerminal,
+  createEmulator,
+  type EmulatorExecution,
   type Frame,
-  type InProcessExecution,
-  regionLocator,
+  type Viewport,
 } from "ghostwright";
-import { withTerminalMatchers } from "ghostwright/deno";
+import { expect, type TestContext } from "vitest";
 import {
   createTerm,
   type Op,
@@ -12,21 +12,19 @@ import {
   type TerminalInfo,
 } from "../../mod.ts";
 import { TRUECOLOR_INFO } from "../caps.ts";
-import { expect as base } from "../suite.ts";
-
-export const expect = withTerminalMatchers(base);
+import { evidence } from "./evidence.ts";
 
 const VIEWPORT = { columns: 12, rows: 7 };
 
 interface DrawScope {
-  draw(ops: Op[]): Promise<void>;
-  frame: Frame<InProcessExecution>;
+  draw(ops: Op[]): Promise<Uint8Array>;
+  frame: Frame<EmulatorExecution>;
 }
 
 export async function fixture(
-  test: Deno.TestContext,
+  test: TestContext,
   { viewport = VIEWPORT, terminfo = TRUECOLOR_INFO }: {
-    viewport?: typeof VIEWPORT;
+    viewport?: Viewport & typeof VIEWPORT;
     terminfo?: TerminalInfo;
   } = {},
 ) {
@@ -35,17 +33,12 @@ export async function fixture(
     height: viewport.rows,
     terminfo,
   });
-  let terminal = await createTerminal({
+  let report = evidence(test);
+  let emulator = await createEmulator({
     viewport,
-    name: test.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-    artifacts: Deno.args.includes("--artifacts")
-      ? {
-        directory: "build/terminal",
-        retention: Deno.args.includes("--record") ? "on" : "retain-on-failure",
-      }
-      : undefined,
+    ...report.options,
   });
-  let { screen } = terminal;
+  let { screen } = emulator;
   let info: RenderInfo;
 
   function bounds(id: string) {
@@ -59,39 +52,35 @@ export async function fixture(
   function render(ops: Op[], deltaTime = 0) {
     let result = term.render(ops, { deltaTime });
     expect(result.errors).toEqual([]);
-    terminal.appIO.output.write(result.output);
+    emulator.write(result.output);
     info = result.info;
+    return result.output;
   }
 
   return {
     screen,
+    bounds,
     render,
+    update: term.update,
+    graphics: emulator.graphics,
     async capture(body: (scope: DrawScope) => Promise<void>) {
-      try {
-        let clip = await terminal.capture(({ frame }) =>
-          body({
-            frame,
-            draw: (ops) => frame(0, () => render(ops)),
-          })
-        );
-        if (clip.artifactPath) console.log("Replay", clip.artifactPath);
-      } catch (error) {
-        if (error instanceof Error && "artifactPath" in error) {
-          console.error("Failed capture", error.artifactPath);
-        }
-        throw error;
-      }
+      await report.attach(emulator.capture(({ frame }) =>
+        body({
+          frame,
+          draw: (ops) => frame(0, () => render(ops)),
+        })
+      ));
     },
     element(id: string) {
       let { x, y, width, height } = bounds(id);
       let column = firstCell(x);
       let row = firstCell(y);
-      return screen.getBy(regionLocator({
+      return screen.region({
         column,
         row,
         width: firstCell(x + width) - column,
         height: firstCell(y + height) - row,
-      }));
+      });
     },
     // The cell between two fractional edges can belong to neither box.
     between(first: string, second: string) {
@@ -101,14 +90,12 @@ export async function fixture(
       let right = Math.min(a.x + a.width, b.x + b.width);
       let top = Math.max(a.y, b.y);
       let bottom = Math.min(a.y + a.height, b.y + b.height);
-      return screen.getBy(regionLocator({
-        column: Math.floor((left + right) / 2),
-        row: Math.floor((top + bottom) / 2),
-        width: 1,
-        height: 1,
-      }));
+      return screen.cell(
+        Math.floor((left + right) / 2),
+        Math.floor((top + bottom) / 2),
+      );
     },
-    [Symbol.asyncDispose]: () => terminal.close(),
+    [Symbol.asyncDispose]: () => emulator.close(),
   };
 }
 

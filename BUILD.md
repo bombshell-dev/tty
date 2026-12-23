@@ -216,9 +216,11 @@ After `make` succeeds, run the test suite:
 deno task test
 ```
 
-The renderer acceptance tests run separately in a headless Ghostwright terminal.
-After `make`, install the pinned test dependencies with Node 24 and run the
-suite from the repository root:
+### Terminal tests
+
+Vitest runs the Ghostwright tests in `test/terminal`. The ordinary Deno suite
+and the published package have no dependency on Vitest or Ghostwright. After
+`make`, use Node 24 and run these commands from the repository root.
 
 ```sh
 deno install --frozen
@@ -226,9 +228,32 @@ npm ci --prefix test/terminal --ignore-scripts
 deno task test:terminal
 ```
 
-These tests feed the renderer's output to the same headless terminal across
-draws. The private package in `test/terminal` pins a Ghostwright GitHub release.
-The regular test suite and published package run without it.
+Run `deno task test:terminal:ui` to watch the suite. Select a test and open
+**Report** to see the last frame and download a standalone HTML replay. Choose
+**Open terminal trace** to inspect a draw by time and output size. **Held**
+means the draw produced no new events. Use **Play** for recorded timing, the
+arrow keys for single draws, and **Esc** to return to the report.
+
+The report and HTML replay use native Ghostty on Apple Silicon and Intel Macs
+with Metal and on Linux x64 with Mesa EGL. On Ubuntu, install `libegl1`,
+`libegl-mesa0`, `libgl1-mesa-dri` and `fonts-noto-cjk`. Ghostty uses system font
+fallback for wide characters such as `中`. Other platforms get a cell replay.
+
+Ghostty uses its own font metrics and padding. For the grid the test used, open
+the trace. It replays the bytes in ghostty-web at the recorded cell size. Toggle
+**Kitty layer** to inspect the bitmap over the underlying text. Assertions read
+cells, image data and placement coordinates from the emulator.
+
+The viewer depends on Vitest UI's annotation markup. If it cannot load, download
+the HTML replay under **Test Annotations**. For an offline report with the last
+frame and replay attached, run `deno task test:terminal:report` and open
+`build/terminal/report/index.html`.
+
+Name terminal tests `*.spec.ts` anywhere under `test/terminal/`. Vitest
+discovers them automatically and Deno skips them in its ordinary test run.
+
+`subcell.spec.ts` checks the renderer with small scenes. `demo.spec.ts` checks
+the hint bar at 39 columns. Both write each draw directly to an emulator.
 
 Use `await using t = await fixture(test)` in an ordinary `it` callback. Keep the
 draws and assertions together so the replay ends at the failing assertion.
@@ -249,17 +274,11 @@ edges. Both return snapshots you can compare with the next draw. Each draw gets
 a frame even when TTY emits no bytes. For motion, use Ghostwright's `animate`
 with `t.render(ops, nextDeltaMs / 1000)`. TTY advances its clock after painting.
 
-`deno task test:terminal` keeps failed captures under
-`build/terminal/<case>/last-failure/`. Use `deno task test:terminal --record` to
-also save passing captures under `latest/`. Reruns replace the latest capture
-and preserve the last failure. Running the test file directly skips artifact
-export.
-
-Open `replay.html` in the printed directory or download the `terminal-failures`
-artifact from Verify. The offline viewer shows the failed assertion. Step with
-the arrow keys, hover a cell for its colors, or play motion at the simulated
-speed. The portable viewer uses browser fonts. Native Ghostty can render the
-same `recording.json` separately.
+The command-line run saves failed captures in
+`build/terminal/<case>/last-failure/`. The UI and report runs also save each
+capture in `latest/`. Reruns replace the latest capture and preserve the last
+failure. Verify uploads the report and failed recordings as `terminal-failures`
+when the job fails.
 
 Before opening a PR, it is also a good idea to run the same checks CI runs:
 

@@ -1,0 +1,147 @@
+:host {
+  display: block;
+  font: 13px system-ui, sans-serif;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 500;
+  margin: 0 0 12px 4px;
+}
+.trace {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: min(68dvh, 720px);
+  gap: 12px;
+}
+aside, section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #16181d;
+  color: #d2d8df;
+  border: 1px solid #363940;
+  border-radius: 9px;
+  overflow: hidden;
+  font: 13px system-ui, sans-serif;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+}
+header span {
+  margin-right: auto;
+}
+header span, output {
+  color: #adb4c2;
+  font: 12px ui-monospace, monospace;
+}
+header strong {
+  color: #c5ec91;
+  margin-right: 4px;
+}
+main {
+  display: grid;
+  justify-items: safe center;
+  align-items: center;
+  padding: 18px;
+  background: #0e1014;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+canvas {
+  display: block;
+  box-shadow: 0 0 0 1px #34363d;
+}
+button, select {
+  background: #252930;
+  border: 1px solid #3a3e49;
+  color: inherit;
+  min-height: 28px;
+  border-radius: 6px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+label {
+  cursor: pointer;
+  white-space: nowrap;
+}
+input[type="checkbox"] {
+  vertical-align: middle;
+  margin: 0 5px 2px 0;
+  accent-color: #a7d76e;
+}
+button:hover:enabled, select:hover {
+  background: #383d46;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button.play {
+  min-width: 60px;
+  color: #c5ec91;
+}
+input[type="range"] {
+  flex: 1 1 80px;
+  min-width: 55px;
+  accent-color: #a7d76e;
+  cursor: pointer;
+}
+output {
+  min-width: 115px;
+  text-align: right;
+}
+
+nav {
+  position: relative;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.columns, nav button {
+  display: grid;
+  grid-template-columns: 3em 5em minmax(0, 1fr);
+  align-items: center;
+  text-align: right;
+  padding: 0 12px;
+  height: 34px;
+  font: 12px ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.columns {
+  background: #20232b;
+  color: #adb4c2;
+  flex-shrink: 0;
+}
+nav button {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  width: 100%;
+}
+nav button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+nav button[aria-current] {
+  color: #c5ec91;
+  background: #293528;
+  box-shadow: inset 3px 0 #a7d76e;
+}
+nav button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 760px) {
+  .trace {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 140px;
+    height: 72dvh;
+  }
+  section {
+    grid-row: 1;
+  }
+}
