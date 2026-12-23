@@ -252,10 +252,23 @@ frame and replay attached, run `deno task test:terminal:report` and open
 Name terminal tests `*.spec.ts` anywhere under `test/terminal/`. Vitest
 discovers them automatically and Deno skips them in its ordinary test run.
 
-`subcell.spec.ts` checks the renderer with small scenes. `demo.spec.ts` checks
-the hint bar, diagonal slide and half-turn. Both write each draw directly to an
-emulator. Run `deno task test:terminal:ui -t "diagonal slide"` to see the corner
-as the box settles.
+`subcell.spec.ts` checks the renderer with small scenes. `demo.spec.ts` uses the
+sub-cell demo to check the hint bar, diagonal slide, half-turn and box width
+changes. The demo draws each box with `graphic()` once cell dimensions are
+known. At 250 ms, the diagonal crosses in three pairs and the half-turn brings
+all six boxes to the center. Use the half-turn to check the stacking order. The
+fallback test compares every draw with a terminal without graphics. Both files
+write each draw directly to an emulator. `kitty.spec.ts` runs a capability probe
+over a private PTY and checks two overlapping graphics at nine cell sizes
+measured in Kitty. These cases run on Linux and macOS on x64 and ARM64. To run
+one group, pass a file or test name filter.
+
+```sh
+deno task test:terminal:ui -t "half-turn"
+deno task test:terminal:ui -t "diagonal slide"
+deno task test:terminal kitty.spec.ts
+deno task test:terminal:ui -t "96 DPI"
+```
 
 Use `await using t = await fixture(test)` in an ordinary `it` callback. Keep the
 draws and assertions together so the replay ends at the failing assertion.
