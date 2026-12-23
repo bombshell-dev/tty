@@ -1105,16 +1105,20 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
                          ? composite(ct, src, cell->kept_bg, 0, 0)
                          : cell->kept_bg;
 
+  /* A later edge that covers the earlier one leaves the same paper
+   * exposed. The old glyph's background may be the hidden fill. */
+  bool gap = shared > 0 && shared < 8;
+  bool covers_edge = cell->edge_side == side && n >= cell->eighths;
+  if (gap || covers_edge) {
+    paper = cell->paper_fg ? cell->fg : cell->bg;
+  }
+
   /* A block has room for one ink and the paper between the boxes. Keep
    * the larger portion, preferring the upper or left one on a tie. */
-  bool gap = shared > 0 && shared < 8;
-  if (gap) {
-    paper = cell->paper_fg ? cell->fg : cell->bg;
-    if (cell->eighths > n || (cell->eighths == n && side < 0)) {
-      side = cell->edge_side;
-      n = cell->eighths;
-      fill = cell->paper_fg ? cell->bg : cell->fg;
-    }
+  if (gap && (cell->eighths > n || (cell->eighths == n && side < 0))) {
+    side = cell->edge_side;
+    n = cell->eighths;
+    fill = cell->paper_fg ? cell->bg : cell->fg;
   }
 
   int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
