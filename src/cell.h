@@ -26,9 +26,13 @@ typedef struct {
   uint32_t ul;
   /* Fractional edge still exposed in this paint pass. Only the resulting
    * glyph and colors participate in the frame diff. */
-  int8_t edge_side; /* 0 after any other cell write */
-  uint8_t eighths;
-  uint8_t paper_fg; /* the glyph foreground holds the underlying paper */
+  int32_t edge_side : 3; /* 0 after any other cell write */
+  uint32_t eighths : 3;  /* 0 through 7, before clamping the glyph */
+  uint32_t paper_fg : 1;
+  /* An ordinary edge may expose a gap later. Keep the original ink when
+   * fitting blended it into the paper, otherwise keep the original paper. */
+  uint32_t blended_ink : 1;
+  uint32_t original_rgb : 24;
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */

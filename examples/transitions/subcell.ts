@@ -9,6 +9,7 @@
  *   s — shuffle within rows  horizontal: eighth-block columns (▏▎▍▌▋▊▉)
  *   v — swap each column     vertical:   eighth-block rows (▁▂▃▄▅▆▇)
  *   d — slide diagonally     diagonal:   both ramps at once
+ *   r — rotate 180° through the center
  *   w — toggle wide/narrow (animates width)
  *   q or Ctrl+C — quit
  *
@@ -113,14 +114,19 @@ export function slideDiagonal<T>(arr: T[]): T[] {
   return out;
 }
 
+// Reversing row-major order puts each box in its opposite slot.
+export function rotateGrid<T>(arr: T[]): T[] {
+  return arr.toReversed();
+}
+
 export function view(state: State, columns: number): Op[] {
   let ops: Op[] = [];
 
   function hint(key: string, label: string, short = label): Op[] {
-    if (columns < 35) return [text(`${key}   `, { color: KEY_COLOR })];
+    if (columns < 39) return [text(`${key}   `, { color: KEY_COLOR })];
     return [
       text(key, { color: KEY_COLOR }),
-      text(columns < 67 ? ` ${short} ` : ` ${label}   `, {
+      text(columns < 78 ? ` ${short} ` : ` ${label}   `, {
         color: LABEL_COLOR,
       }),
     ];
@@ -147,8 +153,9 @@ export function view(state: State, columns: number): Op[] {
     }),
     ...hint("s", "shuffle", "mix"),
     ...hint("v", "vertical", "swap"),
-    ...hint("d", "diagonal", "diag"),
-    ...hint("w", "wide/narrow", "size"),
+    ...hint("d", "diagonal", "xy"),
+    ...hint("r", "rotate", "180°"),
+    ...hint("w", "wide/narrow", "fit"),
     ...hint("q", "quit"),
     close(),
   );
@@ -306,6 +313,9 @@ function* run() {
         }
         if (e.key === "d") {
           state = { ...state, boxes: slideDiagonal(state.boxes) };
+        }
+        if (e.key === "r") {
+          state = { ...state, boxes: rotateGrid(state.boxes) };
         }
         if (e.key === "w") {
           state = { ...state, wide: !state.wide };
