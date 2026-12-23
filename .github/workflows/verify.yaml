@@ -89,18 +89,27 @@ jobs:
 
       - name: install terminal test dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri fonts-noto-cjk
           deno install --frozen
           npm ci --prefix test/terminal --ignore-scripts
 
+      - name: typecheck terminal tests
+        run: deno check --node-modules-dir=manual test/terminal/
+
       - name: test terminal output
-        run: deno task test:terminal
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: deno task test:terminal:report
 
       - name: upload failed terminal recordings
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: terminal-failures
-          path: build/terminal/
+          path: |
+            build/terminal/report/index.html
+            build/terminal/*/last-failure/
           if-no-files-found: ignore
 
   test-alt-os:
