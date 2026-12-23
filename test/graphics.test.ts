@@ -670,6 +670,31 @@ describe("graphics", () => {
       expect(clipped({ x: 22, y: 23 })).toEqual(["18x17 at 0,0 → 42,43"]);
     });
 
+    for (let nested of [false, true]) {
+      let target = nested ? "nested clip" : "image";
+      it(`scrolls both edges of the ${target} by the same offset`, () => {
+        let out = term.render([
+          open("viewport", {
+            layout: { width: fixed(3), height: fixed(1) },
+            clip: { horizontal: true, offset: { x: 1 } },
+          }),
+          open("tile", {
+            layout: { width: fixed(2), height: fixed(1) },
+            clip: nested ? { horizontal: true } : undefined,
+          }),
+          graphic({
+            asset,
+            outset: nested ? { top: 0, right: 10, bottom: 0, left: 0 } : 0,
+          }),
+          close(),
+          open("next", { layout: { width: fixed(2), height: fixed(1) } }),
+          close(),
+          close(),
+        ]);
+        expect(placements(out.output)).toEqual(["10x20 at 10,0 → 0,0"]);
+      });
+    }
+
     it("clips at pixels, not at whole cells", () => {
       let out = term.render(
         box([0.5, 0.5, 2, 1], [graphic({ asset })], {
