@@ -170,6 +170,28 @@ static Cell *writable_cell(struct Clayterm *ct, int x, int y) {
   return cell_at(ct, frame->cells, x, y);
 }
 
+/* The part of a cell range that the screen and the active clip leave
+ * writable. Empty when x0 >= x1 or y0 >= y1. */
+typedef struct {
+  int x0, y0, x1, y1;
+} CellRange;
+
+static CellRange writable_range(struct Clayterm *ct, int x0, int y0, int x1,
+                                int y1) {
+  Frame *frame = ct->frames.current;
+  CellRange r = {x0 > 0 ? x0 : 0, y0 > 0 ? y0 : 0, x1 < ct->w ? x1 : ct->w,
+                 y1 < ct->h ? y1 : ct->h};
+  if (frame->clip.enabled) {
+    int cx = frame->clip.active.x, cy = frame->clip.active.y;
+    int cx1 = cx + frame->clip.active.w, cy1 = cy + frame->clip.active.h;
+    r.x0 = r.x0 > cx ? r.x0 : cx;
+    r.y0 = r.y0 > cy ? r.y0 : cy;
+    r.x1 = r.x1 < cx1 ? r.x1 : cx1;
+    r.y1 = r.y1 < cy1 ? r.y1 : cy1;
+  }
+  return r;
+}
+
 /* ── Color compositing (renderer-spec 7.16) ───────────────────────── */
 
 /* A paint is a resolved color word in the wire's alpha-keyed space
@@ -213,20 +235,29 @@ static uint32_t mix(uint32_t src, uint32_t dst, uint32_t alpha) {
   return out;
 }
 
-/* Source-over of `paint` onto the cell color `dst` (no style bits), which is
- * a foreground when `dst_fg`. Over an unknown destination the nearer endpoint
- * wins, unless `take_source` makes the source win at any alpha. */
-static uint32_t composite(const struct Clayterm *ct, uint32_t paint,
-                          uint32_t dst, int dst_fg, int take_source) {
+/* composite() for a paint with partial alpha. Out of line, so the opaque and
+ * symbolic paints most cells take stay cheap. */
+__attribute__((noinline)) static uint32_t blend(const struct Clayterm *ct,
+                                                uint32_t paint, uint32_t dst,
+                                                int dst_fg, int take_source) {
   uint32_t alpha = paint >> 24;
-  if (alpha == 0)
-    return paint ? symbolic_cell(paint) : dst;
-  if (alpha == 255)
-    return paint & COLOR_MASK;
   uint32_t rgb;
   if (known_rgb(ct, dst, dst_fg, &rgb))
     return mix(paint, rgb, alpha);
   return (take_source || alpha >= 128) ? paint & COLOR_MASK : dst;
+}
+
+/* Source-over of `paint` onto the cell color `dst` (no style bits), which is
+ * a foreground when `dst_fg`. Over an unknown destination the nearer endpoint
+ * wins, unless `take_source` makes the source win at any alpha. */
+static inline uint32_t composite(const struct Clayterm *ct, uint32_t paint,
+                                 uint32_t dst, int dst_fg, int take_source) {
+  uint32_t alpha = paint >> 24;
+  if (alpha == 255)
+    return paint & COLOR_MASK;
+  if (alpha == 0)
+    return paint ? symbolic_cell(paint) : dst;
+  return blend(ct, paint, dst, dst_fg, take_source);
 }
 
 /* Composite a background paint onto a cell. Every background lands here, so
@@ -255,13 +286,12 @@ static uint32_t underline_cell(const struct Clayterm *ct, Underline ul,
 
 /* Draw a glyph `width` columns wide: its background composites first, then its
  * foreground and underline over that background. A transparent foreground draws
- * no glyph and leaves the cell's glyph in place. `text` is the text the glyph
- * belongs to, or NULL for a border glyph. Returns 1 when the glyph was drawn.
- */
-static int draw_glyph(struct Clayterm *ct, int x, int y, uint32_t ch, int width,
-                      uint32_t fg, uint32_t bg, uint32_t style,
-                      const TextStyle *text) {
-  Cell *c = writable_cell(ct, x, y);
+ * no glyph and leaves the cell's glyph in place. `c` is the cell at x, y, or
+ * NULL when it is not writable. `text` is the text the glyph belongs to, or
+ * NULL for a border glyph. Returns 1 when the glyph was drawn. */
+__attribute__((always_inline)) static inline int
+draw_glyph(struct Clayterm *ct, Cell *c, int x, int y, uint32_t ch, int width,
+           uint32_t fg, uint32_t bg, uint32_t style, const TextStyle *text) {
   if (c == NULL)
     return 0;
   bool painted = paint_bg(ct, c, x, y, bg);
@@ -917,20 +947,18 @@ static void render_rect(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   uint32_t alpha = a >= 255.0f ? 255 : (uint32_t)(a + 0.5f);
   uint32_t src = clay_paint(r->backgroundColor, alpha, 1);
   bool opaque = paint_symbolic(src) || alpha == 255;
-  for (int y = y0; src != 0 && y < y1; y++) {
-    for (int x = x0; x < x1; x++) {
-      Cell *c = writable_cell(ct, x, y);
-      if (c == NULL)
-        continue;
-      paint_bg(ct, c, x, y, src);
+  /* An opaque fill leaves the same cell everywhere, whatever was there. */
+  Cell fill = {
+      .ch = ' ', .fg = ATTR_DEFAULT, .bg = composite(ct, src, 0, 0, 0)};
+  CellRange range = writable_range(ct, x0, y0, x1, y1);
+  for (int y = range.y0; src != 0 && y < range.y1; y++) {
+    Cell *c = cell_at(ct, ct->frames.current->cells, range.x0, y);
+    for (int x = range.x0; x < range.x1; x++, c++) {
       if (opaque) {
-        c->ch = ' ';
-        for (int i = 0; i < CELL_MAX_COMBINING; i++)
-          c->combining[i] = 0;
-        c->fg = ATTR_DEFAULT;
-        c->ul = 0;
-        c->link = 0;
+        *c = fill;
+        graphics_painted(&ct->graphics, x, y, true);
       } else {
+        paint_bg(ct, c, x, y, src);
         tint(ct, c, src);
       }
     }
@@ -1006,6 +1034,11 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     }
   }
 
+  CellRange range = writable_range(ct, 0, y0, ct->w, y0 + 1);
+  if (range.y0 >= range.y1)
+    range.x1 = range.x0;
+  Cell *cells = ct->frames.current->cells;
+
   const char *p = slice;
   int rem = slice_len;
   int x = x0;
@@ -1022,6 +1055,8 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       caret_relevant = 0;
     }
 
+    Cell *cell =
+        x >= range.x0 && x < range.x1 ? cell_at(ct, cells, x, y0) : NULL;
     uint32_t cp;
     int n = utf8_decode(&cp, p);
     if (n <= 0) {
@@ -1035,8 +1070,8 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
       uint32_t next;
       int n2 = utf8_decode(&next, p + n);
       if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
-        draw_glyph(ct, x, y0, cp, 2, fg, fg ? CLAYTERM_COLOR_BG_DEFAULT : bg,
-                   style, text_style);
+        draw_glyph(ct, cell, x, y0, cp, 2, fg,
+                   fg ? CLAYTERM_COLOR_BG_DEFAULT : bg, style, text_style);
         x += 2;
         p += n + n2;
         rem -= n + n2;
@@ -1047,8 +1082,9 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     if (cw < 0)
       cw = 1;
     if (cw > 0) {
-      last_x =
-          draw_glyph(ct, x, y0, cp, cw, fg, bg, style, text_style) ? x : -1;
+      last_x = draw_glyph(ct, cell, x, y0, cp, cw, fg, bg, style, text_style)
+                   ? x
+                   : -1;
       x += cw;
     } else if (last_x >= 0) {
       /* combining mark: attach to the preceding base cell */
@@ -1067,6 +1103,11 @@ static void render_text(struct Clayterm *ct, int x0, int y0,
     caret->tail_y = y0;
     caret->tail_valid = 1;
   }
+}
+
+static void draw_border_glyph(struct Clayterm *ct, int x, int y, uint32_t ch,
+                              uint32_t fg, uint32_t bg) {
+  draw_glyph(ct, writable_cell(ct, x, y), x, y, ch, 1, fg, bg, 0, NULL);
 }
 
 static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
@@ -1124,29 +1165,29 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   uint32_t br = b->cornerRadius.bottomRight > 0 ? 0x256f : 0x2518;
 
   if (top && left)
-    draw_glyph(ct, x0, y0, tl, 1, top_fg, top_bg, 0, NULL);
+    draw_border_glyph(ct, x0, y0, tl, top_fg, top_bg);
   if (top && right)
-    draw_glyph(ct, x1 - 1, y0, tr, 1, top_fg, top_right_bg, 0, NULL);
+    draw_border_glyph(ct, x1 - 1, y0, tr, top_fg, top_right_bg);
   if (bot && left)
-    draw_glyph(ct, x0, y1 - 1, bl, 1, bot_fg, bot_bg, 0, NULL);
+    draw_border_glyph(ct, x0, y1 - 1, bl, bot_fg, bot_bg);
   if (bot && right)
-    draw_glyph(ct, x1 - 1, y1 - 1, br, 1, bot_fg, bottom_right_bg, 0, NULL);
+    draw_border_glyph(ct, x1 - 1, y1 - 1, br, bot_fg, bottom_right_bg);
 
   /* horizontal edges */
   if (top)
     for (int x = x0 + left; x < x1 - right; x++)
-      draw_glyph(ct, x, y0, 0x2500, 1, top_fg, top_bg, 0, NULL);
+      draw_border_glyph(ct, x, y0, 0x2500, top_fg, top_bg);
   if (bot)
     for (int x = x0 + left; x < x1 - right; x++)
-      draw_glyph(ct, x, y1 - 1, 0x2500, 1, bot_fg, bot_bg, 0, NULL);
+      draw_border_glyph(ct, x, y1 - 1, 0x2500, bot_fg, bot_bg);
 
   /* vertical edges — excluding joined corner cells owned by top/bottom */
   if (left)
     for (int y = y0 + top; y < y1 - bot; y++)
-      draw_glyph(ct, x0, y, 0x2502, 1, left_fg, left_bg, 0, NULL);
+      draw_border_glyph(ct, x0, y, 0x2502, left_fg, left_bg);
   if (right)
     for (int y = y0 + top; y < y1 - bot; y++)
-      draw_glyph(ct, x1 - 1, y, 0x2502, 1, right_fg, right_bg, 0, NULL);
+      draw_border_glyph(ct, x1 - 1, y, 0x2502, right_fg, right_bg);
 
   /* Thin border lines (renderer-spec 7.15) cover the border cells of their
    * rows too. Clay draws borders after children, so put them back in just the
