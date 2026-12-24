@@ -327,16 +327,22 @@ Group names expand as follows:
 A terminal-themed color (renderer-spec §8.5) is a reference to one of the
 terminal's own colors — an ANSI palette entry or the terminal default foreground
 or background — not an sRGB value. The terminal's theme decides what it looks
-like, and the renderer never learns its RGB value, so no intermediate color
-between it and another color exists.
+like. Its RGB value is known when the terminal has reported it: `theme.palette`
+for a palette entry, `theme.foreground` or `theme.background` for a default
+(terminfo-spec §6.4), from the theme in effect when the frame renders.
 
 The initial and target values of a color transition are the declared colors, not
-the colors the terminal displays. When either is terminal-themed, the renderer
-does not need to know what the terminal will show: it emits the initial color's
-SGR code, then the target color's SGR code, and the terminal draws each with its
-own theme.
+the colors the terminal displays. At eased progress 0 the property has its
+initial value and at 1 its target value, so a terminal-themed color is emitted
+there as its own SGR code and the terminal draws it with its own theme.
 
-A color property whose initial or target value is terminal-themed animates
+**Known values.** When the RGB value of every terminal-themed color among the
+initial and target values is known, the property interpolates like a transition
+between sRGB colors, with the reported RGB value standing in for the
+terminal-themed color.
+
+**Unknown values.** When the RGB value of either is not known, no intermediate
+color exists. The property animates
 [discretely](https://www.w3.org/TR/web-animations-1/#discrete), as Web
 Animations defines the term: it holds the initial value while eased progress is
 below 0.5 and takes the target value from 0.5 on. With $p$ as eased progress:
@@ -354,8 +360,8 @@ it completes.
 
 A cross-field `Canvas` or `CanvasText` resolved to a probed theme color
 (renderer-spec §8.5) is an ordinary opaque sRGB color, not a terminal-themed
-color, so it interpolates like any other color. Only same-field defaults,
-palette entries, and the unprobed cross-field fallback animate discretely.
+color, at every progress value including 0 and 1. The unprobed cross-field
+fallback is its field's own terminal default and follows the rules above.
 
 ### 7.5 Alpha
 

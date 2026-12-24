@@ -1186,8 +1186,16 @@ below). It is accepted at every color field, including `open({ color })` and
 **System colors.** System colors resolve to colors the terminal's theme controls
 rather than to sRGB values: either the terminal's default foreground or
 background color, or an entry of the terminal's ANSI 16-color palette. The
-renderer never learns the RGB value of a terminal-themed color; the terminal
-applies its own theme when it draws the cell.
+renderer emits the reference, and the terminal applies its own theme when it
+draws the cell.
+
+A terminal can report the RGB values behind these references
+(`RuntimeCapabilities.theme`, terminfo-spec §6.4). The renderer uses a reported
+value only to compute a color the terminal cannot name, such as an intermediate
+color of a transition (Transitions Specification §7.4). A field that resolves to
+a palette entry is always emitted as that entry, whether or not its RGB value is
+known. The renderer never guesses the value of an entry the terminal has not
+reported.
 
 Two system colors are CSS Color 4 keywords: `Canvas` resolves to the terminal
 default background and `CanvasText` to the terminal default foreground. The
