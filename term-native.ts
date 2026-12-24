@@ -163,15 +163,6 @@ export async function createTermNative(
       ) {
         exports.measure(ret, text);
       },
-      queryScrollOffsetFunction(
-        ret: number,
-        _elementId: number,
-        _userData: number,
-      ) {
-        let view = new DataView(memory.buffer);
-        view.setFloat32(ret, 0, true);
-        view.setFloat32(ret + 4, 0, true);
-      },
     },
   });
 

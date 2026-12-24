@@ -482,7 +482,46 @@ aaaa
 bbbb
 `.trim());
   });
+
+  it("reports no errors for more than 100 clips in a frame", async () => {
+    let term = await createTerm({ width: 3, height: 110 });
+
+    let result = term.render(clippedRows(110));
+
+    expect(result.errors).toEqual([]);
+    expect(trim(print(decode(result.output), 3, 110)).trim()).toEqual(
+      Array(110).fill("abc").join("\n"),
+    );
+  });
+
+  it("reports no errors as clip ids change between frames", async () => {
+    let term = await createTerm({ width: 3, height: 5 });
+
+    for (let frame = 0; frame < 30; frame++) {
+      let result = term.render(clippedRows(5, `${frame}-`));
+      expect(result.errors).toEqual([]);
+    }
+  });
 });
+
+function clippedRows(count: number, prefix = ""): Op[] {
+  let ops: Op[] = [
+    open("rows", {
+      layout: { width: grow(), height: grow(), direction: "ttb" },
+    }),
+  ];
+  for (let i = 0; i < count; i++) {
+    ops.push(
+      open(`${prefix}${i}`, {
+        layout: { width: grow(), height: fixed(1) },
+        clip: { horizontal: true },
+      }),
+      text("abcdef"),
+      close(),
+    );
+  }
+  return [...ops, close()];
+}
 
 function menu(clipTo: "none" | "attached-parent"): Op[] {
   let ops: Op[] = [

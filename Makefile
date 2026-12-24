@@ -59,7 +59,6 @@ LDFLAGS = -Wl,--no-entry \
           -Wl,--strip-all \
           -Wl,--gc-sections \
           -Wl,--undefined=Clay__MeasureText \
-          -Wl,--undefined=Clay__QueryScrollOffset \
           $(EXPORTS)
 
 all: $(TARGET) wasm.ts
