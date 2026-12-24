@@ -726,7 +726,8 @@ static void emit_cap_bool(struct InputState *st, uint8_t cap_key, int on) {
   ev->ch = on ? 1 : 0;
 }
 
-/* Emit an Rgb color capability event (ch = packed 0x00RRGGBB). */
+/* Emit an Rgb color capability event (ch = packed 0x00RRGGBB, or
+ * 0xNNRRGGBB for a palette entry). */
 static void emit_cap_color(struct InputState *st, uint8_t cap_key,
                            uint32_t color) {
   struct InputEvent *ev = emit(st);
@@ -909,8 +910,25 @@ static int osc21_apply(struct InputState *st, const char *s, int len,
   return n;
 }
 
-/* OSC 10/11/12 theme color reports, OSC 21 kitty color, OSC 22 kitty
- * pointer shape. Other OSC numbers are not consumed. */
+/* OSC 4 payload: "n;color" for one palette entry. Emits nothing unless n is
+ * 0-15 and the rest is one color. */
+static void osc4_apply(struct InputState *st, const char *s, int len) {
+  int i = 0;
+  uint32_t n = 0;
+  while (i < len && s[i] >= '0' && s[i] <= '9') {
+    n = n * 10 + (uint32_t)(s[i] - '0');
+    if (n > 15)
+      return;
+    i++;
+  }
+  uint32_t color;
+  if (i > 0 && i < len && s[i] == ';' &&
+      parse_color_spec(s + i + 1, len - i - 1, &color))
+    emit_cap_color(st, CAP_PALETTE_COLOR, (n << 24) | color);
+}
+
+/* OSC 4 palette and OSC 10/11/12 theme color reports, OSC 21 kitty color,
+ * OSC 22 kitty pointer shape. Other OSC numbers are not consumed. */
 static int parse_osc_response(struct InputState *st) {
   int i = 2;
   int num = -1;
@@ -924,7 +942,7 @@ static int parse_osc_response(struct InputState *st) {
     return PARSE_NEED_MORE;
   if (st->buf[i] != ';')
     return PARSE_ERR;
-  if (num != 10 && num != 11 && num != 12 && num != 21 && num != 22)
+  if (num != 4 && num != 10 && num != 11 && num != 12 && num != 21 && num != 22)
     return PARSE_ERR;
   i++;
 
@@ -949,6 +967,9 @@ static int parse_osc_response(struct InputState *st) {
 
   uint32_t color;
   switch (num) {
+  case 4:
+    osc4_apply(st, payload, plen);
+    break;
   case 10:
     if (parse_color_spec(payload, plen, &color))
       emit_cap_color(st, CAP_FOREGROUND_COLOR, color);

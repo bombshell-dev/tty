@@ -4,6 +4,7 @@ import {
   createTerm,
   fixed,
   grow,
+  type InputEvent,
   type Op,
   open,
   percent,
@@ -167,6 +168,136 @@ describe("transitions", () => {
         "",
         "",
       ]);
+    });
+
+    let palette = (index: number, r: number, g: number, b: number) =>
+      ({
+        type: "capability",
+        key: "palette-color",
+        value: { index, color: { r, g, b } },
+      }) satisfies InputEvent;
+
+    async function fader(events: InputEvent[]) {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      term.update(events);
+      let frame = (bg: number | string, deltaTime: number) => {
+        let { output, animating } = term.render([
+          open("box", {
+            layout: { width: fixed(4), height: fixed(1) },
+            bg,
+            transition: {
+              duration: 0.5,
+              easing: "linear",
+              properties: ["bg"],
+            },
+          }),
+          close(),
+        ], { deltaTime });
+        // SGR reset, then a background code unless it is the default
+        let painted = decode(output).match(/^\x1b\[0m(?:\x1b\[([\d;]+)m)?/);
+        let sgr = painted ? painted[1] ?? "default" : "";
+        return { sgr, animating };
+      };
+      let fade = (from: number | string, to: number | string) => {
+        let first = frame(from, 0).sgr;
+        let steps = [0, 0.125, 0.125, 0.125, 0.125, 0.125].map((dt) =>
+          frame(to, dt).sgr
+        );
+        return [first, ...steps];
+      };
+      return { term, frame, fade };
+    }
+
+    it("interpolates between two reported palette colors", async () => {
+      let { fade } = await fader([
+        palette(1, 200, 0, 0),
+        palette(4, 0, 0, 200),
+      ]);
+      expect(fade("-ansi-red", "-ansi-blue")).toEqual([
+        "41",
+        "",
+        "",
+        "48;2;150;0;50",
+        "48;2;100;0;100",
+        "48;2;50;0;150",
+        "44",
+      ]);
+    });
+
+    it("interpolates between a reported palette color and sRGB", async () => {
+      let { fade } = await fader([palette(12, 0, 0, 200)]);
+      expect(fade(rgba(200, 0, 0), "-ansi-bright-blue")).toEqual([
+        "48;2;200;0;0",
+        "",
+        "",
+        "48;2;150;0;50",
+        "48;2;100;0;100",
+        "48;2;50;0;150",
+        "104",
+      ]);
+    });
+
+    it("interpolates from the reported default background", async () => {
+      let { fade } = await fader([
+        {
+          type: "capability",
+          key: "background-color",
+          value: { r: 0, g: 40, b: 0 },
+        },
+      ]);
+      expect(fade(rgba(0, 200, 0), "Canvas")).toEqual([
+        "48;2;0;200;0",
+        "",
+        "",
+        "48;2;0;160;0",
+        "48;2;0;120;0",
+        "48;2;0;80;0",
+        "default",
+      ]);
+    });
+
+    it("switches at half progress when one palette color is unreported", async () => {
+      let { fade } = await fader([palette(1, 200, 0, 0)]);
+      expect(fade("-ansi-red", "-ansi-blue")).toEqual([
+        "41",
+        "",
+        "",
+        "",
+        "44",
+        "",
+        "",
+      ]);
+    });
+
+    it("keeps the pace of the transition when a color is reported midway", async () => {
+      let { term, frame } = await fader([palette(1, 200, 0, 0)]);
+      frame("-ansi-red", 0);
+      frame("-ansi-blue", 0);
+      frame("-ansi-blue", 0.125);
+      expect(frame("-ansi-blue", 0.125)).toEqual({ sgr: "", animating: true });
+      term.update([palette(4, 0, 0, 200)]);
+      expect(frame("-ansi-blue", 0.125)).toEqual({
+        sgr: "48;2;100;0;100",
+        animating: true,
+      });
+      expect(frame("-ansi-blue", 0.125).sgr).toBe("48;2;50;0;150");
+      expect(frame("-ansi-blue", 0.125)).toEqual({
+        sgr: "44",
+        animating: false,
+      });
+    });
+
+    it("keeps reported palette colors across a resize", async () => {
+      let { term, fade } = await fader([
+        palette(1, 200, 0, 0),
+        palette(4, 0, 0, 200),
+      ]);
+      term.update([{ type: "resize", width: 4, height: 2 }]);
+      expect(fade("-ansi-red", "-ansi-blue")[4]).toBe("48;2;100;0;100");
     });
   });
 

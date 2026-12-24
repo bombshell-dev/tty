@@ -972,6 +972,34 @@ describe("terminfo integration", () => {
       });
     });
 
+    it("surfaces one palette-color event per OSC 4 report", async () => {
+      let { input } = await withTerminfo();
+      let result = input.scan(
+        str(
+          "\x1b]4;1;rgb:cccc/0404/0303\x1b\\" +
+            "\x1b]4;15;rgb:ff/ff/ff\x07" +
+            "\x1b]4;0;#102030\x1b\\",
+        ),
+      );
+      expect(result.events).toEqual([
+        {
+          type: "capability",
+          key: "palette-color",
+          value: { index: 1, color: { r: 0xcc, g: 0x04, b: 0x03 } },
+        },
+        {
+          type: "capability",
+          key: "palette-color",
+          value: { index: 15, color: { r: 255, g: 255, b: 255 } },
+        },
+        {
+          type: "capability",
+          key: "palette-color",
+          value: { index: 0, color: { r: 0x10, g: 0x20, b: 0x30 } },
+        },
+      ]);
+    });
+
     it("surfaces per-field events from an OSC 21 kitty color report", async () => {
       let { input } = await withTerminfo();
       let result = input.scan(
@@ -1540,6 +1568,11 @@ describe("terminfo integration", () => {
         ["\x1b]11;rgb:ff/ff/ff\x1b\\", [cap("background-color", white)]],
         ["\x1b]12;#ffffff\x1b\\", [cap("cursor-color", white)]],
         [
+          "\x1b]4;12;rgb:ffff/ffff/ffff\x1b\\",
+          [cap("palette-color", { index: 12, color: white })],
+        ],
+        ["\x1b]4;16;rgb:ff/ff/ff\x07", []],
+        [
           "\x1b]21;foreground=#ffffff;cursor=rgb:f/f/f\x1b\\",
           [cap("foreground-color", white), cap("cursor-color", white)],
         ],
@@ -1635,6 +1668,16 @@ describe("terminfo integration", () => {
           "\x1b]12;rgb:ff/ff\x07",
           "\x1b]11;rgba:ff/ff/ff/\x07",
           "\x1b]21;foreground=#fffjunk\x1b\\",
+          "\x1b]4;1;#fffjunk\x1b\\",
+          "\x1b]4;1;?\x1b\\",
+          "\x1b]4;1\x1b\\",
+          "\x1b]4;1;\x1b\\",
+          "\x1b]4;\x1b\\",
+          "\x1b]4;;#ffffff\x1b\\",
+          "\x1b]4;-1;#ffffff\x1b\\",
+          "\x1b]4;16;#ffffff\x1b\\",
+          "\x1b]4;4294967297;#ffffff\x1b\\",
+          "\x1b]4;1;#ffffff;2;#ffffff\x1b\\",
         ]
       ) {
         let input = await createInput();
@@ -1659,6 +1702,8 @@ describe("terminfo integration", () => {
     it("ends a cut-off response at a control byte and keeps the typed keys", async () => {
       let truncated = [
         "\x1b]11;rgb:ff",
+        "\x1b]4;1;rgb:ff",
+        "\x1b]4;1",
         "\x1b]21;foreground=#ff",
         "\x1b]22;def",
         "\x1bP1+r5247",
@@ -1705,6 +1750,7 @@ describe("terminfo integration", () => {
       for (
         let response of [
           `\x1b]11;${filler}\x07`,
+          `\x1b]4;1;${filler}\x07`,
           `\x1bP1+r${filler}\x1b\\`,
           `\x1b_G${filler}\x1b\\`,
         ]

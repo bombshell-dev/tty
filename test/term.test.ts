@@ -1268,6 +1268,38 @@ hi
       expect(term.capabilities.theme.scheme).toBe("dark");
     });
 
+    it("starts with sixteen unreported palette entries", () => {
+      expect(term.capabilities.theme.palette).toEqual(
+        Array(16).fill(undefined),
+      );
+    });
+
+    it("holds the latest report of each palette entry", () => {
+      let report = (index: number, r: number): InputEvent => ({
+        type: "capability",
+        key: "palette-color",
+        value: { index, color: { r, g: 0, b: 0 } },
+      });
+      let before = term.capabilities;
+      term.update([report(1, 10), report(15, 20), report(1, 30)]);
+      let expected = Array(16).fill(undefined);
+      expected[1] = { r: 30, g: 0, b: 0 };
+      expected[15] = { r: 20, g: 0, b: 0 };
+      expect(term.capabilities.theme.palette).toEqual(expected);
+      expect(before.theme.palette).toEqual(Array(16).fill(undefined));
+    });
+
+    it("ignores palette reports outside the sixteen entries", () => {
+      term.update([-1, 16, 1.5, NaN].map((index) => ({
+        type: "capability",
+        key: "palette-color",
+        value: { index, color: { r: 1, g: 2, b: 3 } },
+      })));
+      expect(term.capabilities.theme.palette).toEqual(
+        Array(16).fill(undefined),
+      );
+    });
+
     it("starts with no kitty keyboard flags", () => {
       expect(term.capabilities.kittyKeyboardFlags).toEqual([]);
     });

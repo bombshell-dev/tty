@@ -50,6 +50,8 @@ struct Clayterm {
    * CLAYTERM_THEME_KNOWN | 0xRRGGBB, or 0 until reported. Retained across
    * resize updates. */
   uint32_t theme_fg, theme_bg;
+  /* The same words for the ANSI palette, pushed by set_palette_color(). */
+  uint32_t theme_palette[16];
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
   Graphics graphics;
@@ -1813,6 +1815,11 @@ void remove_asset(struct Clayterm *ct, uint32_t id) {
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   ct->theme_fg = fg;
   ct->theme_bg = bg;
+}
+
+void set_palette_color(struct Clayterm *ct, uint32_t index, uint32_t color) {
+  if (index < 16)
+    ct->theme_palette[index] = color;
 }
 
 /* Assemble the current runlist in one walk of the transfer buffer. Fresh

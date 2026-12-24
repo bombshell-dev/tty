@@ -16,6 +16,7 @@ import {
   CAP_KITTY_GRAPHICS,
   CAP_KITTY_KEYBOARD,
   CAP_KITTY_KEYBOARD_FLAGS,
+  CAP_PALETTE_COLOR,
   CAP_POINTER_SHAPE,
   CAP_SYNC_OUTPUT,
   CAP_TEXT_AREA_SIZE,
@@ -450,6 +451,11 @@ export type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "palette-color";
+    readonly value: PaletteColor;
+  }
+  | {
+    readonly type: "capability";
     readonly key: "colordepth";
     readonly value: ColorDepth;
   }
@@ -498,6 +504,13 @@ export type CapabilityEvent =
 export interface PixelSize {
   readonly width: number;
   readonly height: number;
+}
+
+/** One entry of the terminal's ANSI palette, as OSC 4 reports it. */
+export interface PaletteColor {
+  /** 0–15 */
+  readonly index: number;
+  readonly color: Rgb;
 }
 
 export type { Rgb };
@@ -783,6 +796,12 @@ function mapCapEvent(
         type: "capability",
         key: "cursor-color",
         value: rgbOf(native.ch),
+      };
+    case CAP_PALETTE_COLOR:
+      return {
+        type: "capability",
+        key: "palette-color",
+        value: { index: native.ch >>> 24, color: rgbOf(native.ch) },
       };
     case CAP_COLORDEPTH: {
       let value: ColorDepth = native.ch === COLORDEPTH_TRUECOLOR
