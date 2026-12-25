@@ -604,14 +604,25 @@ is left as it was, and one rounded to full coverage is filled.
   one eighth, half or full. When both colors are the default background, the
   cell is filled when the box covers at least half of it and left as it was
   otherwise.
+- When the cell already shows an edge of another box on the opposite side, and
+  the two rounded portions together span the cell, the paper is that box's
+  background color. Boxes that meet inside a cell show both of their colors, in
+  either paint order.
 - A cell the box covers only part of along both axes (a corner) is left as it
   was. One block glyph cannot show an L-shaped corner.
 - An edge cell clears the cell's character, combining marks, underline and link
   like any other background fill. Clip rects still apply by covered cells.
 
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
-its covered cells. Borders, text, and pointer hit testing are unchanged: they
-follow covered cells.
+its covered cells. So does the background of an element that declares a border
+side (§12.2), including a thin one (§7.15), so the fill and the border end on
+the same cells.
+
+Borders, text, and pointer hit testing are unchanged: they follow covered cells.
+Text or a border side without a `bg` that draws on an edge or corner cell
+replaces its glyph and takes the background of the topmost rectangle that covers
+the cell, as if every rectangle had drawn on its covered cells. A label at the
+fractional edge of its box is therefore always on the box's background.
 
 ### 7.12 Window title
 
