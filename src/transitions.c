@@ -45,7 +45,7 @@ static bool reported_color(struct Clayterm *ct, Clay_Color *c) {
 static Clay_Color lerp_color(Clay_Color a, Clay_Color b, float t) {
   if (t <= 0.0f)
     return a;
-  if (t >= 1.0f)
+  if (t >= 1.0f || (a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a))
     return b;
   Clay_Color from = a, to = b;
   struct Clayterm *ct = Clay_GetCurrentContext()->errorHandler.userData;

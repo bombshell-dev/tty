@@ -1,3 +1,4 @@
+// deno-lint-ignore-file no-control-regex
 import { describe, expect, it } from "./suite.ts";
 import {
   close,
@@ -241,6 +242,26 @@ describe("transitions", () => {
       ]);
     });
 
+    it("keeps a reported palette color's hue in a fade to transparent", async () => {
+      let { fade } = await fader([
+        palette(1, 200, 0, 0),
+        {
+          type: "capability",
+          key: "background-color",
+          value: { r: 0, g: 0, b: 0 },
+        },
+      ]);
+      expect(fade("-ansi-red", "transparent")).toEqual([
+        "41",
+        "",
+        "",
+        "48;2;150;0;0",
+        "48;2;100;0;0",
+        "48;2;50;0;0",
+        "default",
+      ]);
+    });
+
     it("interpolates from the reported default background", async () => {
       let { fade } = await fader([
         {
@@ -258,6 +279,30 @@ describe("transitions", () => {
         "48;2;0;80;0",
         "default",
       ]);
+    });
+
+    it("keeps a palette color's own code while another property animates", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      term.update([palette(4, 0, 0, 200)]);
+      let frame = (width: number, deltaTime: number) =>
+        term.render([
+          open("box", {
+            layout: { width: fixed(width), height: fixed(1) },
+            bg: "-ansi-blue",
+            transition: { duration: 0.2, properties: ["width", "bg"] },
+          }),
+          close(),
+        ], { deltaTime, mode: "line" });
+      frame(2, 0);
+      frame(4, 0.1);
+      let mid = frame(4, 0);
+      expect(mid.animating).toBe(true);
+      expect(decode(mid.output)).toContain("\x1b[44m");
+      expect(decode(mid.output)).not.toContain("48;2");
     });
 
     it("switches at half progress when one palette color is unreported", async () => {

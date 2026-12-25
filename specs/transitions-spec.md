@@ -334,7 +334,9 @@ for a palette entry, `theme.foreground` or `theme.background` for a default
 The initial and target values of a color transition are the declared colors, not
 the colors the terminal displays. At eased progress 0 the property has its
 initial value and at 1 its target value, so a terminal-themed color is emitted
-there as its own SGR code and the terminal draws it with its own theme.
+there as its own SGR code and the terminal draws it with its own theme. A
+property whose initial and target values are the same color keeps that color at
+every progress value.
 
 **Known values.** When the RGB value of every terminal-themed color among the
 initial and target values is known, the property interpolates like a transition
