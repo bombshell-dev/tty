@@ -170,16 +170,19 @@ static int setcell(struct Clayterm *ct, int x, int y, uint32_t ch, uint32_t fg,
       return 0;
   }
   Cell *c = cell_at(ct, frame->cells, x, y);
+  c->edge_side = 0;
   c->ch = ch;
   c->fg = fg;
   c->ul = 0;
   if (!(bg & BG_KEEP)) {
-    c->bg = bg;
+    c->kept_bg = bg;
   }
+  bool painted = !(bg & BG_KEEP) || c->bg != c->kept_bg;
+  c->bg = c->kept_bg;
   for (int i = 0; i < CELL_MAX_COMBINING; i++)
     c->combining[i] = 0;
   c->link = link;
-  graphics_painted(&ct->graphics, x, y, !(bg & BG_KEEP));
+  graphics_painted(&ct->graphics, x, y, painted);
   return 1;
 }
 
@@ -769,6 +772,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
   for (int x = x0; x < x1; x++) {
     Cell *c;
     if (paint->ul != 0 && (c = visible_cell(ct, x, y1 - 1)) != NULL) {
+      c->edge_side = 0;
       c->fg |= ATTR_UNDERLINE;
       c->ul = paint->ul | UL_THIN | (c->ul & UL_OVERLINE);
       graphics_painted(&ct->graphics, x, y1 - 1, false);
@@ -780,6 +784,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
         c->fg = (c->fg & ATTR_MASK & ~ATTR_DEFAULT) | color;
     }
     if (paint->overline && (c = visible_cell(ct, x, y0)) != NULL) {
+      c->edge_side = 0;
       c->ul |= UL_OVERLINE;
       graphics_painted(&ct->graphics, x, y0, false);
       if (c->ch == ' ')
@@ -809,7 +814,14 @@ static uint32_t block_lower(int n) {
   return 0x2580u + (uint32_t)n;
 } /* n=1..7 -> ▁..▇ */
 
-typedef enum { EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM } EdgeSide;
+/* Opposite sides have opposite signs. A right or bottom box edge paints the
+ * left or upper portion of the cell, respectively. */
+typedef enum {
+  EDGE_LEFT = -1,
+  EDGE_RIGHT = 1,
+  EDGE_TOP = -2,
+  EDGE_BOTTOM = 2
+} EdgeSide;
 
 /* A bg cell word can serve as a glyph's fg unless it is the terminal's default
  * background, which has no foreground form. */
@@ -823,9 +835,16 @@ static int sparse_eighths(int a) {
   return a <= 0 ? 0 : a <= 2 ? 1 : a <= 5 ? 4 : 8;
 }
 
+/* Whether an edge that covers `cov` of a cell covers its center, counting top
+ * and left box edges and not bottom and right ones (renderer-spec 7.11). */
+static bool covers_center(EdgeSide side, float cov) {
+  return side < 0 ? cov >= 0.5f : cov > 0.5f;
+}
+
 /* cov in (0,1): the fraction of this cell the fill covers, measured inward
  * from the box edge. The cell's current bg is the paper, so the edge
- * composites over whatever it slides across.
+ * composites over whatever it slides across, except where it meets another
+ * box's opposite edge: there the paper is that box's color.
  *
  * The preferred form draws a left or lower eighth-block, whose fg is the
  * paper for LEFT and BOTTOM edges and the fill for RIGHT and TOP edges. The
@@ -836,44 +855,55 @@ static int sparse_eighths(int a) {
  * coverage would (renderer-spec 7.11). */
 static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
                       float cov, uint32_t fill) {
-  if (x < 0 || x >= ct->w || y < 0 || y >= ct->h)
-    return;
-  uint32_t paper = cell_at(ct, ct->frames.current->cells, x, y)->bg;
-
+  Cell *cell = visible_cell(ct, x, y);
   int n = (int)(cov * 8.0f + 0.5f); /* 8 hard sub-positions per axis */
-  if (n <= 0)
+  if (cell == NULL || n <= 0)
     return;
   if (n >= 8) {
     setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
     return;
   }
 
+  uint32_t paper = cell->bg;
+  if (cell->edge_side == -side && cell->eighths + n >= 8)
+    paper = cell->paper_fg ? cell->bg : cell->fg;
+  uint32_t kept_bg = covers_center(side, cov) ? fill : cell->kept_bg;
+
   int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
   int swap = side == EDGE_LEFT || side == EDGE_BOTTOM;
+  uint32_t glyph;
   if (fg_able(swap ? paper : fill)) {
     int k = swap ? 8 - n : n;
-    setcell(ct, x, y, horizontal ? block_left(k) : block_lower(k),
-            swap ? paper : fill, swap ? fill : paper, 0);
-    return;
+    glyph = horizontal ? block_left(k) : block_lower(k);
+  } else {
+    /* sparse form: the fill sits on the glyph side for LEFT and BOTTOM edges */
+    if (!fg_able(swap ? fill : paper)) {
+      if (n >= 4)
+        setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+      return;
+    }
+    int a = sparse_eighths(swap ? n : 8 - n);
+    if (a == 8) {
+      if (swap)
+        setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
+      return;
+    }
+    swap = !swap;
+    glyph = horizontal ? (a == 1 ? 0x2595u : 0x2590u)
+                       : (a == 1 ? 0x2594u : 0x2580u);
   }
+  setcell(ct, x, y, glyph, swap ? paper : fill, swap ? fill : paper, 0);
+  cell->kept_bg = kept_bg;
+  cell->edge_side = side;
+  cell->eighths = n;
+  cell->paper_fg = swap;
+}
 
-  /* sparse form: the fill sits on the glyph side for LEFT and BOTTOM edges */
-  uint32_t fg = swap ? fill : paper;
-  if (!fg_able(fg)) {
-    if (n >= 4)
-      setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
-    return;
-  }
-  int a = sparse_eighths(swap ? n : 8 - n);
-  int filled = swap ? a == 8 : a == 0;
-  int empty = swap ? a == 0 : a == 8;
-  if (filled)
-    setcell(ct, x, y, ' ', ATTR_DEFAULT, fill, 0);
-  if (filled || empty)
-    return;
-  uint32_t glyph =
-      horizontal ? (a == 1 ? 0x2595u : 0x2590u) : (a == 1 ? 0x2594u : 0x2580u);
-  setcell(ct, x, y, glyph, fg, swap ? paper : fill, 0);
+/* Corners draw nothing, but text on a covered one takes the fill. */
+static void corner_cell(struct Clayterm *ct, int x, int y, uint32_t fill) {
+  Cell *cell = visible_cell(ct, x, y);
+  if (cell != NULL)
+    cell->kept_bg = fill;
 }
 
 /* Whether the box fully covers at least one cell. Edge cells only express
@@ -927,6 +957,21 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
       edge_cell(ct, xi0 - 1, y, EDGE_LEFT, lf, fill);
     if (rf > 0.0f)
       edge_cell(ct, xi1, y, EDGE_RIGHT, rf, fill);
+  }
+
+  bool left = covers_center(EDGE_LEFT, lf);
+  bool right = covers_center(EDGE_RIGHT, rf);
+  if (covers_center(EDGE_TOP, tf)) {
+    if (left)
+      corner_cell(ct, xi0 - 1, yi0 - 1, fill);
+    if (right)
+      corner_cell(ct, xi1, yi0 - 1, fill);
+  }
+  if (covers_center(EDGE_BOTTOM, bf)) {
+    if (left)
+      corner_cell(ct, xi0 - 1, yi1, fill);
+    if (right)
+      corner_cell(ct, xi1, yi1, fill);
   }
 }
 
@@ -1858,6 +1903,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
             paint->border[k] = resolve_attr(ct, rd(buf, len, &i), k & 1, own);
           paint->ul = 0;
           paint->overline = 0;
+          paint->bordered = bw != 0;
           decl.userData = paint;
         } else {
           i += 8;
@@ -1940,6 +1986,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
           paint->ul = thin_ul;
           paint->overline = thin_top;
           paint->overline_fg = thin_top_fg;
+          paint->bordered = true;
           decl.custom.customData = paint;
         } else {
           report_element_capacity_exceeded(ct);
@@ -2189,14 +2236,15 @@ static void draw_current_frame(struct Clayterm *ct,
     int y1 = cell_edge(box.y + box.height);
 
     switch (cmd->commandType) {
-    case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
-      if (covers_whole_cell(box)) {
+    case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
+      const ElementPaint *paint = cmd->userData;
+      if (covers_whole_cell(box) && !(paint && paint->bordered))
         render_rect_cov(ct, box,
                         color(cmd->renderData.rectangle.backgroundColor));
-        render_thin_lines(ct, x0, x1, y0, y1, cmd->userData);
-      } else
+      else
         render_rect(ct, x0, y0, x1, y1, cmd);
       break;
+    }
     case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
       if (cmd->renderData.custom.customData == NULL) {
         render_graphics(ct, (uint32_t)(uintptr_t)cmd->userData);

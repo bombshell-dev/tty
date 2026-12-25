@@ -41,6 +41,8 @@ typedef struct {
    * gives that row's blank cells. */
   uint32_t overline;
   uint32_t overline_fg;
+  /* Whether the element has a border side, thin ones included. */
+  bool bordered;
 } ElementPaint;
 
 /* Per-text values resolved by the runlist walk and read back by the text

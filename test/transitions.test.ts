@@ -309,6 +309,214 @@ describe("transitions", () => {
     });
   });
 
+  describe("sub-cell edges shared with other content", () => {
+    let red = rgba(255, 0, 0);
+    let green = rgba(0, 255, 0);
+    let blue = rgba(0, 0, 255);
+    let gray = rgba(40, 40, 40);
+
+    /* print() drops colors, so also repaint the grid from `rows` of one-cell
+     * texts. A cell of any other color would produce output. */
+    async function expectCells(
+      ops: Op[],
+      bg: number | undefined,
+      rows: Op[][],
+    ) {
+      let W = rows[0].length, H = rows.length;
+      let term = await createTerm({
+        width: W,
+        height: H,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let root = (id: string, children: Op[]) => [
+        open(id, {
+          layout: { width: grow(), height: grow(), direction: "ttb" },
+          bg,
+        }),
+        ...children,
+        close(),
+      ];
+      let out = decode(term.render(root("root", ops)).output);
+      let cells = rows.flatMap((row, y) => [
+        open(`row${y}`, { layout: { width: grow(), height: fixed(1) } }),
+        ...row.flatMap((cell, x) => [
+          open(`${x},${y}`, { layout: { width: fixed(1), height: fixed(1) } }),
+          cell,
+          close(),
+        ]),
+        close(),
+      ]);
+      expect(decode(term.render(root("cells", cells)).output)).toBe("");
+      return trim(print(out, W, H));
+    }
+
+    let on = (bg: number, chars: string) =>
+      [...chars].map((char) => text(char, { bg }));
+    let blank = (count: number) =>
+      Array.from({ length: count }, () => text(" "));
+
+    for (let parent of [undefined, gray]) {
+      let over = parent === undefined ? "the default background" : "a parent";
+
+      it(`shows both colors where columns meet over ${over}`, async () => {
+        let columns = [red, green, blue].flatMap((bg, i) => [
+          open(`column${i}`, { layout: { width: grow(), height: grow() }, bg }),
+          close(),
+        ]);
+        let ops = [
+          open("columns", { layout: { width: grow(), height: grow() } }),
+          ...columns,
+          close(),
+        ];
+        expect(
+          await expectCells(ops, parent, [[
+            ...on(red, "   "),
+            text("▍", { color: red, bg: green }),
+            ...on(green, "  "),
+            text("▋", { color: green, bg: blue }),
+            ...on(blue, "   "),
+          ]]),
+        ).toEqual("   ▍  ▋");
+      });
+
+      it(`shows both colors where rows meet over ${over}`, async () => {
+        let ops = [red, green].flatMap((bg, i) => [
+          open(`half${i}`, { layout: { width: grow(), height: grow() }, bg }),
+          close(),
+        ]);
+        expect(
+          await expectCells(ops, parent, [
+            on(red, " "),
+            [text("▄", { color: green, bg: red })],
+            on(green, " "),
+          ]),
+        ).toEqual("\n▄\n");
+      });
+
+      it(`shows both colors in reverse paint order over ${over}`, async () => {
+        let box = (id: string, bg: number, x: number, width: number) => [
+          open(id, {
+            layout: { width: fixed(width), height: fixed(1) },
+            floating: { x, attachTo: "parent" },
+            bg,
+          }),
+          close(),
+        ];
+        expect(
+          await expectCells(
+            [...box("right", green, 1.25, 1.75), ...box("left", red, 0, 1.25)],
+            parent,
+            [[
+              ...on(red, " "),
+              text("▎", { color: red, bg: green }),
+              ...on(green, " "),
+            ]],
+          ),
+        ).toEqual(" ▎");
+      });
+    }
+
+    let label = (x: number, y = 0, height = 1): Op[] => [
+      open("box", {
+        layout: { width: fixed(6), height: fixed(height) },
+        floating: { x, y, attachTo: "parent" },
+        bg: red,
+      }),
+      text("abcdef"),
+      close(),
+    ];
+
+    it("keeps a label on its box's background at a left edge", async () => {
+      expect(
+        await expectCells(label(1.4), undefined, [[
+          ...blank(1),
+          ...on(red, "abcdef"),
+          text("▍", { color: red }),
+        ]]),
+      ).toEqual(" abcdef▍");
+    });
+
+    it("keeps a label on its box's background at a right edge", async () => {
+      expect(
+        await expectCells(label(1.6), undefined, [[
+          ...blank(1),
+          text("▐", { color: red }),
+          ...on(red, "abcdef"),
+        ]]),
+      ).toEqual(" ▐abcdef");
+    });
+
+    it("keeps a label on its box's background in a corner", async () => {
+      expect(
+        await expectCells(label(1.4, 0.4, 2), undefined, [
+          [...blank(1), ...on(red, "abcdef"), ...blank(1)],
+          [
+            ...blank(1),
+            text("▐", { color: red }),
+            ...on(red, "     "),
+            text("▍", { color: red }),
+          ],
+          [
+            ...blank(2),
+            ...Array.from({ length: 5 }, () => text("▀", { color: red })),
+            ...blank(1),
+          ],
+        ]),
+      ).toEqual([" abcdef", " ▐     ▍", "  ▀▀▀▀▀"].join("\n"));
+    });
+
+    it("keeps text beside a box off its background", async () => {
+      let ops = [
+        label(1.6)[0],
+        close(),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+        }),
+        text("xy"),
+        close(),
+      ];
+      expect(
+        await expectCells(ops, undefined, [[
+          text("x"),
+          text("y"),
+          ...on(red, "     "),
+          text("▋", { color: red }),
+        ]]),
+      ).toEqual("xy     ▋");
+    });
+
+    it("ends a bordered box's fill on its border", async () => {
+      let ops = [
+        open("box", {
+          layout: { width: fixed(6), height: fixed(3) },
+          floating: { x: 1.4, attachTo: "parent" },
+          border: { color: blue, left: 1, right: 1, top: 1, bottom: 1 },
+          bg: red,
+        }),
+        close(),
+      ];
+      let row = (chars: string) => [
+        ...blank(1),
+        ...[...chars].map((char) => text(char, { color: blue, bg: red })),
+        ...blank(1),
+      ];
+      expect(
+        await expectCells(ops, undefined, [
+          row("┌────┐"),
+          [
+            ...blank(1),
+            text("│", { color: blue, bg: red }),
+            ...on(red, "    "),
+            text("│", { color: blue, bg: red }),
+            ...blank(1),
+          ],
+          row("└────┘"),
+        ]),
+      ).toEqual([" ┌────┐", " │    │", " └────┘"].join("\n"));
+    });
+  });
+
   describe("line mode", () => {
     it("runs color transitions in line mode", async () => {
       let term = await createTerm({ width: 20, height: 5 });

@@ -24,6 +24,14 @@ typedef struct {
    * for a thin top border line (renderer-spec 7.15). 0 when the cell has
    * neither. */
   uint32_t ul;
+  /* Background a later glyph without its own takes. It differs from bg only
+   * in cells on a rectangle's fractional edge (renderer-spec 7.11). */
+  uint32_t kept_bg;
+  /* The fractional edge this cell shows, for the next edge drawn in it. Not
+   * part of the frame diff. */
+  int8_t edge_side; /* 0 after any other cell write */
+  uint8_t eighths;
+  uint8_t paper_fg; /* the glyph foreground holds the paper */
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */
