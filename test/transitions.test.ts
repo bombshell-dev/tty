@@ -517,6 +517,49 @@ describe("transitions", () => {
     });
   });
 
+  describe("position", () => {
+    it("slides an element that changes parents at the same relative position", async () => {
+      let W = 3, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame = (row: number, deltaTime: number) => {
+        let box = [
+          open("box", {
+            layout: { width: fixed(3), height: fixed(1) },
+            transition: {
+              duration: 1,
+              easing: "linear",
+              properties: ["position"],
+            },
+          }),
+          text("box"),
+          close(),
+        ];
+        return term.render([
+          open("root", {
+            layout: { width: grow(), height: grow(), direction: "ttb" },
+          }),
+          ...[0, 1].flatMap((i) => [
+            open(`row${i}`, { layout: { width: grow(), height: fixed(3) } }),
+            ...(i === row ? box : []),
+            close(),
+          ]),
+          close(),
+        ], { deltaTime, mode: "line" });
+      };
+      let picture = (row: number, deltaTime: number) =>
+        trim(print(decode(frame(row, deltaTime).output), W, H));
+
+      expect(picture(0, 0)).toEqual("box\n\n\n");
+      // the frame that moves the box starts the transition, and the next one
+      // still draws its start
+      expect(picture(1, 0)).toEqual("box\n\n\n");
+      expect(picture(1, 1 / 3)).toEqual("box\n\n\n");
+      expect(picture(1, 1 / 3)).toEqual("\nbox\n\n");
+      expect(picture(1, 1 / 3)).toEqual("\n\nbox\n");
+      expect(picture(1, 1 / 3)).toEqual("\n\n\nbox");
+    });
+  });
+
   describe("line mode", () => {
     it("runs color transitions in line mode", async () => {
       let term = await createTerm({ width: 20, height: 5 });
