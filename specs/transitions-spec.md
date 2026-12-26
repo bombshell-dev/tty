@@ -327,7 +327,9 @@ Group names expand as follows:
 own initial color to its own target color, and a thin side's line (renderer-spec
 §7.15) takes its side's color. An element without a border counts as having a
 `currentcolor` one, as in CSS, so a border that appears starts from that color.
-Border backgrounds have no property and do not interpolate.
+Border backgrounds have no property and do not interpolate. A thin side whose
+target color has alpha 0 is not drawn (renderer-spec §7.15), so it disappears at
+once.
 
 ### 7.4 Terminal-themed colors
 
