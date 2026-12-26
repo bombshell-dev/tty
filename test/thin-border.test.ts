@@ -201,27 +201,49 @@ describe("thin border sides", () => {
     expect(line).toBe("\x1b[0m\x1b[4m\x1b[53m  ");
   });
 
-  it("takes one cell for a thin left or right side", async () => {
-    expect(
-      await rows(
-        box({
-          layout: { width: fixed(3), height: fixed(1) },
-          border: { left: "thin", right: { width: "thin" } },
-        }),
-        3,
-        1,
-      ),
-    ).toEqual(
-      await rows(
-        box({
-          layout: { width: fixed(3), height: fixed(1) },
-          border: { left: 1, right: 1 },
-        }),
-        3,
-        1,
-      ),
-    );
+  it("draws a thin left or right side at the outer edge of one cell", async () => {
+    let lines = await rows([
+      open("box", { border: { left: "thin", right: { width: "thin" } } }),
+      text("ab"),
+      close(),
+    ]);
+    expect(lines).toEqual(["\x1b[0m▏ab▕  ", "      "]);
   });
+
+  it("draws thin and one-cell sides independently", async () => {
+    let [line] = await rows([
+      open("box", { border: { left: 1, right: "thin" } }),
+      text("ab"),
+      close(),
+    ]);
+    expect(line).toBe("\x1b[0m│ab▕  ");
+  });
+
+  it("draws a closed one-row box from four thin sides", async () => {
+    let [line] = await rows([
+      open("box", {
+        border: { left: "thin", right: "thin", top: "thin", bottom: "thin" },
+      }),
+      text("ab"),
+      close(),
+    ], 4);
+    expect(line).toBe("\x1b[0m\x1b[4m\x1b[53m▏ab▕");
+  });
+
+  it("keeps a thin side centered where corners join it", async () => {
+    let side = async (width: 1 | "thin") => {
+      let term = await createTerm({ width: 4, height: 3, terminfo: STYLED });
+      return decode(
+        term.render([
+          open("box", { border: { left: width, right: width, top: 1 } }),
+          text("ab"),
+          close(),
+        ], { mode: "line" }).output,
+      );
+    };
+    expect(await side("thin")).toBe(await side(1));
+  });
+
   it("keeps only a thin border's underline under text, not another text's", async () => {
     let term = await createTerm({ width: 6, height: 1, terminfo: STYLED });
     let ansi = decode(

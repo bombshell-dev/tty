@@ -1192,13 +1192,19 @@ static void render_border(struct Clayterm *ct, int x0, int y0, int x1, int y1,
     for (int x = x0 + left; x < x1 - right; x++)
       setcell(ct, x, y1 - 1, 0x2500, bot_fg, bot_bg, 0);
 
+  /* A thin side draws at the outer edge of its cell, unless a top or bottom
+   * side's corner glyph has to meet it at the center (renderer-spec 7.15). */
+  bool joined = top || bot;
+  uint32_t left_ch = paint->thin_left && !joined ? 0x258f : 0x2502;
+  uint32_t right_ch = paint->thin_right && !joined ? 0x2595 : 0x2502;
+
   /* vertical edges — excluding joined corner cells owned by top/bottom */
   if (left)
     for (int y = y0 + top; y < y1 - bot; y++)
-      setcell(ct, x0, y, 0x2502, left_fg, left_bg, 0);
+      setcell(ct, x0, y, left_ch, left_fg, left_bg, 0);
   if (right)
     for (int y = y0 + top; y < y1 - bot; y++)
-      setcell(ct, x1 - 1, y, 0x2502, right_fg, right_bg, 0);
+      setcell(ct, x1 - 1, y, right_ch, right_fg, right_bg, 0);
 
   /* Thin border lines (renderer-spec 7.15) cover the border cells of their
    * rows too. Clay draws borders after children, so put them back in just the
@@ -1901,6 +1907,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
           ElementPaint *paint = &context->element_paints[paint_count++];
           for (int k = 0; k < 8; k++)
             paint->border[k] = resolve_attr(ct, rd(buf, len, &i), k & 1, own);
+          paint->thin_left = (mask & CLAYTERM_PROP_THIN_LEFT) != 0;
+          paint->thin_right = (mask & CLAYTERM_PROP_THIN_RIGHT) != 0;
           paint->ul = 0;
           paint->overline = 0;
           paint->bordered = bw != 0;
