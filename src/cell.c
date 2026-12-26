@@ -5,7 +5,7 @@
 void cells_fill(Cell *buf, int w, int h, uint32_t ch, uint32_t fg,
                 uint32_t bg) {
   /* Designated init zeros unspecified fields (combining[] and link). */
-  Cell tmpl = {.ch = ch, .fg = fg, .bg = bg};
+  Cell tmpl = {.ch = ch, .fg = fg, .bg = bg, .kept_bg = bg};
   for (int i = 0; i < w * h; i++)
     buf[i] = tmpl;
 }

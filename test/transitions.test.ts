@@ -6,6 +6,7 @@ import {
   grow,
   type Op,
   open,
+  percent,
   rgba,
   text,
 } from "../mod.ts";
@@ -15,6 +16,9 @@ import { print } from "./print.ts";
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const trim = (value: string) =>
   value.split("\n").map((line) => line.trimEnd()).join("\n");
+
+/* eighth-block ramps used for sub-cell rect edges: ▏▎▍▌▋▊▉ and ▁▂▃▄▅▆▇ */
+const EIGHTH_BLOCKS = /[▁-▇▉-▏]/;
 
 describe("transitions", () => {
   describe("deltaTime", () => {
@@ -254,6 +258,465 @@ describe("transitions", () => {
       expect(await fade("transparent", red)).toEqual(steps);
       expect(await fade("#00ff0000", red)).toEqual(steps);
       expect(await fade(red, "transparent")).toEqual(steps.toReversed());
+    });
+  });
+
+  describe("sub-cell edges", () => {
+    it("renders a partial-block edge for a fractional rect width", async () => {
+      let W = 16, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame = (w: number): Op[] => [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(w), height: fixed(2) },
+          bg: rgba(255, 0, 0),
+          transition: {
+            duration: 0.3,
+            easing: "easeInOut",
+            properties: ["width"],
+          },
+        }),
+        close(),
+        close(),
+      ];
+
+      // establish start width, then retarget so the box is mid-transition
+      term.render(frame(4), { deltaTime: 0 });
+      term.render(frame(12), { deltaTime: 0 });
+
+      // step through the curve; the leading edge lands on fractional columns,
+      // which must render as eighth-block glyphs rather than snapping.
+      let sawPartial = false;
+      for (let dt of [0.05, 0.08, 0.1, 0.12, 0.15]) {
+        let r = term.render(frame(12), { deltaTime: dt });
+        if (EIGHTH_BLOCKS.test(print(decode(r.output), W, H))) {
+          sawPartial = true;
+          break;
+        }
+      }
+      expect(sawPartial).toBe(true);
+    });
+
+    it("clears combining marks when an edge repaints a marked cell", async () => {
+      // The overlay floats at x=12.5, so its left edge lands mid-cell over
+      // cell 12. Floating elements paint after earlier siblings, so in this
+      // single frame the text first writes "e" + U+0301 into cell 12 and the
+      // overlay's edge glyph then overwrites it — the edge path must clear
+      // the mark the way setcell does.
+      let W = 21, H = 3;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", { layout: { width: percent(1), height: fixed(1) } }),
+        text("abcdefghijkl" + "e\u0301"), // U+0301 lands in cell 12
+        close(),
+        open("overlay", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: rgba(0, 0, 255),
+          floating: { x: 12.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+
+      let out = decode(term.render(frame, { deltaTime: 0 }).output);
+      // The overlay's edge glyph must be painted over the marked cell…
+      expect(EIGHTH_BLOCKS.test(print(out, W, H))).toBe(true);
+      // …and must not inherit the stale combining mark.
+      expect(out).not.toContain("\u0301");
+    });
+
+    it("renders lower-block edges for a fractional rect height", async () => {
+      let W = 14, H = 6;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(6), height: fixed(3) },
+          bg: rgba(255, 0, 0),
+          floating: { x: 2, y: 1.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+
+      let grid = print(
+        decode(term.render(frame, { deltaTime: 0 }).output),
+        W,
+        H,
+      )
+        .split("\n");
+      // top edge covers the bottom half of row 1, bottom edge the top half of
+      // row 4; x is integer-aligned so there are no side ramps or corners.
+      // The paper is the terminal's default background, which has no fg
+      // form, so the bottom edge draws the fill as an upper half block.
+      expect(grid[1].slice(2, 8)).toBe("▄▄▄▄▄▄");
+      expect(grid[4].slice(2, 8)).toBe("▀▀▀▀▀▀");
+      expect(grid[2].slice(1, 9)).toBe("        ");
+    });
+
+    it("rounds edges over the default background to one-eighth or half blocks", async () => {
+      let W = 12, H = 3;
+      let term = await createTerm({ width: W, height: H });
+      let at = (x: number): Op[] => [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(4), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x, y: 1, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let row = (x: number) =>
+        print(decode(term.render(at(x), { deltaTime: 0 }).output), W, H)
+          .split("\n")[1];
+      // the right edges draw full left-eighth ramps; on the left edge the
+      // fill must be the fg, so 7/8 coverage rounds up to a full cell
+      expect(row(2.125).slice(2, 7)).toBe("    ▏");
+      // 5/8 coverage rounds to a right half block on the left edge
+      expect(row(2.375).slice(2, 7)).toBe("▐   ▍");
+      // 1/8 coverage draws a right one-eighth block
+      expect(row(2.875).slice(2, 7)).toBe("▕   ▉");
+    });
+
+    it("draws a rect that covers no whole cell by cell coverage", async () => {
+      let W = 8, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame: Op[] = [
+        open("root", { layout: { width: grow(), height: grow() } }),
+        open("box", {
+          layout: { width: fixed(1), height: fixed(1) },
+          bg: rgba(255, 0, 0),
+          floating: { x: 2.5, y: 1.5, attachTo: "parent" },
+        }),
+        close(),
+        close(),
+      ];
+      let out = decode(term.render(frame, { deltaTime: 0 }).output);
+      expect(out).not.toMatch(EIGHTH_BLOCKS);
+      expect(out).not.toMatch(/[▀▐▔▕]/);
+      expect(out).toContain("\x1b[48;5;196m \x1b[0m");
+    });
+  });
+
+  describe("sub-cell edges shared with other content", () => {
+    let red = rgba(255, 0, 0);
+    let green = rgba(0, 255, 0);
+    let blue = rgba(0, 0, 255);
+    let gray = rgba(40, 40, 40);
+
+    /* print() drops colors, so also repaint the grid from `rows` of one-cell
+     * texts. A cell of any other color would produce output. */
+    async function expectCells(
+      ops: Op[],
+      bg: number | undefined,
+      rows: Op[][],
+    ) {
+      let W = rows[0].length, H = rows.length;
+      let term = await createTerm({
+        width: W,
+        height: H,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let root = (id: string, children: Op[]) => [
+        open(id, {
+          layout: { width: grow(), height: grow(), direction: "ttb" },
+          bg,
+        }),
+        ...children,
+        close(),
+      ];
+      let out = decode(term.render(root("root", ops)).output);
+      let cells = rows.flatMap((row, y) => [
+        open(`row${y}`, { layout: { width: grow(), height: fixed(1) } }),
+        ...row.flatMap((cell, x) => [
+          open(`${x},${y}`, { layout: { width: fixed(1), height: fixed(1) } }),
+          cell,
+          close(),
+        ]),
+        close(),
+      ]);
+      expect(decode(term.render(root("cells", cells)).output)).toBe("");
+      return trim(print(out, W, H));
+    }
+
+    let on = (bg: number, chars: string) =>
+      [...chars].map((char) => text(char, { bg }));
+    let blank = (count: number) =>
+      Array.from({ length: count }, () => text(" "));
+
+    for (let parent of [undefined, gray]) {
+      let over = parent === undefined ? "the default background" : "a parent";
+
+      it(`shows both colors where columns meet over ${over}`, async () => {
+        let columns = [red, green, blue].flatMap((bg, i) => [
+          open(`column${i}`, { layout: { width: grow(), height: grow() }, bg }),
+          close(),
+        ]);
+        let ops = [
+          open("columns", { layout: { width: grow(), height: grow() } }),
+          ...columns,
+          close(),
+        ];
+        expect(
+          await expectCells(ops, parent, [[
+            ...on(red, "   "),
+            text("▍", { color: red, bg: green }),
+            ...on(green, "  "),
+            text("▋", { color: green, bg: blue }),
+            ...on(blue, "   "),
+          ]]),
+        ).toEqual("   ▍  ▋");
+      });
+
+      it(`shows both colors where rows meet over ${over}`, async () => {
+        let ops = [red, green].flatMap((bg, i) => [
+          open(`half${i}`, { layout: { width: grow(), height: grow() }, bg }),
+          close(),
+        ]);
+        expect(
+          await expectCells(ops, parent, [
+            on(red, " "),
+            [text("▄", { color: green, bg: red })],
+            on(green, " "),
+          ]),
+        ).toEqual("\n▄\n");
+      });
+
+      it(`shows both colors in reverse paint order over ${over}`, async () => {
+        let box = (id: string, bg: number, x: number, width: number) => [
+          open(id, {
+            layout: { width: fixed(width), height: fixed(1) },
+            floating: { x, attachTo: "parent" },
+            bg,
+          }),
+          close(),
+        ];
+        expect(
+          await expectCells(
+            [...box("right", green, 1.25, 1.75), ...box("left", red, 0, 1.25)],
+            parent,
+            [[
+              ...on(red, " "),
+              text("▎", { color: red, bg: green }),
+              ...on(green, " "),
+            ]],
+          ),
+        ).toEqual(" ▎");
+      });
+    }
+
+    let label = (x: number, y = 0, height = 1): Op[] => [
+      open("box", {
+        layout: { width: fixed(6), height: fixed(height) },
+        floating: { x, y, attachTo: "parent" },
+        bg: red,
+      }),
+      text("abcdef"),
+      close(),
+    ];
+
+    it("keeps a label on its box's background at a left edge", async () => {
+      expect(
+        await expectCells(label(1.4), undefined, [[
+          ...blank(1),
+          ...on(red, "abcdef"),
+          text("▍", { color: red }),
+        ]]),
+      ).toEqual(" abcdef▍");
+    });
+
+    it("keeps a label on its box's background at a right edge", async () => {
+      expect(
+        await expectCells(label(1.6), undefined, [[
+          ...blank(1),
+          text("▐", { color: red }),
+          ...on(red, "abcdef"),
+        ]]),
+      ).toEqual(" ▐abcdef");
+    });
+
+    it("keeps a label on its box's background in a corner", async () => {
+      expect(
+        await expectCells(label(1.4, 0.4, 2), undefined, [
+          [...blank(1), ...on(red, "abcdef"), ...blank(1)],
+          [
+            ...blank(1),
+            text("▐", { color: red }),
+            ...on(red, "     "),
+            text("▍", { color: red }),
+          ],
+          [
+            ...blank(2),
+            ...Array.from({ length: 5 }, () => text("▀", { color: red })),
+            ...blank(1),
+          ],
+        ]),
+      ).toEqual([" abcdef", " ▐     ▍", "  ▀▀▀▀▀"].join("\n"));
+    });
+
+    it("keeps text beside a box off its background", async () => {
+      let ops = [
+        label(1.6)[0],
+        close(),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+        }),
+        text("xy"),
+        close(),
+      ];
+      expect(
+        await expectCells(ops, undefined, [[
+          text("x"),
+          text("y"),
+          ...on(red, "     "),
+          text("▋", { color: red }),
+        ]]),
+      ).toEqual("xy     ▋");
+    });
+
+    it("draws a translucent box on covered cells, keeping the text beneath", async () => {
+      let ops = [
+        text("abcdef"),
+        open("over", {
+          layout: { width: fixed(3), height: fixed(1) },
+          floating: { x: 1.4, attachTo: "parent" },
+          bg: rgba(255, 0, 0, 128),
+        }),
+        close(),
+      ];
+      let plain = (chars: string) =>
+        [...chars].map((char) => text(char, { color: rgba(0, 0, 0) }));
+      let tinted = [..."bcd"].map((char) =>
+        text(char, { color: rgba(128, 0, 0), bg: rgba(148, 20, 20) })
+      );
+      ops[0] = text("abcdef", { color: rgba(0, 0, 0) });
+      expect(
+        await expectCells(ops, gray, [[
+          ...plain("a"),
+          ...tinted,
+          ...plain("ef"),
+        ]]),
+      ).toEqual("abcdef");
+    });
+
+    it("tints both colors of an edge beneath a translucent box", async () => {
+      let ops = [
+        open("box", {
+          layout: { width: fixed(2.5), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+          bg: red,
+        }),
+        close(),
+        open("over", {
+          layout: { width: fixed(4), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+          bg: rgba(0, 0, 0, 128),
+        }),
+        close(),
+      ];
+      let dark = rgba(127, 0, 0), paper = rgba(20, 20, 20);
+      expect(
+        await expectCells(ops, gray, [[
+          text(" ", { color: rgba(0, 0, 0), bg: dark }),
+          text(" ", { color: rgba(0, 0, 0), bg: dark }),
+          text("▌", { color: dark, bg: paper }),
+          text(" ", { color: rgba(0, 0, 0), bg: paper }),
+        ]]),
+      ).toEqual("  ▌");
+    });
+
+    it("composites a label over its box's background at an edge", async () => {
+      let ops = label(1.4);
+      ops[1] = text("abcdef", {
+        color: rgba(255, 255, 255, 128),
+        bg: rgba(0, 0, 0, 128),
+      });
+      let cells = [..."abcdef"].map((char) =>
+        text(char, { color: rgba(191, 128, 128), bg: rgba(127, 0, 0) })
+      );
+      expect(
+        await expectCells(ops, gray, [[
+          ...blank(1),
+          ...cells,
+          text("▍", { color: red }),
+        ]]),
+      ).toEqual(" abcdef▍");
+    });
+
+    it("ends a bordered box's fill on its border", async () => {
+      let ops = [
+        open("box", {
+          layout: { width: fixed(6), height: fixed(3) },
+          floating: { x: 1.4, attachTo: "parent" },
+          border: { color: blue, left: 1, right: 1, top: 1, bottom: 1 },
+          bg: red,
+        }),
+        close(),
+      ];
+      let row = (chars: string) => [
+        ...blank(1),
+        ...[...chars].map((char) => text(char, { color: blue, bg: red })),
+        ...blank(1),
+      ];
+      expect(
+        await expectCells(ops, undefined, [
+          row("┌────┐"),
+          [
+            ...blank(1),
+            text("│", { color: blue, bg: red }),
+            ...on(red, "    "),
+            text("│", { color: blue, bg: red }),
+            ...blank(1),
+          ],
+          row("└────┘"),
+        ]),
+      ).toEqual([" ┌────┐", " │    │", " └────┘"].join("\n"));
+    });
+  });
+
+  describe("position", () => {
+    it("slides an element that changes parents at the same relative position", async () => {
+      let W = 3, H = 4;
+      let term = await createTerm({ width: W, height: H });
+      let frame = (row: number, deltaTime: number) => {
+        let box = [
+          open("box", {
+            layout: { width: fixed(3), height: fixed(1) },
+            transition: {
+              duration: 1,
+              easing: "linear",
+              properties: ["position"],
+            },
+          }),
+          text("box"),
+          close(),
+        ];
+        return term.render([
+          open("root", {
+            layout: { width: grow(), height: grow(), direction: "ttb" },
+          }),
+          ...[0, 1].flatMap((i) => [
+            open(`row${i}`, { layout: { width: grow(), height: fixed(3) } }),
+            ...(i === row ? box : []),
+            close(),
+          ]),
+          close(),
+        ], { deltaTime, mode: "line" });
+      };
+      let picture = (row: number, deltaTime: number) =>
+        trim(print(decode(frame(row, deltaTime).output), W, H));
+
+      expect(picture(0, 0)).toEqual("box\n\n\n");
+      // the frame that moves the box starts the transition, and the next one
+      // still draws its start
+      expect(picture(1, 0)).toEqual("box\n\n\n");
+      expect(picture(1, 1 / 3)).toEqual("box\n\n\n");
+      expect(picture(1, 1 / 3)).toEqual("\nbox\n\n");
+      expect(picture(1, 1 / 3)).toEqual("\n\nbox\n");
+      expect(picture(1, 1 / 3)).toEqual("\n\n\nbox");
     });
   });
 

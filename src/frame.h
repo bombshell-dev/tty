@@ -47,6 +47,8 @@ typedef struct {
   /* Paint of a thin top side's overline, which its row's blank cells take as
    * their foreground; 0 for no overline. */
   uint32_t overline_fg;
+  /* Whether the element has a border side, thin ones included. */
+  bool bordered;
 } ElementPaint;
 
 /* Per-text values resolved by the runlist walk and read back by the text
