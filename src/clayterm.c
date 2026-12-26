@@ -296,6 +296,42 @@ static void fill_cells(struct Clayterm *ct, int x0, int y0, int x1, int y1,
   }
 }
 
+static bool paint_opaque(uint32_t paint) {
+  return paint_symbolic(paint) || paint >> 24 == 255;
+}
+
+/* Composite a translucent element background over the glyph and underline it
+ * covers. An underline in the default color follows the glyph's. */
+static void tint(struct Clayterm *ct, Cell *c, uint32_t paint) {
+  uint32_t style = c->fg & ATTR_STYLE;
+  c->fg = composite(ct, paint, c->fg & ~ATTR_STYLE, 1, 0) | style;
+  uint32_t flags = c->ul & UL_FLAGS;
+  uint32_t color = c->ul & ~UL_FLAGS;
+  if ((flags & UL_STYLE_MASK) && color != ATTR_DEFAULT)
+    c->ul = composite(ct, paint, color, 1, 0) | flags;
+}
+
+static void tint_cells(struct Clayterm *ct, int x0, int y0, int x1, int y1,
+                       uint32_t paint) {
+  CellRange range = writable_range(ct, x0, y0, x1, y1);
+  for (int y = range.y0; y < range.y1; y++) {
+    Cell *c = cell_at(ct, ct->frames.current->cells, range.x0, y);
+    for (int x = range.x0; x < range.x1; x++, c++) {
+      paint_bg(ct, c, x, y, paint);
+      tint(ct, c, paint);
+    }
+  }
+}
+
+/* Draw an element background on whole cells. */
+static void paint_cells(struct Clayterm *ct, int x0, int y0, int x1, int y1,
+                        uint32_t paint) {
+  if (paint_opaque(paint))
+    fill_cells(ct, x0, y0, x1, y1, composite(ct, paint, 0, 0, 0));
+  else if (paint != 0)
+    tint_cells(ct, x0, y0, x1, y1, paint);
+}
+
 /* The Cell.ul word for an underline drawn over the background `bg`. */
 static uint32_t underline_cell(const struct Clayterm *ct, Underline ul,
                                uint32_t bg) {
@@ -966,17 +1002,6 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
   }
 }
 
-/* Composite a translucent element background over the glyph and underline it
- * covers. An underline in the default color follows the glyph's. */
-static void tint(struct Clayterm *ct, Cell *c, uint32_t paint) {
-  uint32_t style = c->fg & ATTR_STYLE;
-  c->fg = composite(ct, paint, c->fg & ~ATTR_STYLE, 1, 0) | style;
-  uint32_t flags = c->ul & UL_FLAGS;
-  uint32_t color = c->ul & ~UL_FLAGS;
-  if ((flags & UL_STYLE_MASK) && color != ATTR_DEFAULT)
-    c->ul = composite(ct, paint, color, 1, 0) | flags;
-}
-
 /* ── Sub-cell rect edges (renderer-spec 7.11) ────────────────────── */
 
 /* Eighth-block ramps. Only the LEFT (U+2589..U+258F) and LOWER (U+2581..U+2587)
@@ -1016,6 +1041,14 @@ static bool covers_center(EdgeSide side, float cov) {
   return side < 0 ? cov >= 0.5f : cov > 0.5f;
 }
 
+/* Whether the cell in column x shows only its background, so that a
+ * translucent edge glyph would replace nothing. The second half of a wide
+ * glyph is stored as a blank. */
+static bool cell_empty(const Cell *c, int x) {
+  return c->ch == ' ' && c->combining[0] == 0 && c->ul == 0 && c->link == 0 &&
+         !(c->fg & ATTR_STYLE) && !(x > 0 && wcwidth(c[-1].ch) > 1);
+}
+
 /* cov in (0,1): the fraction of this cell the fill covers, measured inward
  * from the box edge. The cell's current bg is the paper, so the edge
  * composites over whatever it slides across, except where it meets another
@@ -1029,20 +1062,39 @@ static bool covers_center(EdgeSide side, float cov) {
  * form, both are the default background and the cell snaps the way cell
  * coverage would (renderer-spec 7.11). */
 static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
-                      float cov, uint32_t fill) {
+                      float cov, uint32_t src) {
   Cell *cell = writable_cell(ct, x, y);
   int n = (int)(cov * 8.0f + 0.5f); /* 8 hard sub-positions per axis */
   if (cell == NULL || n <= 0)
     return;
   if (n >= 8) {
-    fill_cell(ct, cell, x, y, ' ', ATTR_DEFAULT, fill);
+    paint_cells(ct, x, y, x + 1, y + 1, src);
     return;
   }
 
+  int shared = cell->edge_side == -side ? cell->eighths + n : 0;
   uint32_t paper = cell->bg;
-  if (cell->edge_side == -side && cell->eighths + n >= 8)
+  uint32_t under = cell->bg;
+  if (shared >= 8) {
     paper = cell->paper_fg ? cell->bg : cell->fg;
-  uint32_t kept_bg = covers_center(side, cov) ? fill : cell->kept_bg;
+    under = cell->paper_fg ? cell->fg : cell->bg;
+  }
+  if (!paint_opaque(src)) {
+    /* Two halves of an odd eighth both round up, so boxes that meet can add
+     * up to nine. Past that they overlap. */
+    if (!cell_empty(cell, x) && shared != 8 && shared != 9) {
+      if (covers_center(side, cov))
+        paint_cells(ct, x, y, x + 1, y + 1, src);
+      return;
+    }
+    uint32_t rgb;
+    if (src >> 24 < 128 && !known_rgb(ct, under, 0, &rgb))
+      return;
+  }
+  uint32_t fill = composite(ct, src, under, 0, 0);
+  uint32_t kept_bg = covers_center(side, cov)
+                         ? composite(ct, src, cell->kept_bg, 0, 0)
+                         : cell->kept_bg;
 
   int horizontal = side == EDGE_LEFT || side == EDGE_RIGHT;
   int swap = side == EDGE_LEFT || side == EDGE_BOTTOM;
@@ -1074,11 +1126,16 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
   cell->paper_fg = swap;
 }
 
-/* Corners draw nothing, but text on a covered one takes the fill. */
-static void corner_cell(struct Clayterm *ct, int x, int y, uint32_t fill) {
+/* A covered corner draws nothing, but text on it takes the fill. Under a
+ * translucent fill, one that holds content is tinted like any covered cell. */
+static void corner_cell(struct Clayterm *ct, int x, int y, uint32_t src) {
   Cell *cell = writable_cell(ct, x, y);
-  if (cell != NULL)
-    cell->kept_bg = fill;
+  if (cell == NULL)
+    return;
+  if (paint_opaque(src) || cell_empty(cell, x))
+    cell->kept_bg = composite(ct, src, cell->kept_bg, 0, 0);
+  else
+    paint_cells(ct, x, y, x + 1, y + 1, src);
 }
 
 /* Whether the box fully covers at least one cell. Edge cells only express
@@ -1100,7 +1157,7 @@ static int covers_whole_cell(Clay_BoundingBox b) {
  * far less distracting than the over-ink one axis claiming the cell would
  * produce. */
 static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
-                            uint32_t fill) {
+                            uint32_t src) {
   float l = b.x, r = b.x + b.width;
   float t = b.y, btm = b.y + b.height;
 
@@ -1111,7 +1168,7 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
   int xi1 = (int)r;
   int yi1 = (int)btm;
 
-  fill_cells(ct, xi0, yi0, xi1, yi1, fill); /* interior */
+  paint_cells(ct, xi0, yi0, xi1, yi1, src); /* interior */
 
   float lf = (float)xi0 - l; /* edge slivers */
   float rf = r - (float)xi1;
@@ -1121,30 +1178,30 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
   /* edges span the interior extent only; corner cells stay blank (see above) */
   for (int x = xi0; x < xi1; x++) {
     if (tf > 0.0f)
-      edge_cell(ct, x, yi0 - 1, EDGE_TOP, tf, fill);
+      edge_cell(ct, x, yi0 - 1, EDGE_TOP, tf, src);
     if (bf > 0.0f)
-      edge_cell(ct, x, yi1, EDGE_BOTTOM, bf, fill);
+      edge_cell(ct, x, yi1, EDGE_BOTTOM, bf, src);
   }
   for (int y = yi0; y < yi1; y++) {
     if (lf > 0.0f)
-      edge_cell(ct, xi0 - 1, y, EDGE_LEFT, lf, fill);
+      edge_cell(ct, xi0 - 1, y, EDGE_LEFT, lf, src);
     if (rf > 0.0f)
-      edge_cell(ct, xi1, y, EDGE_RIGHT, rf, fill);
+      edge_cell(ct, xi1, y, EDGE_RIGHT, rf, src);
   }
 
   bool left = covers_center(EDGE_LEFT, lf);
   bool right = covers_center(EDGE_RIGHT, rf);
   if (covers_center(EDGE_TOP, tf)) {
     if (left)
-      corner_cell(ct, xi0 - 1, yi0 - 1, fill);
+      corner_cell(ct, xi0 - 1, yi0 - 1, src);
     if (right)
-      corner_cell(ct, xi1, yi0 - 1, fill);
+      corner_cell(ct, xi1, yi0 - 1, src);
   }
   if (covers_center(EDGE_BOTTOM, bf)) {
     if (left)
-      corner_cell(ct, xi0 - 1, yi1, fill);
+      corner_cell(ct, xi0 - 1, yi1, src);
     if (right)
-      corner_cell(ct, xi1, yi1, fill);
+      corner_cell(ct, xi1, yi1, src);
   }
 }
 
@@ -1157,23 +1214,11 @@ static void render_rect(struct Clayterm *ct, Clay_BoundingBox box, int x0,
   float a = r->backgroundColor.a;
   uint32_t alpha = a >= 255.0f ? 255 : (uint32_t)(a + 0.5f);
   uint32_t src = clay_paint(r->backgroundColor, alpha, 1);
-  if (paint_symbolic(src) || alpha == 255) {
-    /* An opaque fill leaves the same cell everywhere, whatever was there. */
-    uint32_t fill = composite(ct, src, 0, 0, 0);
-    if (covers_whole_cell(box) && !(paint && paint->bordered))
-      render_rect_cov(ct, box, fill);
-    else
-      fill_cells(ct, x0, y0, x1, y1, fill);
-  } else if (src != 0) {
-    CellRange range = writable_range(ct, x0, y0, x1, y1);
-    for (int y = range.y0; y < range.y1; y++) {
-      Cell *c = cell_at(ct, ct->frames.current->cells, range.x0, y);
-      for (int x = range.x0; x < range.x1; x++, c++) {
-        paint_bg(ct, c, x, y, src);
-        tint(ct, c, src);
-      }
-    }
-  }
+  bool smooth = covers_whole_cell(box) && !(paint && paint->bordered);
+  if (src != 0 && smooth)
+    render_rect_cov(ct, box, src);
+  else
+    paint_cells(ct, x0, y0, x1, y1, src);
   render_thin_lines(ct, x0, x1, y0, y1, paint);
 }
 

@@ -646,6 +646,112 @@ describe("transitions", () => {
       ).toEqual("abcdef");
     });
 
+    let half = rgba(255, 0, 0, 128);
+    /* `half` over gray */
+    let pink = rgba(148, 20, 20);
+    let over = (id: string, x: number, width: number, bg: number, y = 0) => [
+      open(id, {
+        layout: { width: fixed(width), height: fixed(1) },
+        floating: { x, y, attachTo: "parent" },
+        bg,
+      }),
+      close(),
+    ];
+    let tint = (bg: number) => text(" ", { color: red, bg });
+
+    it("shows a translucent box's fraction over empty cells", async () => {
+      expect(
+        await expectCells(over("box", 0.75, 2.5, half), gray, [[
+          text("▊", { color: gray, bg: pink }),
+          tint(pink),
+          tint(pink),
+          text("▎", { color: pink, bg: gray }),
+        ]]),
+      ).toEqual("▊  ▎");
+    });
+
+    it("rounds a translucent edge over the default background", async () => {
+      expect(
+        await expectCells(over("box", 0.5, 2, half), undefined, [[
+          text("▐", { color: red }),
+          tint(red),
+          text("▌", { color: red }),
+        ]]),
+      ).toEqual("▐ ▌");
+    });
+
+    it("leaves unknown paper alone under a faint translucent edge", async () => {
+      let faint = rgba(255, 0, 0, 100);
+      expect(
+        await expectCells(over("box", 0.5, 2, faint), undefined, [[
+          text(" "),
+          text(" "),
+          text(" "),
+        ]]),
+      ).toEqual("");
+    });
+
+    it("keeps both colors where translucent boxes meet", async () => {
+      let green50 = rgba(0, 255, 0, 128), lime = rgba(20, 148, 20);
+      let blankGreen = text(" ", { color: green, bg: lime });
+      let cells = [[
+        tint(pink),
+        text("▍", { color: pink, bg: lime }),
+        blankGreen,
+      ]];
+      let left = over("left", 0, 1.375, half);
+      let right = over("right", 1.375, 1.625, green50);
+      expect(await expectCells([...left, ...right], gray, cells))
+        .toEqual(" ▍");
+      expect(await expectCells([...right, ...left], gray, cells))
+        .toEqual(" ▍");
+    });
+
+    it("keeps the text beneath a translucent corner", async () => {
+      let ops = [
+        text("ab", { color: rgba(0, 0, 0) }),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(2) },
+          floating: { x: 0.25, y: 0.25, attachTo: "parent" },
+          bg: half,
+        }),
+        close(),
+      ];
+      let term = await createTerm({
+        width: 3,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let out = decode(
+        term.render([
+          open("root", {
+            layout: { width: grow(), height: grow() },
+            bg: gray,
+          }),
+          ...ops,
+          close(),
+        ]).output,
+      );
+      expect(trim(print(out, 3, 3))).toEqual("ab\n▎ ▎\n ▆");
+    });
+
+    it("keeps a wide glyph under a translucent edge", async () => {
+      let term = await createTerm({
+        width: 6,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+        text("世", { color: rgba(0, 0, 0) }),
+        ...over("over", 1.25, 2.25, half),
+        close(),
+      ], { mode: "line" });
+      let row = decode(output);
+      expect(row).toContain("世");
+      expect(row).toContain("▌");
+    });
+
     it("tints both colors of an edge beneath a translucent box", async () => {
       let ops = [
         open("box", {
