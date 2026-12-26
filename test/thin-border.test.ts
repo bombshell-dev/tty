@@ -230,6 +230,20 @@ describe("thin border sides", () => {
     expect(line).toBe("\x1b[0m\x1b[4m\x1b[53m▏ab▕");
   });
 
+  it("ignores the bg of a thin left or right side", async () => {
+    let sides = (border: Parameters<typeof open>[1]) =>
+      rows([open("box", { bg: "-ansi-blue", ...border }), text("ab"), close()]);
+    let plain = await sides({ border: { left: "thin", right: "thin" } });
+    let bg = "-ansi-red";
+    expect(
+      await sides({
+        border: { left: { width: "thin", bg }, right: { width: "thin", bg } },
+      }),
+    ).toEqual(plain);
+    expect(await sides({ border: { bg, left: "thin", right: "thin" } }))
+      .toEqual(plain);
+  });
+
   it("keeps a thin side centered where corners join it", async () => {
     let side = async (width: 1 | "thin") => {
       let term = await createTerm({ width: 4, height: 3, terminfo: STYLED });

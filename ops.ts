@@ -159,6 +159,8 @@ function sideBg(
   side: BorderSide | undefined,
   shared: Color | undefined,
 ): number {
+  // A thin side's bg has no effect (§7.15).
+  if (isThin(side)) return BG_KEEP;
   let bg = typeof side === "object" && side.bg !== undefined ? side.bg : shared;
   return bg === undefined ? BG_KEEP : attrWord(bg);
 }
