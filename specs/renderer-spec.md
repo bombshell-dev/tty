@@ -870,6 +870,12 @@ takes the source color, opaque, at any `α > 0`. Its nearer endpoint below
 `α = 128` would be the background's own color, which a terminal cannot show as a
 foreground without knowing its RGB value.
 
+The tint a translucent element applies to a glyph's foreground or underline
+color (see **Backgrounds**) leaves an unknown color unchanged at any `α`. Taking
+the source color would hide the glyph on a background that also takes it. The
+colors of a rectangle's edge cell (§7.11) are backgrounds and follow the rule
+above.
+
 **Backgrounds.** For each cell covered by a background (`open({ bg })`,
 `text({ bg })`, or a border side's `bg`):
 
