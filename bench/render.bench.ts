@@ -100,7 +100,53 @@ let uiOps: Op[] = [
   close(),
 ];
 
+let translucentOps: Op[] = [
+  open("root", {
+    layout: { width: grow(), height: grow(), direction: "ttb" },
+    bg: rgba(20, 20, 30),
+  }),
+  ...Array.from({ length: 24 }, (_, i) => [
+    open(`row-${i}`, {
+      layout: { width: grow(), height: fixed(1) },
+      bg: i % 2 === 0 ? rgba(60, 60, 80, 128) : undefined,
+    }),
+    text(`Row ${i}: data value ${i * 42}`, {
+      color: rgba(230, 230, 240, 200),
+      underline: "solid",
+      underlineColor: rgba(90, 160, 255, 128),
+    }),
+    close(),
+  ]).flat(),
+  open("backdrop", {
+    layout: { width: fixed(80), height: fixed(24) },
+    floating: { x: 0, y: 0, attachTo: "root", zIndex: 1 },
+    bg: rgba(0, 0, 0, 128),
+  }),
+  close(),
+  open("dialog", {
+    layout: {
+      width: fixed(40),
+      height: fixed(10),
+      padding: { left: 2, top: 1 },
+    },
+    floating: { x: 20, y: 7, attachTo: "root", zIndex: 2 },
+    bg: rgba(50, 50, 70, 230),
+    border: {
+      color: rgba(120, 120, 255, 128),
+      bg: rgba(30, 30, 60, 128),
+      left: 1,
+      right: 1,
+      top: 1,
+      bottom: 1,
+    },
+  }),
+  text("Are you sure?", { color: rgba(255, 255, 255, 220) }),
+  close(),
+  close(),
+];
+
 let bench = withCodSpeed(new Bench({ name: "render" }));
+let translucentTerm = await createTerm({ width: 80, height: 24 });
 let replayTerm = await createTerm({ width: 80, height: 24 });
 let replayResult = replayTerm.render(dashboardOps);
 
@@ -128,6 +174,14 @@ bench
         replayResult = replayTerm.render([
           replayResult.info.get("root")!.replay,
         ]);
+      }
+    }),
+  )
+  .add(
+    "render translucent layers",
+    sync(() => {
+      for (let i = 0; i < 250; i++) {
+        translucentTerm.render(translucentOps);
       }
     }),
   );

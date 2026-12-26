@@ -357,6 +357,23 @@ A cross-field `Canvas` or `CanvasText` resolved to a probed theme color
 color, so it interpolates like any other color. Only same-field defaults,
 palette entries, and the unprobed cross-field fallback animate discretely.
 
+### 7.5 Alpha
+
+A color transition between two sRGB colors interpolates alpha linearly, and R,
+G, and B weighted by alpha, as CSS does
+([premultiplied interpolation](https://www.w3.org/TR/css-color-4/#interpolation-alpha)).
+With $p$ as eased progress, $\alpha$ as alpha and $C$ as any of R, G, and B:
+
+```math
+\alpha = (1 - p)\,\alpha_\text{start} + p\,\alpha_\text{end}
+\qquad
+C = \frac{(1 - p)\,\alpha_\text{start} C_\text{start} + p\,\alpha_\text{end} C_\text{end}}{\alpha}
+```
+
+A color with alpha 0 therefore contributes no hue: a fade between `transparent`
+and another color keeps that color's R, G, and B throughout. Each frame's
+intermediate color composites onto the cell buffer per renderer-spec §7.16.
+
 ---
 
 ## 8. Wire Encoding

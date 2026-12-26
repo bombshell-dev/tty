@@ -135,6 +135,52 @@ describe("thin border sides", () => {
     expect(line).toBe("\x1b[0m\x1b[41m \x1b[0m\x1b[4m  ");
   });
 
+  it("gives way to a child's border", async () => {
+    let parent = (border: { top?: "thin"; bottom?: "thin" }) =>
+      rows(
+        [
+          open("parent", {
+            layout: { width: fixed(4), height: fixed(2) },
+            border: { color: "#00ff00", ...border },
+          }),
+          open("child", {
+            layout: { width: fixed(3), height: fixed(2) },
+            border: { color: "#ff0000", top: 1, bottom: 1 },
+          }),
+          close(),
+          close(),
+        ],
+        4,
+      );
+    let [top] = await parent({ top: "thin" });
+    expect(top).toBe(
+      "\x1b[0m\x1b[38;2;255;0;0m───\x1b[0m\x1b[53m\x1b[38;2;0;255;0m ",
+    );
+    let [, bottom] = await parent({ bottom: "thin" });
+    expect(bottom).toBe(
+      "\x1b[0m\x1b[38;2;255;0;0m───\x1b[0m\x1b[4m\x1b[58:2::0:255:0m ",
+    );
+  });
+
+  it("stays in the terminal's own color once the theme is reported", async () => {
+    for (let terminfo of [STYLED, TRUECOLOR_INFO]) {
+      let term = await createTerm({ width: 2, height: 1, terminfo });
+      term.update([{
+        type: "capability",
+        key: "foreground-color",
+        value: { r: 10, g: 20, b: 30 },
+      }]);
+      let { output } = term.render([
+        open("x", {
+          layout: { width: fixed(2), height: fixed(1) },
+          border: { bottom: "thin" },
+        }),
+        close(),
+      ], { mode: "line" });
+      expect(decode(output)).toBe("\x1b[0m\x1b[4m  ");
+    }
+  });
+
   it("defaults to solid, and rejects a style outside the vocabulary", async () => {
     let [, bottom] = await rows(
       box({

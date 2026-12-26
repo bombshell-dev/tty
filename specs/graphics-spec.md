@@ -229,6 +229,12 @@ Two limits follow from how terminals combine images and cells:
   unless the graphic also covers an earlier glyph in its box. Then the later
   cell hides it completely.
 
+A translucent background painted after a graphic hides it like any other
+background. It composites over the cell colors beneath the graphic
+(renderer-spec §7.16), not over the graphic's pixels. A background that §7.16
+leaves out of the cell does not hide the graphic: one with alpha 0, or one with
+`α < 128` over a color the renderer does not know.
+
 ## 8. Output
 
 _This section is normative._

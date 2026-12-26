@@ -51,22 +51,20 @@ const PROP_CLIP = 0x10;
 const PROP_FLOATING = 0x20;
 const PROP_TRANSITION = 0x40;
 const PROP_CURSOR = 0x80;
-const PROP_BG_SYMBOLIC = 0x100;
 const PROP_COLOR = 0x200;
-const PROP_COLOR_SYMBOLIC = 0x400;
 const PROP_THIN_BOTTOM = 0x800;
 const PROP_THIN_TOP = 0x1000;
 const PROP_THIN_LEFT = 0x2000;
 const PROP_THIN_RIGHT = 0x4000;
 
-/* Color words (§12.1): bit 31 marks a symbolic color the renderer resolves
- * while rendering the frame, named by the low bits. */
-const SYMBOLIC = 0x80000000;
+/* Color words (§12.1) are read by their alpha byte: nonzero is packed ARGB,
+ * 0 is transparent, and zero alpha with low bits set names a symbolic color
+ * the renderer resolves while rendering the frame. */
+const TRANSPARENT = 0;
 const PALETTE = 0x100;
 const FG_DEFAULT = 0x200;
 const BG_DEFAULT = 0x400;
 const CURRENT = 0x800;
-const BG_KEEP = 0x40000000;
 
 const encoder = new TextEncoder();
 
@@ -133,7 +131,7 @@ function sideColor(side: BorderSide | undefined, shared: Color): Color {
     : shared;
 }
 
-/* The underline word of a thin bottom side (§7.15), or 0 for none. */
+/* The underline style code of a thin bottom side (§7.15), or 0 for none. */
 function thinBottomWord(border: OpenElement["border"]): number {
   if (!border || !isThin(border.bottom)) return 0;
   let color = sideColor(border.bottom, border.color ?? "currentcolor");
@@ -141,18 +139,18 @@ function thinBottomWord(border: OpenElement["border"]): number {
   let style = typeof border.bottom === "object"
     ? border.bottom.style
     : undefined;
-  return underlineWord(underlineStyleCode(style ?? "solid"), color);
+  return underlineStyleCode(style ?? "solid");
 }
 
 /* The overline color word of a thin top side (§7.15), or undefined. */
 function thinTopWord(border: OpenElement["border"]): number | undefined {
   if (!border || !isThin(border.top)) return undefined;
   let color = sideColor(border.top, border.color ?? "currentcolor");
-  return hidesUnderlineColor(color) ? undefined : attrWord(color);
+  return hidesUnderlineColor(color) ? undefined : colorWord(color);
 }
 
 function sideFg(side: BorderSide | undefined, shared: Color): number {
-  return attrWord(sideColor(side, shared));
+  return colorWord(sideColor(side, shared));
 }
 
 function sideBg(
@@ -160,9 +158,9 @@ function sideBg(
   shared: Color | undefined,
 ): number {
   // A thin side's bg has no effect (§7.15).
-  if (isThin(side)) return BG_KEEP;
+  if (isThin(side)) return TRANSPARENT;
   let bg = typeof side === "object" && side.bg !== undefined ? side.bg : shared;
-  return bg === undefined ? BG_KEEP : attrWord(bg);
+  return bg === undefined ? TRANSPARENT : colorWord(bg);
 }
 
 function packString(
@@ -245,16 +243,14 @@ export function pack(
         // §8.5: currentcolor as an element's own color inherits, exactly
         // like omitting it, so neither writes a color group.
         let color = op.color === undefined ? undefined : colorWord(op.color);
-        if (color !== undefined && color.word === (SYMBOLIC | CURRENT)) {
+        if (color === CURRENT) {
           color = undefined;
         }
         let bg = op.bg === undefined ? undefined : colorWord(op.bg);
         let mask = 0;
         if (color !== undefined) mask |= PROP_COLOR;
-        if (color?.symbolic) mask |= PROP_COLOR_SYMBOLIC;
         if (op.layout) mask |= PROP_LAYOUT;
         if (bg !== undefined) mask |= PROP_BG_COLOR;
-        if (bg?.symbolic) mask |= PROP_BG_SYMBOLIC;
         if (op.cornerRadius) mask |= PROP_CORNER_RADIUS;
         if (op.border) mask |= PROP_BORDER;
         if (op.clip) mask |= PROP_CLIP;
@@ -263,6 +259,9 @@ export function pack(
         let cursor = pointerShapeIndex(op.cursor);
         if (cursor !== undefined) mask |= PROP_CURSOR;
         let thinBottom = thinBottomWord(op.border);
+        let thinBottomColor = thinBottom === 0 || !op.border ? 0 : colorWord(
+          sideColor(op.border.bottom, op.border.color ?? "currentcolor"),
+        );
         if (thinBottom !== 0) mask |= PROP_THIN_BOTTOM;
         let thinTop = thinTopWord(op.border);
         if (thinTop !== undefined) mask |= PROP_THIN_TOP;
@@ -272,7 +271,7 @@ export function pack(
         o += 4;
 
         if (color !== undefined) {
-          view.setUint32(o, color.word, true);
+          view.setUint32(o, color, true);
           o += 4;
         }
 
@@ -310,7 +309,7 @@ export function pack(
         }
 
         if (bg !== undefined) {
-          view.setUint32(o, bg.word, true);
+          view.setUint32(o, bg, true);
           o += 4;
         }
 
@@ -410,10 +409,12 @@ export function pack(
           o += 4;
         }
 
-        // Thin border lines (§7.15): the bottom's underline word, shaped like
-        // a text's (§12.1), then the top's overline color word.
+        // Thin border lines (§7.15): the bottom's style and color words, as
+        // a text's underline (§12.1), then the top's overline color word.
         if (thinBottom !== 0) {
           view.setUint32(o, thinBottom, true);
+          o += 4;
+          view.setUint32(o, thinBottomColor, true);
           o += 4;
         }
         if (thinTop !== undefined) {
@@ -477,19 +478,18 @@ export function pack(
       case OP_TEXT: {
         view.setUint32(o, op.href ? PACKED_LINKED_TEXT : OP_TEXT, true);
         o += 4;
-        // The fg word's bit 31 travels in the attrs byte (0x80). An omitted
-        // color packs as currentcolor, which inherits (§8.5).
-        let color = op.color === undefined
-          ? { word: SYMBOLIC | CURRENT, symbolic: true }
-          : colorWord(op.color);
-        let symbolic = color.symbolic;
+        // An omitted color packs as currentcolor, which inherits (§8.5).
+        view.setUint32(
+          o,
+          op.color === undefined ? CURRENT : colorWord(op.color),
+          true,
+        );
         let hidesUnderline = hidesUnderlineColor(op.underlineColor);
-        view.setUint32(o, color.word & 0x00FFFFFF, true);
         o += 4;
 
         view.setUint32(
           o,
-          op.bg === undefined ? BG_KEEP : attrWord(op.bg),
+          op.bg === undefined ? TRANSPARENT : colorWord(op.bg),
           true,
         );
         o += 4;
@@ -499,8 +499,8 @@ export function pack(
           (op.fontSize ?? 1) |
             ((op.fontId ?? 0) << 8) |
             ((op.wrap ?? 0) << 16) |
-            ((((op.attrs ?? 0) & (hidesUnderline ? ~ATTR_UNDERLINE : 0xFF)) |
-              (symbolic ? 0x80 : 0)) << 24),
+            (((op.attrs ?? 0) & (hidesUnderline ? ~ATTR_UNDERLINE : 0xFF)) <<
+              24),
           true,
         );
         o += 4;
@@ -509,17 +509,16 @@ export function pack(
         view.setUint32(o, op.caret ?? 0xFFFFFFFF, true);
         o += 4;
 
-        // Underline word (§12.1): the style code in bits 24-26 over the
-        // underline color's attribute word. An omitted color packs as
-        // currentcolor, which resolves to the terminal's own underline color.
+        // Underline style code, 0 when absent, then the underline color word
+        // (§12.1). An omitted color packs as currentcolor, which resolves to
+        // the terminal's own underline color.
         view.setUint32(
           o,
-          underlineWord(
-            hidesUnderline ? 0 : underlineStyleCode(op.underline),
-            op.underlineColor,
-          ),
+          hidesUnderline ? 0 : underlineStyleCode(op.underline),
           true,
         );
+        o += 4;
+        view.setUint32(o, underlineColorWord(op.underlineColor), true);
         o += 4;
 
         o = packString(view, bytes, op.content, o, end, "text content");
@@ -556,39 +555,25 @@ export function rgba(r: number, g: number, b: number, a = 255): number {
  */
 export type Color = number | string;
 
-interface ColorWord {
-  word: number;
-  symbolic: boolean;
-}
-
 /**
  * Encodes a color value as its §12.1 color word, independent of where the
  * directive sits and of the terminal theme. Numbers pass through as packed
- * ARGB; strings resolve through the CSS color grammar, with system colors
- * and `currentcolor` packed symbolically. Invalid strings throw rather than
+ * ARGB, with every alpha-0 color folded to the transparent word; strings
+ * resolve through the CSS color grammar, with system colors and
+ * `currentcolor` packed symbolically. Invalid strings throw rather than
  * decoding to a garbage color.
  */
-function colorWord(color: Color): ColorWord {
-  if (typeof color === "number") return { word: color, symbolic: false };
-  let value = resolveColor(color);
+function colorWord(color: Color): number {
+  let value = typeof color === "number" ? color : resolveColor(color);
   if (value === undefined) throw new TypeError(`invalid color: "${color}"`);
-  if (typeof value === "number") return { word: value, symbolic: false };
-  if (isCurrentColor(value)) {
-    return { word: SYMBOLIC | CURRENT, symbolic: true };
-  }
+  if (typeof value === "number") return value >>> 24 ? value : TRANSPARENT;
+  if (isCurrentColor(value)) return CURRENT;
   let { ansi } = value;
-  let tag = typeof ansi === "number"
+  return typeof ansi === "number"
     ? PALETTE | ansi
     : ansi === "fg-default"
     ? FG_DEFAULT
     : BG_DEFAULT;
-  return { word: SYMBOLIC | tag, symbolic: true };
-}
-
-/* The color word text bg and border attributes carry; alpha is dropped. */
-function attrWord(color: Color): number {
-  let { word, symbolic } = colorWord(color);
-  return symbolic ? word : word & 0x00FFFFFF;
 }
 
 export type SizingAxis =
@@ -751,21 +736,20 @@ export interface Text {
   wrap?: number;
   attrs?: number;
   caret?: number;
+  underline?: UnderlineStyle;
+  underlineColor?: Color;
   /**
    * Link target for this text's glyph cells (renderer-spec §7.13). Printable
    * ASCII only; percent-encode anything else.
    */
   href?: string;
-  underline?: UnderlineStyle;
-  underlineColor?: Color;
 }
 
 /** The CSS `text-decoration-style` keywords (renderer-spec §7.14). */
 export type UnderlineStyle = "solid" | "double" | "dotted" | "dashed" | "wavy";
 
 /*
- * Underline style codes on the wire, in bits 24-26 of the underline word.
- * 0 means absent. They are the kitty SGR 4:N subparameters, so the renderer
+ * Underline style codes on the wire. 0 means absent. They are the kitty SGR 4:N subparameters, so the renderer
  * emits them as is.
  */
 const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
@@ -776,17 +760,14 @@ const UNDERLINE_STYLES: Record<UnderlineStyle, number> = {
   dashed: 5,
 };
 
+function underlineColorWord(color: Color | undefined): number {
+  return color === undefined ? CURRENT : colorWord(color);
+}
+
 /* An underline color with alpha 0 draws no underline at all (§7.14, §7.15):
  * a terminal can't draw one transparent, so it would come out opaque. */
 function hidesUnderlineColor(color: Color | undefined): boolean {
-  if (color === undefined) return false;
-  let { word, symbolic } = colorWord(color);
-  return !symbolic && word >>> 24 === 0;
-}
-
-function underlineWord(code: number, color: Color | undefined): number {
-  let word = color === undefined ? SYMBOLIC | CURRENT : attrWord(color);
-  return ((code << 24) | word) >>> 0;
+  return color !== undefined && colorWord(color) === TRANSPARENT;
 }
 
 function underlineStyleCode(style: UnderlineStyle | undefined): number {
