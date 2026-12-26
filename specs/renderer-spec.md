@@ -622,10 +622,11 @@ the same cells.
 beneath it (§7.16), and an edge glyph would replace them. Its edge cells
 therefore depend on what the cell holds before the rectangle draws:
 
-- An empty cell, one that shows a blank with no text attributes, underline,
-  overline or link and is not the second half of a wide glyph, becomes an edge
-  cell. The glyph's two colors are the paper and the source composited over the
-  paper. Where the paper is unknown and `α < 128`, the cell is left as it was.
+- An empty cell, one that shows a blank no text drew, with no underline or
+  overline, becomes an edge cell. The spaces in a text are part of it, so a line
+  of text is never broken up by edge glyphs. The glyph's two colors are the
+  paper and the source composited over the paper. Where the paper is unknown and
+  `α < 128`, the cell is left as it was.
 - A cell that shows the opposite edge of another box that ends where this one
   begins shows both boxes' colors, as above. The source composites over that
   cell's paper, not over the other box's color.
