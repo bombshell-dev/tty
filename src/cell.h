@@ -3,6 +3,7 @@
 #ifndef CELL_H
 #define CELL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Maximum combining marks stored per cell. Marks beyond this limit are
@@ -32,6 +33,7 @@ typedef struct {
   int8_t edge_side; /* 0 after any other cell write */
   uint8_t eighths;
   uint8_t paper_fg; /* the glyph foreground holds the paper */
+  bool has_text;    /* text drew here, if only a space */
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */

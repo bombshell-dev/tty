@@ -385,6 +385,7 @@ draw_glyph(struct Clayterm *ct, Cell *c, int x, int y, uint32_t ch, int width,
     ul |= c->ul & UL_OVERLINE;
   }
   c->edge_side = 0;
+  c->has_text = text != NULL;
   c->ch = ch;
   c->fg = composite(ct, fg, c->bg, 0, 1) | style;
   c->ul = ul;
@@ -1045,8 +1046,8 @@ static bool covers_center(EdgeSide side, float cov) {
  * translucent edge glyph would replace nothing. The second half of a wide
  * glyph is stored as a blank. */
 static bool cell_empty(const Cell *c, int x) {
-  return c->ch == ' ' && c->combining[0] == 0 && c->ul == 0 && c->link == 0 &&
-         !(c->fg & ATTR_STYLE) && !(x > 0 && wcwidth(c[-1].ch) > 1);
+  return c->ch == ' ' && !c->has_text && c->ul == 0 &&
+         !(x > 0 && wcwidth(c[-1].ch) > 1);
 }
 
 /* cov in (0,1): the fraction of this cell the fill covers, measured inward

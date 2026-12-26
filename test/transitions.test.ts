@@ -735,6 +735,28 @@ describe("transitions", () => {
       expect(trim(print(out, 3, 3))).toEqual("ab\n▎ ▎\n ▆");
     });
 
+    it("treats the spaces in a text as part of it", async () => {
+      let term = await createTerm({
+        width: 8,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+        text("a b c", { color: rgba(0, 0, 0) }),
+        open("over", {
+          layout: { width: fixed(7), height: fixed(2) },
+          floating: { x: 0, y: 0.25, attachTo: "parent" },
+          bg: half,
+        }),
+        close(),
+        close(),
+      ]);
+      expect(trim(print(decode(output), 8, 3))).toEqual(
+        "a b c▆▆\n\n▆▆▆▆▆▆▆",
+      );
+    });
+
     it("keeps a wide glyph under a translucent edge", async () => {
       let term = await createTerm({
         width: 6,
