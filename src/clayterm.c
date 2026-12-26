@@ -301,13 +301,19 @@ static bool paint_opaque(uint32_t paint) {
 }
 
 /* Composite a translucent element background over the glyph and underline it
- * covers. An underline in the default color follows the glyph's. */
+ * covers. An unknown color stays, so that content never takes the background's
+ * color; an edge glyph's colors are backgrounds themselves. An underline in the
+ * default color follows the glyph's. */
 static void tint(struct Clayterm *ct, Cell *c, uint32_t paint) {
   uint32_t style = c->fg & ATTR_STYLE;
-  c->fg = composite(ct, paint, c->fg & ~ATTR_STYLE, 1, 0) | style;
+  uint32_t fg = c->fg & ~ATTR_STYLE;
+  uint32_t rgb;
+  if (c->edge_side != 0 || known_rgb(ct, fg, 1, &rgb))
+    c->fg = composite(ct, paint, fg, 1, 0) | style;
   uint32_t flags = c->ul & UL_FLAGS;
   uint32_t color = c->ul & ~UL_FLAGS;
-  if ((flags & UL_STYLE_MASK) && color != ATTR_DEFAULT)
+  if ((flags & UL_STYLE_MASK) && color != ATTR_DEFAULT &&
+      known_rgb(ct, color, 1, &rgb))
     c->ul = composite(ct, paint, color, 1, 0) | flags;
 }
 

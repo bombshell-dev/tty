@@ -657,7 +657,7 @@ describe("transitions", () => {
       }),
       close(),
     ];
-    let tint = (bg: number) => text(" ", { color: red, bg });
+    let tint = (bg: number) => text(" ", { bg });
 
     it("shows a translucent box's fraction over empty cells", async () => {
       expect(
@@ -674,7 +674,7 @@ describe("transitions", () => {
       expect(
         await expectCells(over("box", 0.5, 2, half), undefined, [[
           text("▐", { color: red }),
-          tint(red),
+          text(" ", { bg: red }),
           text("▌", { color: red }),
         ]]),
       ).toEqual("▐ ▌");
@@ -693,7 +693,7 @@ describe("transitions", () => {
 
     it("keeps both colors where translucent boxes meet", async () => {
       let green50 = rgba(0, 255, 0, 128), lime = rgba(20, 148, 20);
-      let blankGreen = text(" ", { color: green, bg: lime });
+      let blankGreen = text(" ", { bg: lime });
       let cells = [[
         tint(pink),
         text("▍", { color: pink, bg: lime }),
@@ -792,10 +792,10 @@ describe("transitions", () => {
       let dark = rgba(127, 0, 0), paper = rgba(20, 20, 20);
       expect(
         await expectCells(ops, gray, [[
-          text(" ", { color: rgba(0, 0, 0), bg: dark }),
-          text(" ", { color: rgba(0, 0, 0), bg: dark }),
+          text(" ", { bg: dark }),
+          text(" ", { bg: dark }),
           text("▌", { color: dark, bg: paper }),
-          text(" ", { color: rgba(0, 0, 0), bg: paper }),
+          text(" ", { bg: paper }),
         ]]),
       ).toEqual("  ▌");
     });

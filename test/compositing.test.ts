@@ -505,7 +505,7 @@ BBBB`.trim());
       let covered = (color: number | string, bg: number) =>
         lines(root({ bg: BLUE }, underlined(color), ...veil(bg)));
       expect(await covered(WHITE, RED_50)).toEqual(["255:127:127"]);
-      expect(await covered("-ansi-green", RED_50)).toEqual(["255:0:0"]);
+      expect(await covered("-ansi-green", RED_50)).toEqual(["5:2"]);
       expect(await covered("-ansi-green", RED_25)).toEqual(["5:2"]);
     });
 
@@ -576,9 +576,10 @@ RR..
       expect(ansi).toContain("\x1b[44m");
     });
 
-    it("tints an unreported default-foreground glyph only at α ≥ 128", async () => {
-      let over = await render(root({ bg: BLUE }, text("Hi"), ...veil(RED_50)));
-      expect(picture(over, "fg", { ".": undefined, R: [255, 0, 0] })).toEqual(
+    it("keeps an unreported default-foreground glyph visible at any α", async () => {
+      let over = await render(root({}, text("Hi"), ...veil(RED_50)));
+      expect(over).not.toContain("\x1b[38;");
+      expect(picture(over, "bg", { ".": undefined, R: [255, 0, 0] })).toEqual(
         `
 RR..
 ....`.trim(),
@@ -592,6 +593,15 @@ RR..
         .toEqual(`
 vvBB
 BBBB`.trim());
+    });
+
+    it("keeps a palette-colored glyph beneath a translucent element", async () => {
+      let ansi = await render(
+        root({}, text("Hi", { color: "-ansi-green" }), ...veil(RED_50)),
+      );
+      expect(ansi).toContain("\x1b[32m");
+      expect(ansi).toContain("\x1b[48;2;255;0;0m");
+      expect(ansi).not.toContain("\x1b[38;");
     });
 
     it("paints translucent text opaque over an unknown background at any α", async () => {
