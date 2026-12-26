@@ -211,16 +211,16 @@ static uint32_t symbolic_cell(uint32_t paint) {
 }
 
 /* The RGB a cell color shows, when the renderer knows it: sRGB, or a terminal
- * default the theme has reported. Palette entries are never known. */
+ * default or palette entry the theme has reported. */
 static bool known_rgb(const struct Clayterm *ct, uint32_t cell, int fg,
                       uint32_t *rgb) {
   if (!(cell & ATTR_DEFAULT)) {
     *rgb = cell & COLOR_MASK;
     return true;
   }
-  if (cell & ATTR_PALETTE)
-    return false;
-  uint32_t theme = fg ? ct->theme_fg : ct->theme_bg;
+  uint32_t theme = (cell & ATTR_PALETTE) ? ct->theme_palette[cell & 0xff]
+                   : fg                  ? ct->theme_fg
+                                         : ct->theme_bg;
   if (!(theme & CLAYTERM_THEME_KNOWN))
     return false;
   *rgb = theme & COLOR_MASK;

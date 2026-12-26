@@ -35,9 +35,11 @@ static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 static bool reported_color(struct Clayterm *ct, Clay_Color *c) {
   if (!ct_color_is_terminal(*c))
     return true;
-  uint32_t word = c->g < 0 ? ct->theme_bg : ct->theme_palette[(uint8_t)c->g];
-  *c = clay_color(0xff000000u | (word & COLOR_MASK));
-  return (word & CLAYTERM_THEME_KNOWN) != 0;
+  uint32_t rgb;
+  if (!known_rgb(ct, symbolic_cell(clay_paint(*c, 0, 1)), 0, &rgb))
+    return false;
+  *c = clay_color(0xff000000u | rgb);
+  return true;
 }
 
 /* The endpoints stay as declared, so a terminal-themed one is emitted as its

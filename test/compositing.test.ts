@@ -42,6 +42,16 @@ function reportTheme(
   return t.update([{ type: "capability", key, value }]);
 }
 
+function reportPalette(
+  t: Term,
+  index: number,
+  color: { r: number; g: number; b: number },
+) {
+  return t.update([
+    { type: "capability", key: "palette-color", value: { index, color } },
+  ]);
+}
+
 /** Render `ops` in line mode and return the raw ANSI. */
 async function render(ops: Op[], t?: Term) {
   t ??= await term();
@@ -549,6 +559,81 @@ pp..
     });
   });
 
+  describe("reported palette entries", () => {
+    // deliberately unlike the nominal blue and green
+    let blue = { r: 0, g: 0, b: 201 };
+    let green = { r: 1, g: 101, b: 1 };
+
+    it("blends a translucent background over a reported entry", async () => {
+      let t = await term();
+      reportPalette(t, 4, blue);
+      for (
+        let [bg, blended] of [
+          [RED_50, "128;0;100"],
+          [RED_25, "64;0;151"],
+        ] as const
+      ) {
+        let ansi = await render(root({ bg: "-ansi-blue" }, ...patch(bg)), t);
+        expect(ansi).toContain(`\x1b[48;2;${blended}m  `);
+        // cells nothing blended over keep the entry itself
+        expect(ansi).toContain("\x1b[44m  ");
+      }
+    });
+
+    it("blends over the high entries", async () => {
+      let t = await term();
+      reportPalette(t, 15, { r: 201, g: 201, b: 201 });
+      let ansi = await render(
+        root({ bg: "-ansi-bright-white" }, ...patch(rgba(0, 0, 0, 128))),
+        t,
+      );
+      expect(ansi).toContain("\x1b[48;2;100;100;100m  ");
+    });
+
+    it("composites translucent text over a reported entry", async () => {
+      let t = await term();
+      reportPalette(t, 4, blue);
+      let ansi = await render(
+        root({ bg: "-ansi-blue" }, text("Hi", { color: RED_50 })),
+        t,
+      );
+      expect(ansi).toContain("\x1b[38;2;128;0;100m\x1b[44mHi");
+    });
+
+    it("tints a glyph and an underline in a reported entry", async () => {
+      let t = await term(STYLED);
+      reportPalette(t, 2, green);
+      let ops = root(
+        { bg: BLUE },
+        text("Hi", {
+          color: "-ansi-green",
+          underline: "wavy",
+          underlineColor: "-ansi-green",
+        }),
+        ...veil(RED_50),
+      );
+      expect(await render(ops, t)).toContain("\x1b[38;2;128;50;0m");
+      expect(await lines(ops, t)).toEqual(["128:50:0"]);
+    });
+
+    it("does not blend with another entry's color", async () => {
+      let t = await term();
+      reportPalette(t, 2, green);
+      let ansi = await render(root({ bg: "-ansi-blue" }, ...patch(RED_25)), t);
+      expect(ansi).not.toContain("\x1b[48;");
+    });
+
+    it("re-emits only blended cells when an entry is reported", async () => {
+      let t = await term();
+      let frame = root({ bg: "-ansi-blue" }, ...patch(RED_25));
+      t.render(frame);
+      reportPalette(t, 4, blue);
+      expect(decode(t.render(frame).output)).toBe(
+        "\x1b[0m\x1b[48;2;64;0;151m\x1b[1;1H  ",
+      );
+    });
+  });
+
   describe("unknown destinations", () => {
     it("takes the source over an unreported default background at α ≥ 128", async () => {
       let ansi = await render(root({}, ...patch(RED_50)));
@@ -564,13 +649,13 @@ RR..
       expect(ansi).not.toContain("\x1b[48;");
     });
 
-    it("takes the source over a palette background at α ≥ 128", async () => {
+    it("takes the source over an unreported palette background at α ≥ 128", async () => {
       let ansi = await render(root({ bg: "-ansi-blue" }, ...patch(RED_50)));
       expect(ansi).toContain("\x1b[48;2;255;0;0m");
       expect(ansi).toContain("\x1b[44m");
     });
 
-    it("keeps a palette background at α < 128", async () => {
+    it("keeps an unreported palette background at α < 128", async () => {
       let ansi = await render(root({ bg: "-ansi-blue" }, ...patch(RED_25)));
       expect(ansi).not.toContain("\x1b[48;");
       expect(ansi).toContain("\x1b[44m");
@@ -595,7 +680,7 @@ vvBB
 BBBB`.trim());
     });
 
-    it("keeps a palette-colored glyph beneath a translucent element", async () => {
+    it("keeps an unreported palette-colored glyph beneath a translucent element", async () => {
       let ansi = await render(
         root({}, text("Hi", { color: "-ansi-green" }), ...veil(RED_50)),
       );
