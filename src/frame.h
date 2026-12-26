@@ -35,6 +35,9 @@ typedef struct FrameContext FrameContext;
 typedef struct {
   /* fg/bg pairs for the border sides, in top, right, bottom, left order. */
   uint32_t border[8];
+  /* Whether the left and right sides are thin (renderer-spec 7.15). */
+  bool thin_left;
+  bool thin_right;
   /* Underline word of a thin bottom side (renderer-spec 7.15), or 0. */
   uint32_t ul;
   /* Whether a thin top side overlines the top row, and the foreground it
