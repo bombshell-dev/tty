@@ -2,6 +2,7 @@ import {
   close,
   fixed,
   grow,
+  type Op,
   open,
   type OpenElement,
   rgba,
@@ -694,6 +695,83 @@ describe("box model", () => {
     expect(lines[0]).toBe("┌────────────┐");
     expect(lines[1]).toBe("│CASE A      │");
     expect(lines[2]).toBe("└────────────┘");
+  });
+
+  let sides = { color: WHITE, top: 1, right: 1, bottom: 1, left: 1 };
+
+  async function draw(ops: Op[]): Promise<string> {
+    let term = await createTerm({ width: 10, height: 4 });
+    let ansi = decode(term.render(ops).output);
+    return trim(print(ansi, 10, 4)).trimEnd();
+  }
+
+  describe("without children", () => {
+    for (let direction of ["ltr", "ttb"] as const) {
+      it(`reserves every side of an empty ${direction} box`, async () => {
+        let out = await draw([
+          open("box", { layout: { direction }, border: sides }),
+          close(),
+        ]);
+
+        expect(out).toEqual(`
+┌┐
+└┘`.trim());
+      });
+    }
+
+    it("reserves only the enabled sides", async () => {
+      let out = await draw([
+        open("root", { layout: { direction: "ltr" } }),
+        open("box", { border: { ...sides, top: 0 } }),
+        close(),
+        text("x"),
+        close(),
+      ]);
+
+      expect(out).toEqual("└┘x");
+    });
+
+    it("places the next sibling after the border", async () => {
+      let out = await draw([
+        open("root", { layout: { direction: "ttb" } }),
+        open("box", { border: sides }),
+        close(),
+        text("x"),
+        close(),
+      ]);
+
+      expect(out).toEqual(`
+┌┐
+└┘
+x`.trim());
+    });
+
+    it("keeps every side in a parent shorter than the border", async () => {
+      let out = await draw([
+        open("root", { layout: { direction: "ltr", height: fixed(1) } }),
+        open("box", { border: sides }),
+        close(),
+        close(),
+      ]);
+
+      expect(out).toEqual(`
+┌┐
+└┘`.trim());
+    });
+  });
+
+  it("keeps every side of a clip element in a parent shorter than the border", async () => {
+    let out = await draw([
+      open("root", { layout: { direction: "ltr", height: fixed(1) } }),
+      open("box", { border: sides, clip: { vertical: true } }),
+      text("abc"),
+      close(),
+      close(),
+    ]);
+
+    expect(out).toEqual(`
+┌───┐
+└───┘`.trim());
   });
 });
 

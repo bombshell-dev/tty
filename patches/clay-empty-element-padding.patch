@@ -1,0 +1,29 @@
+Start an element at the size of its padding on both axes, so one without
+children keeps the space its padding and borders reserve across its layout
+direction (renderer-spec 12.2).
+
+diff --git a/clay.h b/clay.h
+index 7c967bb..e4b200e 100644
+--- a/clay.h
++++ b/clay.h
+@@ -1866,9 +1866,9 @@ void Clay__CloseElement(void) {
+ 
+     // Attach children to the current open element
+     openLayoutElement->children.elements = &context->layoutElementChildren.internalArray[context->layoutElementChildren.length];
++    openLayoutElement->dimensions = CLAY__INIT(Clay_Dimensions) { leftRightPadding, topBottomPadding };
++    openLayoutElement->minDimensions = openLayoutElement->dimensions;
+     if (layoutConfig->layoutDirection == CLAY_LEFT_TO_RIGHT) {
+-        openLayoutElement->dimensions.width = leftRightPadding;
+-        openLayoutElement->minDimensions.width = leftRightPadding;
+         for (int32_t i = 0; i < openLayoutElement->children.length; i++) {
+             int32_t childIndex = Clay__int32_tArray_GetValue(&context->layoutElementChildrenBuffer, (int)context->layoutElementChildrenBuffer.length - openLayoutElement->children.length + i);
+             Clay_LayoutElement *child = Clay_LayoutElementArray_Get(&context->layoutElements, childIndex);
+@@ -1890,8 +1890,6 @@ void Clay__CloseElement(void) {
+         }
+     }
+     else if (layoutConfig->layoutDirection == CLAY_TOP_TO_BOTTOM) {
+-        openLayoutElement->dimensions.height = topBottomPadding;
+-        openLayoutElement->minDimensions.height = topBottomPadding;
+         for (int32_t i = 0; i < openLayoutElement->children.length; i++) {
+             int32_t childIndex = Clay__int32_tArray_GetValue(&context->layoutElementChildrenBuffer, (int)context->layoutElementChildrenBuffer.length - openLayoutElement->children.length + i);
+             Clay_LayoutElement *child = Clay_LayoutElementArray_Get(&context->layoutElements, childIndex);
