@@ -556,6 +556,50 @@ describe("transitions", () => {
       ).toEqual([" abcdef", " ▐     ▍", "  ▀▀▀▀▀"].join("\n"));
     });
 
+    it("keeps a label of wide glyphs at a top edge", async () => {
+      for (let alpha of [255, 128]) {
+        let term = await createTerm({
+          width: 6,
+          height: 3,
+          terminfo: TRUECOLOR_INFO,
+        });
+        let { output } = term.render([
+          open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+          open("box", {
+            layout: { width: fixed(6), height: fixed(2) },
+            floating: { x: 0, y: 0.4, attachTo: "parent" },
+            bg: rgba(255, 0, 0, alpha),
+          }),
+          text("世界"),
+          close(),
+          close(),
+        ], { mode: "line" });
+        expect(decode(output)).toContain("世界");
+      }
+    });
+
+    it("draws a wide glyph over earlier narrow text", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() } }),
+        text("abcd"),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(1) },
+          floating: { x: 1, y: 0, attachTo: "parent" },
+        }),
+        text("世"),
+        close(),
+        close(),
+      ], { mode: "line" });
+      let row = decode(output);
+      expect(row).toContain("世");
+      expect(row).not.toContain("c");
+    });
+
     it("keeps text beside a box off its background", async () => {
       let ops = [
         label(1.6)[0],

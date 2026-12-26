@@ -304,6 +304,14 @@ static uint32_t underline_cell(const struct Clayterm *ct, Underline ul,
   return (ul.style << UL_STYLE_SHIFT) | composite(ct, ul.paint, bg, 0, 1);
 }
 
+/* A glyph left in the second half of a wide glyph would hide it. */
+__attribute__((noinline)) static void clear_second_half(struct Clayterm *ct,
+                                                        int x, int y) {
+  Cell *c = writable_cell(ct, x, y);
+  if (c != NULL && c->ch != ' ')
+    fill_cell(ct, c, x, y, ' ', ATTR_DEFAULT, c->kept_bg);
+}
+
 /* Draw a glyph `width` columns wide: its background composites first, then its
  * foreground and underline over that background. A transparent foreground draws
  * no glyph and leaves the cell's glyph in place. `c` is the cell at x, y, or
@@ -348,8 +356,10 @@ draw_glyph(struct Clayterm *ct, Cell *c, int x, int y, uint32_t ch, int width,
     c->combining[i] = 0;
   c->link = text != NULL ? text->link : 0;
   graphics_painted(&ct->graphics, x, y, uncovered);
-  if (width > 1)
+  if (width > 1) {
+    clear_second_half(ct, x + 1, y);
     graphics_painted(&ct->graphics, x + 1, y, painted);
+  }
   return 1;
 }
 
