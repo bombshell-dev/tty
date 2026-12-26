@@ -697,15 +697,15 @@ describe("box model", () => {
     expect(lines[2]).toBe("└────────────┘");
   });
 
+  let sides = { color: WHITE, top: 1, right: 1, bottom: 1, left: 1 };
+
+  async function draw(ops: Op[]): Promise<string> {
+    let term = await createTerm({ width: 10, height: 4 });
+    let ansi = decode(term.render(ops).output);
+    return trim(print(ansi, 10, 4)).trimEnd();
+  }
+
   describe("without children", () => {
-    let sides = { color: WHITE, top: 1, right: 1, bottom: 1, left: 1 };
-
-    async function draw(ops: Op[], height = 4): Promise<string> {
-      let term = await createTerm({ width: 10, height });
-      let ansi = decode(term.render(ops).output);
-      return trim(print(ansi, 10, height)).trimEnd();
-    }
-
     for (let direction of ["ltr", "ttb"] as const) {
       it(`reserves every side of an empty ${direction} box`, async () => {
         let out = await draw([
@@ -758,6 +758,20 @@ x`.trim());
 ┌┐
 └┘`.trim());
     });
+  });
+
+  it("keeps every side of a clip element in a parent shorter than the border", async () => {
+    let out = await draw([
+      open("root", { layout: { direction: "ltr", height: fixed(1) } }),
+      open("box", { border: sides, clip: { vertical: true } }),
+      text("abc"),
+      close(),
+      close(),
+    ]);
+
+    expect(out).toEqual(`
+┌───┐
+└───┘`.trim());
   });
 });
 
