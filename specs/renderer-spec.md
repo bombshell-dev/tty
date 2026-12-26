@@ -616,9 +616,22 @@ is left as it was, and one rounded to full coverage is filled.
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
 its covered cells. So does the background of an element that declares a border
 side (§12.2), including a thin one (§7.15), so the fill and the border end on
-the same cells. So does a translucent background (`0 < α < 255`), because it
-keeps the glyphs beneath it (§7.16) and an edge glyph would replace them. Over
-another rectangle's edge cell it tints both of the glyph's colors.
+the same cells.
+
+**Translucent edges.** A translucent background (`0 < α < 255`) keeps the glyphs
+beneath it (§7.16), and an edge glyph would replace them. Its edge cells
+therefore depend on what the cell holds before the rectangle draws:
+
+- An empty cell, one that shows a blank with no text attributes, underline,
+  overline or link, becomes an edge cell. The glyph's two colors are the paper
+  and the source composited over the paper. Where the paper is unknown and
+  `α < 128`, the cell is left as it was.
+- A cell that shows the opposite edge of another box that ends where this one
+  begins shows both boxes' colors, as above. The source composites over that
+  cell's paper, not over the other box's color.
+- Any other cell, corners included, is tinted when the box covers it and left as
+  it was otherwise. Over another rectangle's edge cell the tint applies to both
+  of the glyph's colors.
 
 Borders, text, and pointer hit testing are unchanged: they follow covered cells.
 Text or a border side without a `bg` that draws on an edge or corner cell
