@@ -1,5 +1,45 @@
 # @bomb.sh/tty
 
+## 0.15.0
+
+### Minor Changes
+
+- [#205](https://github.com/bombshell-dev/tty/pull/205) [`ee5169f`](https://github.com/bombshell-dev/tty/commit/ee5169f123bac3e5bb1f8852733791136b9c7803) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds text area and cell size queries to the terminal probe. Replies surface as `text-area-size` and `cell-size` capability events, and `term.capabilities.cellSize` holds the size of one cell in pixels once the terminal answers.
+
+- [#221](https://github.com/bombshell-dev/tty/pull/221) [`f6bab0e`](https://github.com/bombshell-dev/tty/commit/f6bab0e7cc04fc23959ff18cc93ae0823037d0a1) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds `graphic()`, `term.addAsset()` and `term.removeAsset()` for drawing bitmaps at device pixel precision in terminals that support the Kitty graphics protocol. Graphics can be cropped, repeated or cut into nine slices, which makes it possible to draw rounded, dashed and pixel-wide borders that stretch with their element.
+  
+  ```ts
+  let asset = term.addAsset({ width: 32, height: 32, pixels });
+  
+  term.render([
+    open("card", { layout: { width: grow(), height: fixed(5) } }),
+    graphic({ asset, slice: 12 }),
+    text("Hello"),
+    close(),
+  ]);
+  ```
+  
+  The new `assetBytes` option of `createTerm()` limits the memory assets may take. Output from `render()` is now only valid until the next `render()`, `update()` or `addAsset()` call.
+
+- [#216](https://github.com/bombshell-dev/tty/pull/216) [`0672337`](https://github.com/bombshell-dev/tty/commit/06723370dad45f5e575d2e6a25275257dd5397ad) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Changes `clip` to clip only the axes it selects. Before, setting one axis clipped both. `clip: { vertical: true }` now lets content overflow horizontally, and `clip: { horizontal: true }` vertically, for drawing, pointer events, and `info.at(x, y)`.
+  
+  #### Migration
+  
+  If you set one axis and relied on both being clipped, set both:
+  
+  ```diff
+  - clip: { vertical: true }
+  + clip: { vertical: true, horizontal: true }
+  ```
+
+- [#147](https://github.com/bombshell-dev/tty/pull/147) [`7670bc3`](https://github.com/bombshell-dev/tty/commit/7670bc3a34d440d698f8c7a9df668788b0ce41a8) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Renders fractional rectangle background edges as eighth-block glyphs (▏▎▍▌▋▊▉ horizontally, ▁▂▃▄▅▆▇ vertically) instead of snapping to cell boundaries, so rectangles at fractional positions show their true extent and animated ones slide smoothly through the shallow ends of an ease curve. Edge glyphs composite over whatever they slide across, and boxes that share a fractional edge show both of their colors there. Over the terminal's default background, which has no foreground form, edges round to the one-eighth and half blocks that can show the fill as the foreground. Corner cells stay blank where a horizontal and vertical edge meet mid-cell; a single block glyph can't express an L-corner and finer mosaic glyphs aren't reliable across terminal fonts. A rectangle that covers no whole cell or has a border, and borders, text and pointer hit testing, still follow cell coverage (renderer-spec §7.11). Text on a fractional edge keeps its box's background.
+  
+  Also fixes position transitions not animating when an element moves between layout containers while keeping the same position relative to its new parent (e.g. a box swapped between two rows of a grid): such moves now slide instead of teleporting.
+
+- [#228](https://github.com/bombshell-dev/tty/pull/228) [`70df6e6`](https://github.com/bombshell-dev/tty/commit/70df6e6cde9d4e9550c49e90b8689c504ad26d4d) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Draws `"thin"` left and right border sides as `▏` and `▕`, at the outer edge of their cell, instead of `│`. With thin top and bottom sides they close a one-row box. Next to a one-cell top or bottom side they stay `│`, so corners still join.
+  
+  A `bg` on a thin left or right side, or shared by the border, no longer fills its cell. The element's own background shows through.
+
 ## 0.14.2
 
 ### Patch Changes
