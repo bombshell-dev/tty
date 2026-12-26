@@ -773,8 +773,11 @@ A border side (§12.2) MAY declare the width `"thin"`: a line thinner than a
 cell, like CSS `border-width: thin`. A thin side is enabled. It takes the side's
 resolved foreground color (§12.2), and its `bg` has no effect.
 
-- A thin `left` or `right` side renders as a border side of width 1. A terminal
-  has no line thinner than a cell along a column.
+- A thin `left` or `right` side takes one cell, as a side of width 1 does. It
+  draws at the outer edge of that cell: `▏` (U+258F) on the left and `▕`
+  (U+2595) on the right. When the element also has a `top` or `bottom` side of
+  nonzero numeric width, it draws `│` instead, so that it meets the corner
+  glyphs (§12.2) at the center of the cell.
 - A thin `bottom` side reserves no layout space. It draws as an underline across
   every cell of the element's bottom row, in the side's resolved color, as the
   output of §7.14. A structured bottom side MAY declare a `style`, one of the
@@ -1696,11 +1699,12 @@ transferred; the WASM renderer consumes explicit per-side attributes and does
 not implement the public fallback rules.
 
 **Independent sides and corners.** Each enabled side renders as a straight edge
-(`─` for horizontal sides, `│` for vertical sides). A corner glyph MUST be
-rendered only when both adjacent sides for that corner are enabled; when either
-adjacent side is absent, the present side continues straight through the
-endpoint with no corner glyph. A left-only border is therefore a plain vertical
-line, and a top-plus-bottom border is two plain horizontal rules.
+(`─` for horizontal sides, `│` for vertical sides, except as §7.15 specifies for
+thin sides). A corner glyph MUST be rendered only when both adjacent sides for
+that corner are enabled; when either adjacent side is absent, the present side
+continues straight through the endpoint with no corner glyph. A left-only border
+is therefore a plain vertical line, and a top-plus-bottom border is two plain
+horizontal rules.
 
 **Corner styling approximation.** A terminal cell carries a single glyph,
 foreground, and background, so CSS-style diagonally split corners cannot be

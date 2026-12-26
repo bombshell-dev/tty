@@ -42,6 +42,9 @@ typedef struct {
 typedef struct {
   /* fg/bg pairs for the border sides, in top, right, bottom, left order. */
   uint32_t border[8];
+  /* Whether the left and right sides are thin (renderer-spec 7.15). */
+  bool thin_left;
+  bool thin_right;
   /* Line of a thin bottom side (renderer-spec 7.15). */
   Underline underline;
   /* Paint of a thin top side's overline, which its row's blank cells take as

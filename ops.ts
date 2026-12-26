@@ -54,6 +54,8 @@ const PROP_CURSOR = 0x80;
 const PROP_COLOR = 0x200;
 const PROP_THIN_BOTTOM = 0x800;
 const PROP_THIN_TOP = 0x1000;
+const PROP_THIN_LEFT = 0x2000;
+const PROP_THIN_RIGHT = 0x4000;
 
 /* Color words (§12.1) are read by their alpha byte: nonzero is packed ARGB,
  * 0 is transparent, and zero alpha with low bits set names a symbolic color
@@ -155,6 +157,8 @@ function sideBg(
   side: BorderSide | undefined,
   shared: Color | undefined,
 ): number {
+  // A thin side's bg has no effect (§7.15).
+  if (isThin(side)) return TRANSPARENT;
   let bg = typeof side === "object" && side.bg !== undefined ? side.bg : shared;
   return bg === undefined ? TRANSPARENT : colorWord(bg);
 }
@@ -261,6 +265,8 @@ export function pack(
         if (thinBottom !== 0) mask |= PROP_THIN_BOTTOM;
         let thinTop = thinTopWord(op.border);
         if (thinTop !== undefined) mask |= PROP_THIN_TOP;
+        if (isThin(op.border?.left)) mask |= PROP_THIN_LEFT;
+        if (isThin(op.border?.right)) mask |= PROP_THIN_RIGHT;
         view.setUint32(o, mask, true);
         o += 4;
 
