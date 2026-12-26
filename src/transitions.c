@@ -33,10 +33,20 @@ static Clay_Color lerp_color(Clay_Color a, Clay_Color b, float t) {
   if (ct_color_is_terminal(a) || ct_color_is_terminal(b))
     return t < 0.5f ? a : b;
   Clay_Color out;
-  out.r = lerpf(a.r, b.r, t);
-  out.g = lerpf(a.g, b.g, t);
-  out.b = lerpf(a.b, b.b, t);
   out.a = lerpf(a.a, b.a, t);
+  if (a.a == b.a || out.a <= 0) {
+    out.r = lerpf(a.r, b.r, t);
+    out.g = lerpf(a.g, b.g, t);
+    out.b = lerpf(a.b, b.b, t);
+    return out;
+  }
+  /* Weighted by alpha (transitions-spec 7.5). Rounded, because the division
+   * can land just under a whole channel value and cells truncate. */
+  float from = a.a * (1.0f - t) / out.a;
+  float to = b.a * t / out.a;
+  out.r = __builtin_floorf(a.r * from + b.r * to + 0.5f);
+  out.g = __builtin_floorf(a.g * from + b.g * to + 0.5f);
+  out.b = __builtin_floorf(a.b * from + b.b * to + 0.5f);
   return out;
 }
 

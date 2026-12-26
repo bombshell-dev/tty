@@ -170,6 +170,97 @@ describe("transitions", () => {
     });
   });
 
+  describe("alpha", () => {
+    it("fades a background between alpha values", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let frame = (bg: number, deltaTime: number) =>
+        decode(
+          term.render([
+            open("root", {
+              layout: { width: grow(), height: grow() },
+              bg: rgba(0, 0, 255),
+            }),
+            open("box", {
+              layout: { width: fixed(4), height: fixed(1) },
+              bg,
+              transition: {
+                duration: 0.2,
+                easing: "linear",
+                properties: ["bg"],
+              },
+            }),
+            close(),
+            close(),
+          ], { deltaTime }).output,
+        );
+
+      frame(rgba(255, 0, 0, 64), 0);
+      let steps = [0, 0.05, 0.05, 0.05, 0.05, 0.05];
+      let reds = steps
+        .map((dt) => frame(rgba(255, 0, 0), dt))
+        .map((out) => /48;2;(\d+);0;(\d+)m/.exec(out))
+        .filter((match) => match !== null)
+        .map((match) => [Number(match[1]), Number(match[2])]);
+
+      expect(reds.length).toBeGreaterThan(2);
+      expect(reds.at(-1)).toEqual([255, 0]);
+      for (let i = 1; i < reds.length; i++) {
+        expect(reds[i][0]).toBeGreaterThan(reds[i - 1][0]);
+        expect(reds[i][1]).toBeLessThan(reds[i - 1][1]);
+      }
+    });
+
+    it("keeps a color's hue through a fade to or from transparent", async () => {
+      let red = rgba(255, 0, 0);
+      let fade = async (from: number | string, to: number | string) => {
+        let term = await createTerm({
+          width: 1,
+          height: 1,
+          terminfo: TRUECOLOR_INFO,
+        });
+        let frame = (bg: number | string, deltaTime: number) =>
+          decode(
+            term.render([
+              open("root", {
+                layout: { width: grow(), height: grow() },
+                bg: rgba(255, 255, 255),
+              }),
+              open("box", {
+                layout: { width: fixed(1), height: fixed(1) },
+                bg,
+                transition: {
+                  duration: 1,
+                  easing: "linear",
+                  properties: ["bg"],
+                },
+              }),
+              close(),
+              close(),
+            ], { deltaTime, mode: "line" }).output,
+          );
+        frame(from, 0);
+        frame(to, 0);
+        return [0.25, 0.25, 0.25, 0.25, 0.25].map((dt) =>
+          /48;2;([\d;]+)m/.exec(frame(to, dt))?.[1]
+        );
+      };
+      let steps = [
+        "255;255;255",
+        "255;191;191",
+        "255;127;127",
+        "255;64;64",
+        "255;0;0",
+      ];
+      expect(await fade("transparent", red)).toEqual(steps);
+      expect(await fade("#00ff0000", red)).toEqual(steps);
+      expect(await fade(red, "transparent")).toEqual(steps.toReversed());
+    });
+  });
+
   describe("sub-cell edges", () => {
     it("renders a partial-block edge for a fractional rect width", async () => {
       let W = 16, H = 4;
@@ -465,6 +556,50 @@ describe("transitions", () => {
       ).toEqual([" abcdef", " ▐     ▍", "  ▀▀▀▀▀"].join("\n"));
     });
 
+    it("keeps a label of wide glyphs at a top edge", async () => {
+      for (let alpha of [255, 128]) {
+        let term = await createTerm({
+          width: 6,
+          height: 3,
+          terminfo: TRUECOLOR_INFO,
+        });
+        let { output } = term.render([
+          open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+          open("box", {
+            layout: { width: fixed(6), height: fixed(2) },
+            floating: { x: 0, y: 0.4, attachTo: "parent" },
+            bg: rgba(255, 0, 0, alpha),
+          }),
+          text("世界"),
+          close(),
+          close(),
+        ], { mode: "line" });
+        expect(decode(output)).toContain("世界");
+      }
+    });
+
+    it("draws a wide glyph over earlier narrow text", async () => {
+      let term = await createTerm({
+        width: 4,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() } }),
+        text("abcd"),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(1) },
+          floating: { x: 1, y: 0, attachTo: "parent" },
+        }),
+        text("世"),
+        close(),
+        close(),
+      ], { mode: "line" });
+      let row = decode(output);
+      expect(row).toContain("世");
+      expect(row).not.toContain("c");
+    });
+
     it("keeps text beside a box off its background", async () => {
       let ops = [
         label(1.6)[0],
@@ -484,6 +619,203 @@ describe("transitions", () => {
           text("▋", { color: red }),
         ]]),
       ).toEqual("xy     ▋");
+    });
+
+    it("draws a translucent box on covered cells, keeping the text beneath", async () => {
+      let ops = [
+        text("abcdef"),
+        open("over", {
+          layout: { width: fixed(3), height: fixed(1) },
+          floating: { x: 1.4, attachTo: "parent" },
+          bg: rgba(255, 0, 0, 128),
+        }),
+        close(),
+      ];
+      let plain = (chars: string) =>
+        [...chars].map((char) => text(char, { color: rgba(0, 0, 0) }));
+      let tinted = [..."bcd"].map((char) =>
+        text(char, { color: rgba(128, 0, 0), bg: rgba(148, 20, 20) })
+      );
+      ops[0] = text("abcdef", { color: rgba(0, 0, 0) });
+      expect(
+        await expectCells(ops, gray, [[
+          ...plain("a"),
+          ...tinted,
+          ...plain("ef"),
+        ]]),
+      ).toEqual("abcdef");
+    });
+
+    let half = rgba(255, 0, 0, 128);
+    /* `half` over gray */
+    let pink = rgba(148, 20, 20);
+    let over = (id: string, x: number, width: number, bg: number, y = 0) => [
+      open(id, {
+        layout: { width: fixed(width), height: fixed(1) },
+        floating: { x, y, attachTo: "parent" },
+        bg,
+      }),
+      close(),
+    ];
+    let tint = (bg: number) => text(" ", { color: red, bg });
+
+    it("shows a translucent box's fraction over empty cells", async () => {
+      expect(
+        await expectCells(over("box", 0.75, 2.5, half), gray, [[
+          text("▊", { color: gray, bg: pink }),
+          tint(pink),
+          tint(pink),
+          text("▎", { color: pink, bg: gray }),
+        ]]),
+      ).toEqual("▊  ▎");
+    });
+
+    it("rounds a translucent edge over the default background", async () => {
+      expect(
+        await expectCells(over("box", 0.5, 2, half), undefined, [[
+          text("▐", { color: red }),
+          tint(red),
+          text("▌", { color: red }),
+        ]]),
+      ).toEqual("▐ ▌");
+    });
+
+    it("leaves unknown paper alone under a faint translucent edge", async () => {
+      let faint = rgba(255, 0, 0, 100);
+      expect(
+        await expectCells(over("box", 0.5, 2, faint), undefined, [[
+          text(" "),
+          text(" "),
+          text(" "),
+        ]]),
+      ).toEqual("");
+    });
+
+    it("keeps both colors where translucent boxes meet", async () => {
+      let green50 = rgba(0, 255, 0, 128), lime = rgba(20, 148, 20);
+      let blankGreen = text(" ", { color: green, bg: lime });
+      let cells = [[
+        tint(pink),
+        text("▍", { color: pink, bg: lime }),
+        blankGreen,
+      ]];
+      let left = over("left", 0, 1.375, half);
+      let right = over("right", 1.375, 1.625, green50);
+      expect(await expectCells([...left, ...right], gray, cells))
+        .toEqual(" ▍");
+      expect(await expectCells([...right, ...left], gray, cells))
+        .toEqual(" ▍");
+    });
+
+    it("keeps the text beneath a translucent corner", async () => {
+      let ops = [
+        text("ab", { color: rgba(0, 0, 0) }),
+        open("over", {
+          layout: { width: fixed(2), height: fixed(2) },
+          floating: { x: 0.25, y: 0.25, attachTo: "parent" },
+          bg: half,
+        }),
+        close(),
+      ];
+      let term = await createTerm({
+        width: 3,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let out = decode(
+        term.render([
+          open("root", {
+            layout: { width: grow(), height: grow() },
+            bg: gray,
+          }),
+          ...ops,
+          close(),
+        ]).output,
+      );
+      expect(trim(print(out, 3, 3))).toEqual("ab\n▎ ▎\n ▆");
+    });
+
+    it("treats the spaces in a text as part of it", async () => {
+      let term = await createTerm({
+        width: 8,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+        text("a b c", { color: rgba(0, 0, 0) }),
+        open("over", {
+          layout: { width: fixed(7), height: fixed(2) },
+          floating: { x: 0, y: 0.25, attachTo: "parent" },
+          bg: half,
+        }),
+        close(),
+        close(),
+      ]);
+      expect(trim(print(decode(output), 8, 3))).toEqual(
+        "a b c▆▆\n\n▆▆▆▆▆▆▆",
+      );
+    });
+
+    it("keeps a wide glyph under a translucent edge", async () => {
+      let term = await createTerm({
+        width: 6,
+        height: 1,
+        terminfo: TRUECOLOR_INFO,
+      });
+      let { output } = term.render([
+        open("root", { layout: { width: grow(), height: grow() }, bg: gray }),
+        text("世", { color: rgba(0, 0, 0) }),
+        ...over("over", 1.25, 2.25, half),
+        close(),
+      ], { mode: "line" });
+      let row = decode(output);
+      expect(row).toContain("世");
+      expect(row).toContain("▌");
+    });
+
+    it("tints both colors of an edge beneath a translucent box", async () => {
+      let ops = [
+        open("box", {
+          layout: { width: fixed(2.5), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+          bg: red,
+        }),
+        close(),
+        open("over", {
+          layout: { width: fixed(4), height: fixed(1) },
+          floating: { x: 0, attachTo: "parent" },
+          bg: rgba(0, 0, 0, 128),
+        }),
+        close(),
+      ];
+      let dark = rgba(127, 0, 0), paper = rgba(20, 20, 20);
+      expect(
+        await expectCells(ops, gray, [[
+          text(" ", { color: rgba(0, 0, 0), bg: dark }),
+          text(" ", { color: rgba(0, 0, 0), bg: dark }),
+          text("▌", { color: dark, bg: paper }),
+          text(" ", { color: rgba(0, 0, 0), bg: paper }),
+        ]]),
+      ).toEqual("  ▌");
+    });
+
+    it("composites a label over its box's background at an edge", async () => {
+      let ops = label(1.4);
+      ops[1] = text("abcdef", {
+        color: rgba(255, 255, 255, 128),
+        bg: rgba(0, 0, 0, 128),
+      });
+      let cells = [..."abcdef"].map((char) =>
+        text(char, { color: rgba(191, 128, 128), bg: rgba(127, 0, 0) })
+      );
+      expect(
+        await expectCells(ops, gray, [[
+          ...blank(1),
+          ...cells,
+          text("▍", { color: red }),
+        ]]),
+      ).toEqual(" abcdef▍");
     });
 
     it("ends a bordered box's fill on its border", async () => {

@@ -663,6 +663,26 @@ describe("graphics", () => {
       expect(placements(out)).toEqual(["10x20 at 0,0 → 0,0"]);
     });
 
+    it("cuts a hole for a later translucent background", () => {
+      let out = layers(
+        box([0, 0, 2, 1], [graphic({ asset })], { bg: BLUE }),
+        box([1, 0, 1, 1], [], { bg: rgba(255, 0, 0, 64) }),
+      );
+      expect(placements(out)).toEqual(["10x20 at 0,0 → 0,0"]);
+      expect(decode(out)).toContain("\x1b[48;5;");
+    });
+
+    it("stays whole under a later background too faint to blend", () => {
+      for (let bg of [rgba(255, 0, 0, 0), rgba(255, 0, 0, 64)]) {
+        term.render([]);
+        let out = layers(
+          box([0, 0, 2, 1], [graphic({ asset })], { bg: "-ansi-blue" }),
+          box([1, 0, 1, 1], [], { bg }),
+        );
+        expect(depths(out)).toEqual(["below text"]);
+      }
+    });
+
     it("cuts a hole for a later glyph when it is over one", () => {
       let out = layers(
         box([0, 0, 2, 1], [text("ab"), graphic({ asset })]),

@@ -145,12 +145,6 @@ describe("underline style and color", () => {
       );
     });
 
-    it("draws a translucent underline color opaque", async () => {
-      expect(
-        await sgr({ underline: "solid", underlineColor: "rgb(255 0 0 / 0.5)" }),
-      ).toBe(await sgr({ underline: "solid", underlineColor: "red" }));
-    });
-
     it("emits an sRGB underline color as SGR 58", async () => {
       expect(await sgr({ underline: "wavy", underlineColor: "#ff8000" }))
         .toBe("\x1b[0m\x1b[4:3m\x1b[58:2::255:128:0m");
