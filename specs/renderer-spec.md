@@ -358,6 +358,14 @@ without the offset, then drawn, hit-tested (§12.4) and reported in `info`
 (§12.3) shifted left by `x` and up by `y`. An axis that the `clip` group does
 not select ignores its offset; an omitted axis is `0`.
 
+Floating descendants (`floating`, §12.2) and their content, whatever they attach
+to, are not shifted: they keep the position they would have without the offset,
+and they do not count toward the content's overflow.
+
+The offset is not animated. Descendants are shifted after transitions
+(Transitions Specification) have run, so a change of offset moves them at once,
+even when they declare a `position` transition.
+
 The renderer resolves each scrolled clip's **applied offset** while rendering
 the frame, on each axis the clip selects:
 
