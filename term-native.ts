@@ -1,5 +1,6 @@
 import { f32, offsets, struct } from "./typedef.ts";
 import type { Op } from "./ops.ts";
+import type { ElementInfo } from "./term.ts";
 import type { PixelSize } from "./input.ts";
 
 export interface BoundingBox {
@@ -135,7 +136,7 @@ export interface Native {
   length(ct: number): number;
   getPointerOverIds(): string[];
   hitTest(x: number, y: number): string[];
-  getElementInfo(id: string): { bounds: BoundingBox; replay: Op } | undefined;
+  getElementInfo(id: string): ElementInfo | undefined;
   animating(ct: number): number;
   errorCount(ct: number): number;
   errorType(ct: number, index: number): number;
@@ -427,7 +428,7 @@ export async function createTermNative(
     },
     getElementInfo(
       id: string,
-    ): { bounds: BoundingBox; replay: Op } | undefined {
+    ): ElementInfo | undefined {
       // Replay lookups run once per unchanged sibling, so reuse the encoder and
       // views instead of allocating per call. Growth detaches the old buffer.
       if (transfer.buffer !== memory.buffer || transfer.byteOffset !== opsBuf) {
@@ -445,7 +446,7 @@ export async function createTermNative(
       if (!found) {
         return undefined;
       }
-      return {
+      let info: ElementInfo = {
         bounds: {
           x: view.getFloat32(out + BOUNDING_BOX.x, true),
           y: view.getFloat32(out + BOUNDING_BOX.y, true),
@@ -458,6 +459,13 @@ export async function createTermNative(
           length: view.getUint32(out + 20, true),
         },
       };
+      if (view.getUint32(out + 24, true)) {
+        info.offset = {
+          x: view.getInt32(out + 28, true),
+          y: view.getInt32(out + 32, true),
+        };
+      }
+      return info;
     },
     errorCount(ptr: number): number {
       return ct.error_count(ptr);

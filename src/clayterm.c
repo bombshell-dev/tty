@@ -1860,13 +1860,18 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
                        ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
                        ((mask & CLAYTERM_PROP_BG_COLOR) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_CORNER_RADIUS) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_BORDER) ? 9 : 0) +
-                       ((mask & CLAYTERM_PROP_CLIP) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_FLOATING) ? 7 : 0) +
-                       ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
-                       ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_THIN_BOTTOM) ? 2 : 0) +
-                       ((mask & CLAYTERM_PROP_THIN_TOP) ? 1 : 0);
+                       ((mask & CLAYTERM_PROP_BORDER) ? 9 : 0);
+      /* A clip word with an offset is followed by the offset's two words. */
+      if (mask & CLAYTERM_PROP_CLIP) {
+        if (props >= end - i)
+          return CLAYTERM_REDUCE_INVALID;
+        props += (buf[i + props] & CLAYTERM_CLIP_OFFSET) ? 3 : 1;
+      }
+      props += ((mask & CLAYTERM_PROP_FLOATING) ? 7 : 0) +
+               ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
+               ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
+               ((mask & CLAYTERM_PROP_THIN_BOTTOM) ? 2 : 0) +
+               ((mask & CLAYTERM_PROP_THIN_TOP) ? 1 : 0);
       if (props > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += props;
@@ -1946,6 +1951,17 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
 /* The first cell whose center lies at or past a layout edge (renderer-spec
  * 7.11), so an element draws on exactly the cells the hit test gives it. */
 static int cell_edge(float v) { return (int)__builtin_ceilf(v - 0.5f); }
+
+/* A declared clip offset rounded down to a whole cell (renderer-spec 7.5.1),
+ * within a range that leaves room to add cell coordinates. */
+static int32_t whole_cells(float v) {
+  const float limit = 1 << 24;
+  if (!(v > -limit))
+    return v != v ? 0 : -(1 << 24);
+  if (v > limit)
+    return 1 << 24;
+  return (int32_t)__builtin_floorf(v);
+}
 
 static void report_element_capacity_exceeded(struct Clayterm *ct) {
   Frame *frame = ct->frames.current;
@@ -2045,6 +2061,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t color_overflow = 0;
   uint32_t paint_count = 0;
   uint32_t text_count = 0;
+  /* Open scrolled clips, innermost last, as indices into frame->scrolls. */
+  Frame *frame = ct->frames.current;
+  int32_t scroll_stack[FRAME_SCROLL_DEPTH_MAX];
+  uint32_t scroll_depth = 0;
 
   Clay_BeginLayout();
 
@@ -2154,10 +2174,17 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         }
       }
 
+      bool scrolled = false;
+      float scroll_x = 0, scroll_y = 0;
       if (mask & CLAYTERM_PROP_CLIP) {
         uint32_t cl = rd(buf, len, &i);
         decl.clip.horizontal = cl & 0xff;
         decl.clip.vertical = (cl >> 8) & 0xff;
+        if (cl & CLAYTERM_CLIP_OFFSET) {
+          scrolled = true;
+          scroll_x = rdf(buf, len, &i);
+          scroll_y = rdf(buf, len, &i);
+        }
       }
 
       if (mask & CLAYTERM_PROP_FLOATING) {
@@ -2249,6 +2276,34 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       if (decl.floating.attachTo == CLAY_ATTACH_TO_NONE)
         paint_before(Clay__GetOpenLayoutElement(), container);
 
+      /* A scrolled clip lays out unscrolled. resolve_scrolled_clips() moves
+       * its content once the frame's caret and overflow are known. */
+      if (scrolled) {
+        if (frame->scroll_count == FRAME_SCROLL_CAPACITY ||
+            scroll_depth == FRAME_SCROLL_DEPTH_MAX) {
+          report_element_capacity_exceeded(ct);
+        } else {
+          Clay_LayoutElement *el = Clay__GetOpenLayoutElement();
+          uint32_t index = frame->scroll_count++;
+          frame->scrolls[index] = (ScrolledClip){
+              .id = el->id,
+              .element = (int32_t)(el - ct->clay->layoutElements.internalArray),
+              .horizontal = decl.clip.horizontal,
+              .vertical = decl.clip.vertical,
+              .declared_x = whole_cells(scroll_x),
+              .declared_y = whole_cells(scroll_y),
+              .inset = decl.layout.padding,
+              .parent = scroll_depth ? scroll_stack[scroll_depth - 1] : -1,
+              .depth = ct->clay->openLayoutElementStack.length,
+          };
+          scroll_stack[scroll_depth++] = (int32_t)index;
+          int named =
+              eid.stringId.length ? frame_element_index(frame, eid.id) : -1;
+          if (named >= 0 && frame->elements[named].offset == offset)
+            frame->elements[named].scroll = index + 1;
+        }
+      }
+
       if (cursor < POINTER_SHAPE_COUNT && (ct->caps & RENDER_CAP_POINTER_SHAPE))
         Clay_OnHover(cursor_hover, (void *)(uintptr_t)cursor);
       break;
@@ -2312,6 +2367,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
        * here so the render walk can identify the caret cell by simple
        * pointer arithmetic against the slice's chars pointer. */
       if (caret_offset != 0xFFFFFFFF && !caret->declared) {
+        caret->scroll =
+            scroll_depth ? (uint32_t)scroll_stack[scroll_depth - 1] + 1 : 0;
         caret->text = text;
         caret->byte_offset =
             utf8_bytes_for_cps(text.chars, caret_offset, text.length);
@@ -2366,6 +2423,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       break;
 
     case CLAYTERM_OP_CLOSE_ELEMENT:
+      if (scroll_depth &&
+          frame->scrolls[scroll_stack[scroll_depth - 1]].depth ==
+              ct->clay->openLayoutElementStack.length)
+        scroll_depth--;
       Clay__CloseElement();
       record_close(ct, i * 4);
       if (color_overflow)
@@ -2380,6 +2441,265 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   }
 
   return Clay_EndLayout(deltaTime);
+}
+
+/* Where the frame's caret lands among `cmds`, by the rules render_text()
+ * follows while drawing, without drawing. Returns 0 when it lands nowhere. */
+static int locate_caret(const Frame *frame, Clay_RenderCommandArray cmds,
+                        int *out_x, int *out_y) {
+  const CaretState *caret = &frame->caret;
+  if (!caret->declared)
+    return 0;
+  const char *node_start = caret->text.chars;
+  const char *node_end = node_start + caret->text.length;
+  int tail_valid = 0, tail_x = 0, tail_y = 0;
+  for (int32_t j = 0; j < cmds.length; j++) {
+    Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
+    if (cmd->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT)
+      continue;
+    Clay_StringSlice text = cmd->renderData.text.stringContents;
+    const char *p = text.chars;
+    if (p < node_start || p >= node_end)
+      continue;
+    int x = cell_edge(cmd->boundingBox.x);
+    int y = cell_edge(cmd->boundingBox.y);
+    if ((uint32_t)(p - node_start) > caret->byte_offset) {
+      *out_x = x;
+      *out_y = y;
+      return 1;
+    }
+    int rem = text.length;
+    while (rem > 0) {
+      if ((uint32_t)(p - node_start) == caret->byte_offset) {
+        *out_x = x;
+        *out_y = y;
+        return 1;
+      }
+      uint32_t cp;
+      int n = utf8_decode(&cp, p);
+      if (n <= 0) {
+        n = 1;
+        cp = 0xfffd;
+      }
+      if (rem - n > 0) {
+        uint32_t next;
+        int n2 = utf8_decode(&next, p + n);
+        if (n2 > 0 && n2 <= rem - n && next == 0xfe0f) {
+          x += 2;
+          p += n + n2;
+          rem -= n + n2;
+          continue;
+        }
+      }
+      int cw = wcwidth(cp);
+      x += cw < 0 ? 1 : cw;
+      p += n;
+      rem -= n;
+    }
+    tail_valid = 1;
+    tail_x = x;
+    tail_y = y;
+  }
+  if (tail_valid && caret->byte_offset == (uint32_t)caret->text.length) {
+    *out_x = tail_x;
+    *out_y = tail_y;
+    return 1;
+  }
+  return 0;
+}
+
+typedef struct {
+  int x0, y0, x1, y1;
+} CellBox;
+
+static CellBox cell_box(Clay_BoundingBox b) {
+  return (CellBox){cell_edge(b.x), cell_edge(b.y), cell_edge(b.x + b.width),
+                   cell_edge(b.y + b.height)};
+}
+
+/* The render command that opens the clip with Clay id `id`, or -1 when Clay
+ * drew none, as for a clip off screen. */
+static int32_t scissor_start(Clay_RenderCommandArray cmds, uint32_t id) {
+  for (int32_t j = 0; j < cmds.length; j++) {
+    Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START &&
+        cmd->id == id)
+      return j;
+  }
+  return -1;
+}
+
+/* The far edges of the cells a clip's in-flow descendants occupy, laid out
+ * unscrolled. A nested clip's descendants count only where that clip shows
+ * them. */
+static void content_extent(struct Clayterm *ct, const ScrolledClip *clip,
+                           int *x1, int *y1) {
+  Clay_Context *clay = ct->clay;
+  ScrollWalk *stack = ct->frames.current->context->scroll_walk;
+  uint32_t depth = 0;
+  stack[depth++] = (ScrollWalk){clip->element, INT32_MAX, INT32_MAX};
+  while (depth > 0) {
+    ScrollWalk top = stack[--depth];
+    Clay_LayoutElement *el = &clay->layoutElements.internalArray[top.element];
+    if (el->isTextElement)
+      continue;
+    for (int32_t k = 0; k < el->children.length; k++) {
+      int32_t index = el->children.elements[k];
+      Clay_LayoutElement *child = &clay->layoutElements.internalArray[index];
+      if (!child->isTextElement &&
+          child->config.floating.attachTo != CLAY_ATTACH_TO_NONE)
+        continue;
+      Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(child->id);
+      if (item->layoutElement != child)
+        continue;
+      CellBox b = cell_box(item->boundingBox);
+      int bx1 = b.x1 < top.x1 ? b.x1 : top.x1;
+      int by1 = b.y1 < top.y1 ? b.y1 : top.y1;
+      if (bx1 > b.x0 && by1 > b.y0) {
+        if (bx1 > *x1)
+          *x1 = bx1;
+        if (by1 > *y1)
+          *y1 = by1;
+      }
+      if (child->isTextElement || child->children.length == 0)
+        continue;
+      if (depth == FRAME_ELEMENT_CAPACITY) {
+        report_element_capacity_exceeded(ct);
+        return;
+      }
+      ScrollWalk next = {index, top.x1, top.y1};
+      if (child->config.clip.horizontal && b.x1 < next.x1)
+        next.x1 = b.x1;
+      if (child->config.clip.vertical && b.y1 < next.y1)
+        next.y1 = b.y1;
+      stack[depth++] = next;
+    }
+  }
+}
+
+/* The applied offset on one axis (renderer-spec 7.5.1): the declared offset
+ * clamped to the overflow past the content box's far edge `end`, then moved
+ * the least distance that puts a caret at `caret` inside [begin, end). */
+static int32_t applied_offset(int32_t declared, int begin, int end, int extent,
+                              int has_caret, int caret) {
+  if (has_caret && caret + 1 > extent)
+    extent = caret + 1;
+  int32_t overflow = extent > end ? extent - end : 0;
+  int32_t offset = declared < 0 ? 0 : declared > overflow ? overflow : declared;
+  if (has_caret) {
+    if (caret - offset >= end)
+      offset = caret - end + 1;
+    if (caret - offset < begin)
+      offset = caret - begin;
+  }
+  return offset;
+}
+
+/* Moves a clip's content by (-dx, -dy): its render commands from `start` to
+ * the matching SCISSOR_END, and the bounds of its in-flow descendants that
+ * hit tests and info read. */
+static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
+                           int32_t start, const ScrolledClip *clip) {
+  float dx = (float)clip->x, dy = (float)clip->y;
+  int depth = 0;
+  for (int32_t j = start + 1; j < cmds.length; j++) {
+    Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END) {
+      if (depth == 0)
+        break;
+      depth--;
+      continue;
+    }
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START)
+      depth++;
+    if (cmd->id == clip->id)
+      continue;
+    cmd->boundingBox.x -= dx;
+    cmd->boundingBox.y -= dy;
+  }
+
+  Clay_Context *clay = ct->clay;
+  Clay__int32_tArray stack = clay->layoutElementChildrenBuffer;
+  stack.length = 0;
+  Clay__int32_tArray_Add(&stack, clip->element);
+  while (stack.length > 0) {
+    Clay_LayoutElement *el =
+        &clay->layoutElements
+             .internalArray[stack.internalArray[--stack.length]];
+    if (el->isTextElement)
+      continue;
+    for (int32_t k = 0; k < el->children.length; k++) {
+      int32_t index = el->children.elements[k];
+      Clay_LayoutElement *child = &clay->layoutElements.internalArray[index];
+      if (!child->isTextElement &&
+          child->config.floating.attachTo != CLAY_ATTACH_TO_NONE)
+        continue;
+      Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(child->id);
+      if (item->layoutElement == child) {
+        item->boundingBox.x -= dx;
+        item->boundingBox.y -= dy;
+      }
+      Clay__int32_tArray_Add(&stack, index);
+    }
+  }
+}
+
+/* Resolves each scrolled clip's applied offset and moves its content there
+ * (renderer-spec 7.5.1). Clay lays scrolled clips out unscrolled, so the
+ * overflow and the caret's cell are known before anything moves. */
+static void resolve_scrolled_clips(struct Clayterm *ct,
+                                   Clay_RenderCommandArray cmds) {
+  Frame *frame = ct->frames.current;
+  if (frame->scroll_count == 0 || ct->clay->booleanWarnings.maxElementsExceeded)
+    return;
+
+  int32_t starts[FRAME_SCROLL_CAPACITY];
+  CellBox boxes[FRAME_SCROLL_CAPACITY];
+  int extents[FRAME_SCROLL_CAPACITY][2];
+  for (uint32_t k = 0; k < frame->scroll_count; k++) {
+    ScrolledClip *clip = &frame->scrolls[k];
+    CellBox b = cell_box(Clay__GetHashMapItem(clip->id)->boundingBox);
+    b.x0 += clip->inset.left;
+    b.x1 -= clip->inset.right;
+    b.y0 += clip->inset.top;
+    b.y1 -= clip->inset.bottom;
+    boxes[k] = b;
+    extents[k][0] = b.x1;
+    extents[k][1] = b.y1;
+    starts[k] = scissor_start(cmds, clip->id);
+    content_extent(ct, clip, &extents[k][0], &extents[k][1]);
+    clip->x = clip->horizontal ? applied_offset(clip->declared_x, b.x0, b.x1,
+                                                extents[k][0], 0, 0)
+                               : 0;
+    clip->y = clip->vertical ? applied_offset(clip->declared_y, b.y0, b.y1,
+                                              extents[k][1], 0, 0)
+                             : 0;
+  }
+
+  /* Clips around the caret resolve innermost first, each seeing the caret
+   * where the inner offsets moved it. */
+  int cx, cy;
+  if (frame->caret.scroll && locate_caret(frame, cmds, &cx, &cy)) {
+    for (int32_t k = (int32_t)frame->caret.scroll - 1; k >= 0;
+         k = frame->scrolls[k].parent) {
+      ScrolledClip *clip = &frame->scrolls[k];
+      CellBox b = boxes[k];
+      if (clip->horizontal)
+        clip->x =
+            applied_offset(clip->declared_x, b.x0, b.x1, extents[k][0], 1, cx);
+      if (clip->vertical)
+        clip->y =
+            applied_offset(clip->declared_y, b.y0, b.y1, extents[k][1], 1, cy);
+      cx -= clip->x;
+      cy -= clip->y;
+    }
+  }
+
+  for (uint32_t k = 0; k < frame->scroll_count; k++) {
+    ScrolledClip *clip = &frame->scrolls[k];
+    if ((clip->x || clip->y) && starts[k] >= 0)
+      scroll_content(ct, cmds, starts[k], clip);
+  }
 }
 
 static void commit_current_frame(struct Clayterm *ct, float px, float py,
@@ -2705,6 +3025,9 @@ int reduce(struct Clayterm *ct, uint32_t *buf, int len, int mode, int row,
   // run directives to receive render commands
   Clay_RenderCommandArray commands = execute_current_runlist(ct, deltaTime);
 
+  // scroll clips that declare an offset, before hit tests read the bounds
+  resolve_scrolled_clips(ct, commands);
+
   // compute final book keeping
   commit_current_frame(ct, px, py, pointer);
 
@@ -2788,6 +3111,12 @@ int get_element_info(struct Clayterm *ct, const char *name, int name_len,
   memcpy(out, &data.boundingBox, sizeof(data.boundingBox));
   out[4] = info->offset;
   out[5] = info->length;
+  out[6] = info->scroll != 0;
+  if (info->scroll) {
+    const ScrolledClip *clip = &frame->scrolls[info->scroll - 1];
+    out[7] = (uint32_t)clip->x;
+    out[8] = (uint32_t)clip->y;
+  }
   return 1;
 }
 

@@ -179,6 +179,8 @@ export interface ElementInfo {
   bounds: BoundingBox;
   /** Substitute for this element and its descendants in the next render. */
   replay: Op;
+  /** A scrolled clip's applied offset for the frame (§7.5.1). */
+  offset?: { x: number; y: number };
 }
 
 const ERROR_TYPES = [
