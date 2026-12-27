@@ -1,5 +1,4 @@
 import { f32, offsets, struct } from "./typedef.ts";
-import type { Op } from "./ops.ts";
 import type { ElementInfo } from "./term.ts";
 import type { PixelSize } from "./input.ts";
 
