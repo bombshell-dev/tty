@@ -1593,16 +1593,16 @@ The renderer currently serializes directives into a flat byte buffer using a
 command protocol based on fixed-width `Uint32` words. Each directive is encoded
 as an opcode word followed by directive-specific data. Element-open directives
 use a property mask to indicate which optional field groups (layout, border,
-corner radius, clip, floating, scroll) are present, followed by the data for
+corner radius, clip, floating, and so on) are present, followed by the data for
 each indicated group. Strings are encoded as length-prefixed UTF-8 byte
 sequences within the word stream. Floats are stored as bit-reinterpreted
 `Uint32` values.
 
-This encoding has been extended incrementally (floating, clip, and scroll groups
-were added after the initial protocol) but has never been restructured. It is
-likely to remain stable in structure while continuing to grow. However, specific
-opcode values, mask definitions, and field layouts are implementation details
-and are not locked down by this specification.
+This encoding has been extended incrementally (floating and clip groups were
+added after the initial protocol) but has never been restructured. It is likely
+to remain stable in structure while continuing to grow. However, specific opcode
+values, mask definitions, and field layouts are implementation details and are
+not locked down by this specification.
 
 **Color words.** Every color field travels as one 32-bit word, read by its alpha
 byte (bits 24–31):
@@ -1664,7 +1664,6 @@ The `open()` constructor currently accepts the following property groups in its
 - **`floating`** — floating-element configuration (offset, expansion, parent
   reference, attach target, structured attach points, pointer capture mode, clip
   target, z-index)
-- **`scroll`** — scroll container configuration
 - **`cursor`** — mouse pointer shape while hovered (§7.10)
 
 The `floating` object shape is:
