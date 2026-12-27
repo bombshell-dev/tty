@@ -349,6 +349,39 @@ nests clip regions more deeply than the renderer can track:
   (see §12.3) before returning, so the caller can detect that some clipping was
   not applied.
 
+#### 7.5.1 Clip offset
+
+A `clip` group MAY declare an `offset: { x?: number, y?: number }`, a distance
+in cells by which the element's content is scrolled. An element that declares
+one is a **scrolled clip**. Its descendants are laid out as they would be
+without the offset, then drawn, hit-tested (§12.4) and reported in `info`
+(§12.3) shifted left by `x` and up by `y`. An axis that the `clip` group does
+not select ignores its offset; an omitted axis is `0`.
+
+The renderer resolves each scrolled clip's **applied offset** while rendering
+the frame, on each axis the clip selects:
+
+1. The declared offset is rounded down to a whole cell, then clamped to the
+   range from `0` to the content's overflow: how far the cells its descendants
+   occupy, laid out without the offset, extend past the element's content box
+   (its layout box less padding and border). Content that fits gives a range of
+   `0` only. When the frame's caret (§7.6) is a descendant of the clip, the
+   caret's cell counts as occupied, so a caret one position past the end of the
+   text can be scrolled into view.
+2. When the frame's caret is a descendant of the clip, the offset then changes
+   by the least distance that puts the caret's cell inside the content box. A
+   caret that already sits inside leaves the offset as clamped.
+
+When scrolled clips nest around the caret, the innermost resolves first, and
+each outer clip sees the caret where the inner offsets moved it.
+
+The applied offset is a property of this frame only. The renderer keeps no
+scroll position between frames (§4.3): a caller that wants the content to stay
+where the last frame left it passes the applied offset, which `info` reports
+(§12.3), as the next frame's declared offset. A caller that declares `0` every
+frame still sees the caret kept in view, with the content scrolled no further
+than the caret needs.
+
 ### 7.6 Hardware cursor visibility and positioning
 
 A `text()` directive MAY declare a `caret` property whose value is a
@@ -415,6 +448,9 @@ If more than one `caret:` declaration is present in a frame, the renderer SHOULD
 use the first in directive order for the hardware cursor. Behavior for
 additional declarations is intentionally unspecified, leaving room for a future
 multi-cursor extension without breaking this contract.
+
+A caret inside a scrolled clip (§7.5.1) sits at its cell after the clip's
+applied offset, so it stays inside the clip's content box.
 
 This responsibility is limited to the hardware cursor's position and visibility.
 Cursor shape and blink rate remain caller-managed.
@@ -1621,7 +1657,8 @@ The `open()` constructor currently accepts the following property groups in its
 - **`cornerRadius`** — per-corner radius values, producing rounded box-drawing
   characters
 - **`clip`** — Declares the element as a clip region (see §7.5). Currently
-  accepts `horizontal: boolean` and `vertical: boolean` axis selectors.
+  accepts `horizontal: boolean` and `vertical: boolean` axis selectors, and an
+  `offset: { x?: number, y?: number }` that scrolls its content (§7.5.1).
   Originally added for scroll containers; nesting and standalone use are
   supported.
 - **`floating`** — floating-element configuration (offset, expansion, parent
@@ -1777,6 +1814,7 @@ interface RenderInfo {
 interface ElementInfo {
   bounds: BoundingBox;
   replay: Op;
+  offset?: { x: number; y: number };
 }
 
 interface BoundingBox {
@@ -1791,6 +1829,12 @@ Each `ElementInfo` provides post-layout metadata. The `bounds` field is the
 element's computed bounding box in character cells, as determined by the layout
 engine after the render transaction completes. `x` and `y` are zero-indexed from
 the top-left corner of the layout root.
+
+Descendants of a scrolled clip (§7.5.1) report their bounds at their scrolled
+position, which may lie partly or wholly outside the clip.
+
+The `offset` field is present only for a scrolled clip, and holds its applied
+offset for the frame (§7.5.1), with `0` on any axis the clip does not select.
 
 The `replay` field substitutes for the entire element as defined in §8.3.4. A
 result's `info` MUST NOT return metadata belonging to a later render.
@@ -1991,8 +2035,8 @@ _This section is non-normative. These topics are explicitly excluded from this
 specification. Their omission is intentional, not an oversight._
 
 **Scroll container API.** The underlying layout engine supports scroll
-containers. No TypeScript-side API exists for providing scroll state to the
-renderer.
+containers with momentum and wheel handling. The renderer exposes only a clip
+offset the caller declares (§7.5.1); it does not track or animate scroll state.
 
 **CSI helper for terminal setup.** No helper exists for generating paired
 apply/rollback byte arrays for terminal mode configuration.
