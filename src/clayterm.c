@@ -2440,6 +2440,9 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     }
   }
 
+  /* Clay culls against the unscrolled layout, which would drop content that
+   * only comes on screen once resolve_scrolled_clips() moves it. */
+  Clay_SetCullingEnabled(frame->scroll_count == 0);
   return Clay_EndLayout(deltaTime);
 }
 
@@ -2601,6 +2604,11 @@ static int32_t applied_offset(int32_t declared, int begin, int end, int extent,
 static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
                            int32_t start, const ScrolledClip *clip) {
   float dx = (float)clip->x, dy = (float)clip->y;
+  Clay_LayoutElement *own =
+      &ct->clay->layoutElements.internalArray[clip->element];
+  /* Clay derives the clip's own border command id from its id and child
+   * count; the border belongs to the clip's box, not its content. */
+  uint32_t border = Clay__HashNumber(clip->id, own->children.length).id;
   int depth = 0;
   for (int32_t j = start + 1; j < cmds.length; j++) {
     Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
@@ -2612,7 +2620,9 @@ static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
     }
     if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START)
       depth++;
-    if (cmd->id == clip->id)
+    if (cmd->id == clip->id ||
+        (depth == 0 && cmd->commandType == CLAY_RENDER_COMMAND_TYPE_BORDER &&
+         cmd->id == border))
       continue;
     cmd->boundingBox.x -= dx;
     cmd->boundingBox.y -= dy;

@@ -163,6 +163,60 @@ describe("clip offset", () => {
     expect(info.get("outer")?.offset).toEqual({ x: 4, y: 0 });
   });
 
+  it("draws content that starts below the screen before scrolling", async () => {
+    // 30 rows in a 4-row clip on a 6-row screen: rows 10 to 13 lie below the
+    // screen until the offset moves them up.
+    let list = (offset: Offset, caret?: number): Op[] => [
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("list", {
+        layout: { width: fixed(8), height: fixed(4), direction: "ttb" },
+        clip: { vertical: true, offset },
+      }),
+      ...Array.from({ length: 30 }, (_, i) => [
+        open(`row${i}`, { layout: { width: grow(), height: fixed(1) } }),
+        text(`row ${i}`, i === 25 && caret !== undefined ? { caret } : {}),
+        close(),
+      ]).flat(),
+      close(),
+      close(),
+    ];
+
+    let term = await createTerm({ width: 12, height: 6 });
+    let { output, info } = term.render(list({ y: 10 }));
+    let screen = print(decode(output), 12, 6).split("\n").map((l) =>
+      l.trimEnd()
+    );
+    expect(info.get("list")?.offset).toEqual({ x: 0, y: 10 });
+    expect(screen.slice(0, 4)).toEqual([
+      "row 10",
+      "row 11",
+      "row 12",
+      "row 13",
+    ]);
+
+    term = await createTerm({ width: 12, height: 6 });
+    ({ output, info } = term.render(list({ y: 0 }, 0)));
+    screen = print(decode(output), 12, 6).split("\n");
+    expect(info.get("list")?.offset).toEqual({ x: 0, y: 22 });
+    expect(screen[3].replace(/\u0332/g, "").trimEnd()).toEqual("row 25");
+  });
+
+  it("keeps the clip's own border in place", async () => {
+    let term = await createTerm({ width: 12, height: 3 });
+    let { output } = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("field", {
+        layout: { width: fixed(7), height: fixed(1) },
+        border: { left: 1, right: 1, color: "white" },
+        clip: { horizontal: true, offset: { x: 3 } },
+      }),
+      text("hello world", { wrap: 2 }),
+      close(),
+      close(),
+    ]);
+    expect(row(print(decode(output), 12, 3))).toEqual("\u2502lo wo\u2502");
+  });
+
   it("reports no offset for a clip without one", async () => {
     let term = await createTerm({ width: 12, height: 3 });
     let { info } = term.render([
