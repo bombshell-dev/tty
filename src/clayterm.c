@@ -50,6 +50,8 @@ struct Clayterm {
    * CLAYTERM_THEME_KNOWN | 0xRRGGBB, or 0 until reported. Retained across
    * resize updates. */
   uint32_t theme_fg, theme_bg;
+  /* The same words for the ANSI palette, pushed by set_palette_color(). */
+  uint32_t theme_palette[16];
   /* max_colors evidence; the terminfo-spec §7.1 baseline is 256. */
   uint32_t colors;
   Graphics graphics;
@@ -209,16 +211,16 @@ static uint32_t symbolic_cell(uint32_t paint) {
 }
 
 /* The RGB a cell color shows, when the renderer knows it: sRGB, or a terminal
- * default the theme has reported. Palette entries are never known. */
+ * default or palette entry the theme has reported. */
 static bool known_rgb(const struct Clayterm *ct, uint32_t cell, int fg,
                       uint32_t *rgb) {
   if (!(cell & ATTR_DEFAULT)) {
     *rgb = cell & COLOR_MASK;
     return true;
   }
-  if (cell & ATTR_PALETTE)
-    return false;
-  uint32_t theme = fg ? ct->theme_fg : ct->theme_bg;
+  uint32_t theme = (cell & ATTR_PALETTE) ? ct->theme_palette[cell & 0xff]
+                   : fg                  ? ct->theme_fg
+                                         : ct->theme_bg;
   if (!(theme & CLAYTERM_THEME_KNOWN))
     return false;
   *rgb = theme & COLOR_MASK;
@@ -1813,6 +1815,11 @@ void remove_asset(struct Clayterm *ct, uint32_t id) {
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg) {
   ct->theme_fg = fg;
   ct->theme_bg = bg;
+}
+
+void set_palette_color(struct Clayterm *ct, uint32_t index, uint32_t color) {
+  if (index < 16)
+    ct->theme_palette[index] = color;
 }
 
 /* Assemble the current runlist in one walk of the transfer buffer. Fresh

@@ -29,24 +29,45 @@ static float ease_in_out(float t) {
 
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
+/* Replace a terminal-themed color with the RGB value the terminal reported
+ * for it. Returns false when it has not. Only backgrounds carry these colors
+ * into a transition, so the default is the default background. */
+static bool reported_color(struct Clayterm *ct, Clay_Color *c) {
+  if (!ct_color_is_terminal(*c))
+    return true;
+  uint32_t rgb;
+  if (!known_rgb(ct, symbolic_cell(clay_paint(*c, 0, 1)), 0, &rgb))
+    return false;
+  *c = clay_color(0xff000000u | rgb);
+  return true;
+}
+
+/* The endpoints stay as declared, so a terminal-themed one is emitted as its
+ * own SGR code (transitions-spec 7.4). */
 static Clay_Color lerp_color(Clay_Color a, Clay_Color b, float t) {
-  if (ct_color_is_terminal(a) || ct_color_is_terminal(b))
+  if (t <= 0.0f)
+    return a;
+  if (t >= 1.0f || (a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a))
+    return b;
+  Clay_Color from = a, to = b;
+  struct Clayterm *ct = Clay_GetCurrentContext()->errorHandler.userData;
+  if (!reported_color(ct, &from) || !reported_color(ct, &to))
     return t < 0.5f ? a : b;
   Clay_Color out;
-  out.a = lerpf(a.a, b.a, t);
-  if (a.a == b.a || out.a <= 0) {
-    out.r = lerpf(a.r, b.r, t);
-    out.g = lerpf(a.g, b.g, t);
-    out.b = lerpf(a.b, b.b, t);
+  out.a = lerpf(from.a, to.a, t);
+  if (from.a == to.a || out.a <= 0) {
+    out.r = lerpf(from.r, to.r, t);
+    out.g = lerpf(from.g, to.g, t);
+    out.b = lerpf(from.b, to.b, t);
     return out;
   }
   /* Weighted by alpha (transitions-spec 7.5). Rounded, because the division
    * can land just under a whole channel value and cells truncate. */
-  float from = a.a * (1.0f - t) / out.a;
-  float to = b.a * t / out.a;
-  out.r = __builtin_floorf(a.r * from + b.r * to + 0.5f);
-  out.g = __builtin_floorf(a.g * from + b.g * to + 0.5f);
-  out.b = __builtin_floorf(a.b * from + b.b * to + 0.5f);
+  float wa = from.a * (1.0f - t) / out.a;
+  float wb = to.a * t / out.a;
+  out.r = __builtin_floorf(from.r * wa + to.r * wb + 0.5f);
+  out.g = __builtin_floorf(from.g * wa + to.g * wb + 0.5f);
+  out.b = __builtin_floorf(from.b * wa + to.b * wb + 0.5f);
   return out;
 }
 

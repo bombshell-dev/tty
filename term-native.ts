@@ -34,10 +34,11 @@ export interface RenderRgb {
   b: number;
 }
 
-/** Probed theme colors the renderer resolves system colors against. */
+/** Probed theme colors the renderer resolves and interpolates system colors with. */
 export interface RenderTheme {
   foreground?: RenderRgb;
   background?: RenderRgb;
+  palette: readonly (RenderRgb | undefined)[];
 }
 
 /* THEME_KNOWN | 0xRRGGBB, or 0 while the color is unprobed (clayterm.h). */
@@ -205,6 +206,7 @@ export async function createTermNative(
     set_capabilities(ct: number, caps: number, colors: number): void;
     set_cell_size(ct: number, w: number, h: number): void;
     set_theme(ct: number, fg: number, bg: number): void;
+    set_palette_color(ct: number, index: number, color: number): void;
     set_asset_limit(ct: number, bytes: number): void;
     set_assets_base(ct: number, base: number): number;
     add_asset(
@@ -325,6 +327,9 @@ export async function createTermNative(
         statePtr!,
         themeWord(theme.foreground),
         themeWord(theme.background),
+      );
+      theme.palette.forEach((color, index) =>
+        ct.set_palette_color(statePtr!, index, themeWord(color))
       );
     },
     setTitle(title: string | undefined): void {

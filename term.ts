@@ -57,6 +57,8 @@ export interface RuntimeCapabilities extends Capabilities {
     readonly background?: Rgb;
     readonly cursor?: Rgb;
     readonly scheme?: "dark" | "light";
+    /** The 16 ANSI palette entries; `undefined` until the terminal reports one. */
+    readonly palette: readonly (Rgb | undefined)[];
   };
 }
 
@@ -89,6 +91,17 @@ function applyUpdate(
     case "cursor-color":
       next = { ...current, theme: { ...current.theme, cursor: event.value } };
       break;
+    case "palette-color": {
+      let { index, color } = event.value;
+      let palette = current.theme.palette.map((entry, i) =>
+        i === index ? Object.freeze({ ...color }) : entry
+      );
+      next = {
+        ...current,
+        theme: { ...current.theme, palette: Object.freeze(palette) },
+      };
+      break;
+    }
     case "colordepth": {
       let trueColor = event.value === "truecolor";
       next = { ...current, trueColor };
@@ -138,7 +151,9 @@ function runtimeFromStatic(caps: Capabilities): RuntimeCapabilities {
     kittyKeyboard: false,
     kittyKeyboardFlags: Object.freeze([]),
     kittyGraphics: false,
-    theme: Object.freeze({}),
+    theme: Object.freeze({
+      palette: Object.freeze(Array<undefined>(16).fill(undefined)),
+    }),
   });
 }
 
@@ -474,7 +489,8 @@ export async function createTerm(options: TermOptions): Promise<Term> {
         }
         if (
           next.theme.foreground !== currentCaps.theme.foreground ||
-          next.theme.background !== currentCaps.theme.background
+          next.theme.background !== currentCaps.theme.background ||
+          next.theme.palette !== currentCaps.theme.palette
         ) {
           native.setTheme(next.theme);
         }

@@ -17,6 +17,7 @@ EXPORTS = \
   -Wl,--export=clayterm_resize \
   -Wl,--export=set_capabilities \
   -Wl,--export=set_theme \
+  -Wl,--export=set_palette_color \
   -Wl,--export=set_cell_size \
   -Wl,--export=set_asset_limit \
   -Wl,--export=set_assets_base \

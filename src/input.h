@@ -69,7 +69,8 @@
  * carries the payload: for colors, packed 0x00RRGGBB; for booleans,
  * 1=true/0=false; for colordepth, 0="16", 1="256", 2="truecolor"; for
  * color-scheme, COLOR_SCHEME_*; for kitty keyboard flags, the
- * progressive-enhancement bits (KITTY_FLAGS_MASK). */
+ * progressive-enhancement bits (KITTY_FLAGS_MASK); for palette-color, the
+ * color with the entry's index in the top byte (0xNNRRGGBB). */
 #define CAP_FOREGROUND_COLOR 1
 #define CAP_BACKGROUND_COLOR 2
 #define CAP_CURSOR_COLOR 3
@@ -83,6 +84,7 @@
 /* Pixel sizes travel in the w and h fields instead of ch. */
 #define CAP_TEXT_AREA_SIZE 11
 #define CAP_CELL_SIZE 12
+#define CAP_PALETTE_COLOR 13
 
 /* CAP_COLOR_SCHEME ch values (DECDSR 997 Ps). */
 #define COLOR_SCHEME_DARK 1

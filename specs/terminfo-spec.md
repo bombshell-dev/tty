@@ -268,6 +268,11 @@ type CapabilityEvent =
   }
   | {
     readonly type: "capability";
+    readonly key: "palette-color";
+    readonly value: PaletteColor;
+  }
+  | {
+    readonly type: "capability";
     readonly key: "colordepth";
     readonly value: ColorDepth;
   }
@@ -316,6 +321,11 @@ interface PixelSize {
   readonly width: number;
   readonly height: number;
 }
+
+interface PaletteColor {
+  readonly index: number; // 0–15
+  readonly color: Rgb;
+}
 ```
 
 Each variant maps to at least one probe query. The `key` identifies the
@@ -327,6 +337,7 @@ capability; the `value` is the terminal's answer. Capability references per
 | `foreground-color`     | OSC 10                             | [`osc-10-fg-color-query`](https://terminfo.dev/extensions/osc-10-fg-color-query)                |
 | `background-color`     | OSC 11                             | [`osc-11-bg-color-query`](https://terminfo.dev/extensions/osc-11-bg-color-query)                |
 | `cursor-color`         | OSC 12 or OSC 21                   | [`osc-12-cursor-color`](https://terminfo.dev/extensions/osc-12-cursor-color)                    |
+| `palette-color`        | OSC 4                              | —                                                                                               |
 | `colordepth`           | XTGETTCAP `RGB`/`Tc`               | [`24-bit-truecolor`](https://terminfo.dev/extensions/24-bit-truecolor)                          |
 | `color-scheme`         | DECDSR 996                         | [`mode-2031-color-scheme`](https://terminfo.dev/modes/mode-2031-color-scheme)                   |
 | `sync-output`          | DECRPM mode 2026; XTGETTCAP `Sync` | [`decset-2026-synchronized-output`](https://terminfo.dev/modes/decset-2026-synchronized-output) |
@@ -339,6 +350,14 @@ capability; the `value` is the terminal's answer. Capability references per
 
 **Color values.** `Rgb` values in probe responses MUST be recognized in at least
 the `rgb:RR/GG/BB` (1–4 hex digits per channel) and `#`-hash forms.
+
+**OSC 4.** The terminal answers each palette query with `OSC 4 ; n ; color`,
+terminated by BEL or ST. The parser emits
+`{ key: "palette-color", value: { index: n, color } }` for each reply, in
+arrival order, and does not collect replies into a set: a terminal may answer
+some entries and ignore others. A reply with an index above 15, no index, an
+unrecognized color, or more than one index and color pair is consumed and emits
+no event.
 
 **`colordepth` denial.** When XTGETTCAP replies with an invalid-capability
 response for both `RGB` and `Tc`, the parser emits
@@ -435,9 +454,18 @@ interface RuntimeCapabilities extends Capabilities {
     readonly background?: Rgb;
     readonly cursor?: Rgb;
     readonly scheme?: "dark" | "light";
+    readonly palette: readonly (Rgb | undefined)[];
   };
 }
 ```
+
+`theme.palette` always has 16 elements, one per ANSI palette entry, indexed by
+entry number. An element is `undefined` until a `palette-color` event reports
+that entry, and then holds the latest reported color. Entries are independent:
+an event changes its own element only, and an unreported entry is never filled
+in from a nominal palette. An event whose index is not an integer from 0 to 15
+changes nothing. Consumers are the transitions of Transitions Specification
+§7.4.
 
 `kittyKeyboardFlags` starts as an empty list and holds the value of the latest
 `kitty-keyboard-flags` event.
@@ -454,7 +482,7 @@ latest `color-scheme` event and is absent until one arrives.
 arrives. A `cell-size` event sets it to the event's value. A `text-area-size`
 event sets it to the text area divided by the grid dimensions the Term holds
 when the event is folded, each axis rounded down; a result of zero in either
-axis leaves `cellSize` unchanged. The probe orders query 13 after query 12, so a
+axis leaves `cellSize` unchanged. The probe orders query 14 after query 13, so a
 terminal that answers both ends with the cell size it reports directly.
 
 A resize leaves `cellSize` unchanged. A font size change resizes the cell, so a
@@ -556,17 +584,18 @@ order:
 | 1  | Foreground color    | `OSC 10 ; ? BEL`                                     | `foreground-color`    |
 | 2  | Background color    | `OSC 11 ; ? BEL`                                     | `background-color`    |
 | 3  | Cursor color        | `OSC 12 ; ? BEL`                                     | `cursor-color`        |
-| 4  | Kitty color         | `OSC 21 ; foreground=? ; background=? ; cursor=? ST` | (per field, see §6.3) |
-| 5  | Pointer shape       | `OSC 22 ; ?__current__ ST`                           | `pointer-shape`       |
-| 6  | Truecolor caps      | `DCS + q 524742 ; 5463 ST` (XTGETTCAP `RGB;Tc`)      | `colordepth`          |
-| 7  | Synchronized output | `CSI ? 2026 $ p` (DECRQM)                            | `sync-output`         |
-| 8  | Sync terminfo cap   | `DCS + q 53796e63 ST` (XTGETTCAP `Sync`)             | `sync-output`         |
-| 9  | Kitty keyboard      | `CSI ? u`                                            | `kitty-keyboard`      |
-| 10 | Kitty graphics      | `APC _G i=31,s=1,v=1,a=q,t=d,f=24 ; AAAA ST`         | `kitty-graphics`      |
-| 11 | Color scheme        | `CSI ? 996 n` (DECDSR)                               | `color-scheme`        |
-| 12 | Text area size      | `CSI 14 t` (XTWINOPS)                                | `text-area-size`      |
-| 13 | Cell size           | `CSI 16 t` (XTWINOPS)                                | `cell-size`           |
-| 14 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
+| 4  | Palette colors      | `OSC 4 ; n ; ? ST`, once for each `n` from 0 to 15   | `palette-color`       |
+| 5  | Kitty color         | `OSC 21 ; foreground=? ; background=? ; cursor=? ST` | (per field, see §6.3) |
+| 6  | Pointer shape       | `OSC 22 ; ?__current__ ST`                           | `pointer-shape`       |
+| 7  | Truecolor caps      | `DCS + q 524742 ; 5463 ST` (XTGETTCAP `RGB;Tc`)      | `colordepth`          |
+| 8  | Synchronized output | `CSI ? 2026 $ p` (DECRQM)                            | `sync-output`         |
+| 9  | Sync terminfo cap   | `DCS + q 53796e63 ST` (XTGETTCAP `Sync`)             | `sync-output`         |
+| 10 | Kitty keyboard      | `CSI ? u`                                            | `kitty-keyboard`      |
+| 11 | Kitty graphics      | `APC _G i=31,s=1,v=1,a=q,t=d,f=24 ; AAAA ST`         | `kitty-graphics`      |
+| 12 | Color scheme        | `CSI ? 996 n` (DECDSR)                               | `color-scheme`        |
+| 13 | Text area size      | `CSI 14 t` (XTWINOPS)                                | `text-area-size`      |
+| 14 | Cell size           | `CSI 16 t` (XTWINOPS)                                | `cell-size`           |
+| 15 | **Fence:** DA1      | `CSI c`                                              | `probe-complete`      |
 
 Terminals answer queries in order and ignore queries they do not understand. DA1
 is answered by every terminal, so its response marks the probe complete. Any
@@ -614,6 +643,12 @@ keyboard flags. A host that pushes flags (for example `CSI > 11 u`) and needs to
 know which ones the terminal honors writes the probe again after the push. The
 `kitty-keyboard-flags` event from that batch reports the flags in effect, and
 its `ProbeCompleteEvent` marks the point after which no reply will arrive.
+
+Theme colors can change, and replies can be lost: a terminal that is not visible
+may drop queries instead of answering them later. A host writes the probe again
+to ask again, for example after a `color-scheme` event, or when the terminal
+gains focus and no `ProbeCompleteEvent` has arrived. Every reply overwrites the
+value it reports, and a query left unanswered keeps the value already held.
 
 The color-scheme subscription (mode 2031) is host state as well. The probe asks
 for the current scheme once and does not subscribe. A host that wants later
@@ -770,15 +805,20 @@ value twice. There is no shared memory and no attachment guard.
 
 _Non-normative._
 
-**OSC 4 palette queries.** The 256-entry palette is not probed; the theme group
-covers foreground, background, and cursor (OSC 10/11/12) only.
+**Palette entries 16–255.** The probe asks for entries 0–15 only, because no
+directive names the others.
+
+**Narrowing against the reported palette.** The `"16"` color tier maps sRGB
+colors against a nominal palette (Color Encoding Specification §7.1). Mapping
+against `theme.palette`, `theme.foreground`, and `theme.background` instead
+needs a rule for entries the terminal has not reported.
 
 **Unsolicited color reports (DECSET 2510).** Mode 2031 reports dark/light
 polarity only, not colors. Tracked color queries, where a one-time OSC query
 re-reports its value whenever the color changes, would deliver fresh theme
 colors without a re-query. Until a consumer needs value-level notifications, a
-host re-sends `OSC 10 ; ? BEL` and `OSC 11 ; ? BEL` after a `color-scheme`
-event.
+host re-sends the color queries, or the whole probe, after a `color-scheme`
+event (§9.3).
 
 **XTVERSION / DA2 / DA3 identity parsing.** The DA1 reply is used purely as a
 fence; terminal identification is not extracted.

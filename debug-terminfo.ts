@@ -75,6 +75,7 @@ const markers: [string, string][] = [
   ["foreground (OSC 10)", "\x1b]10;"],
   ["background (OSC 11)", "\x1b]11;"],
   ["cursor color (OSC 12)", "\x1b]12;"],
+  ["palette colors (OSC 4)", "\x1b]4;"],
   ["colors (OSC 21)", "\x1b]21;"],
   ["POINTER SHAPE (OSC 22)", "\x1b]22;"],
   ["XTGETTCAP (DCS)", "\x1bP"],

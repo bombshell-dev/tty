@@ -452,6 +452,29 @@ describe("system colors", () => {
       .toBe("\x1b[0m\x1b[34m\x1b[100mHi\x1b[0m      ");
   });
 
+  it("emits a palette color as its entry once the terminal reports its RGB", async () => {
+    let term = await createTerm({
+      width: 2,
+      height: 1,
+      terminfo: TRUECOLOR_INFO,
+    });
+    let ops = [
+      open("box", { layout: { width: fixed(2), height: fixed(1) } }),
+      text("Hi", { color: "-ansi-magenta", bg: "-ansi-blue" }),
+      close(),
+    ];
+    let first = decode(term.render(ops).output);
+    expect(first).toBe("\x1b[0m\x1b[35m\x1b[44m\x1b[1;1HHi");
+    term.update([4, 5].map((index) => ({
+      type: "capability",
+      key: "palette-color",
+      value: { index, color: { r: 1, g: 2, b: 3 } },
+    })));
+    expect(decode(term.render(ops).output)).toBe("");
+    term.update([{ type: "resize", width: 2, height: 2 }]);
+    expect(decode(term.render(ops).output)).toContain("\x1b[35m\x1b[44m");
+  });
+
   it("combines palette colors with text attributes", async () => {
     expect(await textFrame({ color: "-ansi-magenta", attrs: 0x01 })).toBe(
       "\x1b[0m\x1b[1m\x1b[35mHi\x1b[0m      ",

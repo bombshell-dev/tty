@@ -52,7 +52,8 @@ struct Clayterm;
 #define CLAYTERM_COLOR_BG_DEFAULT 0x400u
 #define CLAYTERM_COLOR_CURRENT 0x800u
 
-/* Theme words for set_theme(): THEME_KNOWN | 0xRRGGBB, or 0 when unprobed. */
+/* Theme words for set_theme() and set_palette_color(): THEME_KNOWN | 0xRRGGBB,
+ * or 0 when unprobed. */
 #define CLAYTERM_THEME_KNOWN 0x01000000u
 
 #define CLAYTERM_REDUCE_OK 0
@@ -70,6 +71,8 @@ void set_capabilities(struct Clayterm *ct, uint32_t caps, uint32_t colors);
 /* One cell in device pixels, or 0 by 0 while unknown. */
 void set_cell_size(struct Clayterm *ct, int w, int h);
 void set_theme(struct Clayterm *ct, uint32_t fg, uint32_t bg);
+/* An index above 15 is ignored. */
+void set_palette_color(struct Clayterm *ct, uint32_t index, uint32_t color);
 /* Assets live right above the transfer buffer. The host calls set_assets_base()
  * with the address past that buffer after clayterm_init() and before every
  * clayterm_resize(); it returns 0 when memory cannot grow. */

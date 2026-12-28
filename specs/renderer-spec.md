@@ -848,13 +848,14 @@ happens before color encoding: the renderer encodes the composited result for
 the active color tier ([Color Encoding Specification](color-encoding-spec.md)
 §7.4).
 
-A destination's RGB is known when it is an sRGB color, or a terminal default
-color that the theme has reported: `theme.background` for the default background
-and `theme.foreground` for the default foreground, from the theme in effect when
-the frame renders (terminfo-spec §6.4).
+A destination's RGB is known when it is an sRGB color, or a terminal-themed
+color that the theme has reported: `theme.background` for the default
+background, `theme.foreground` for the default foreground, and
+`theme.palette[n]` for palette entry `n`, from the theme in effect when the
+frame renders (terminfo-spec §6.4).
 
-**Unknown destinations.** A palette entry, or a terminal default color the theme
-has not reported, has no RGB value the renderer can blend with, and the renderer
+**Unknown destinations.** A palette entry or terminal default color the theme
+has not reported has no RGB value the renderer can blend with, and the renderer
 never guesses one (§8.5). Over such a destination, the result is whichever of
 the two colors the source is nearer to:
 
@@ -862,8 +863,8 @@ the two colors the source is nearer to:
 - `α < 128`: the destination, unchanged. It stays terminal-themed and emits as
   §8.5 specifies.
 
-This is the same rule terminal-themed colors follow in transitions (Transitions
-Specification §7.4).
+This is the same rule unreported terminal-themed colors follow in transitions
+(Transitions Specification §7.4).
 
 A glyph's foreground or a line over an unknown background is the exception: it
 takes the source color, opaque, at any `α > 0`. Its nearer endpoint below
@@ -904,16 +905,16 @@ attributes.
 side (§7.15) composite over the cell's background like a glyph's foreground,
 after any background from the same directive has been applied.
 
-**Terminal defaults in output.** A cell whose color is still a terminal default
-(nothing was drawn over it, or only colors with `α = 0`, or colors with
-`α < 128` over an unreported default) MUST be emitted as that default, so the
-terminal's own color shows. A cell whose color results from blending MUST be
-emitted as an explicit color.
+**Terminal-themed colors in output.** A cell whose color is still a terminal
+default or a palette entry (nothing was drawn over it, or only colors with
+`α = 0`, or colors with `α < 128` over an unreported color) MUST be emitted as
+that default or entry, so the terminal's own color shows. A cell whose color
+results from blending MUST be emitted as an explicit color.
 
 **Theme changes.** Compositing reads the theme at render time. A `term.update()`
-that changes `theme.foreground` or `theme.background` (§7.7) takes effect on the
-next `render()`, and cells whose composited color changes are re-emitted by
-normal diffing (§4.4).
+that changes `theme.foreground`, `theme.background`, or `theme.palette` (§7.7)
+takes effect on the next `render()`, and cells whose composited color changes
+are re-emitted by normal diffing (§4.4).
 
 **Line mode.** Compositing is identical in line mode (§8.2.2).
 
@@ -1186,8 +1187,16 @@ below). It is accepted at every color field, including `open({ color })` and
 **System colors.** System colors resolve to colors the terminal's theme controls
 rather than to sRGB values: either the terminal's default foreground or
 background color, or an entry of the terminal's ANSI 16-color palette. The
-renderer never learns the RGB value of a terminal-themed color; the terminal
-applies its own theme when it draws the cell.
+renderer emits the reference, and the terminal applies its own theme when it
+draws the cell.
+
+A terminal can report the RGB values behind these references
+(`RuntimeCapabilities.theme`, terminfo-spec §6.4). The renderer uses a reported
+value only to compute a color the terminal cannot name: a translucent color
+blended over the reference (§7.16), or an intermediate color of a transition
+(Transitions Specification §7.4). A field that resolves to a palette entry is
+always emitted as that entry, whether or not its RGB value is known. The
+renderer never guesses the value of an entry the terminal has not reported.
 
 Two system colors are CSS Color 4 keywords: `Canvas` resolves to the terminal
 default background and `CanvasText` to the terminal default foreground. The

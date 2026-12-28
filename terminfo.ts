@@ -83,6 +83,7 @@ const PROBE = encoder.encode(
   "\x1b]10;?\x07" +
     "\x1b]11;?\x07" +
     "\x1b]12;?\x07" +
+    Array.from({ length: 16 }, (_, n) => `\x1b]4;${n};?\x1b\\`).join("") +
     "\x1b]21;foreground=?;background=?;cursor=?\x1b\\" +
     "\x1b]22;?__current__\x1b\\" +
     "\x1bP+q524742;5463\x1b\\" +

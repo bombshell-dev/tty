@@ -178,11 +178,11 @@ ignored. Terminfo key sequences longer than 16 bytes are ignored.
 
 During a normal scan — with responses potentially interleaved with user input —
 the parser MUST recognize and consume the probe responses listed in Terminfo
-Specification §9.1: OSC 10/11/12 theme color reports, OSC 21 kitty color
-reports, OSC 22 pointer shape reports, XTGETTCAP DCS replies, DECRPM mode-2026
-reports, DECDSR color-scheme reports (`CSI ? 997 ; Ps n`), kitty keyboard flag
-reports, kitty graphics APC replies, XTWINOPS text-area and cell size reports,
-and the DA1 device attributes report.
+Specification §9.1: OSC 4 palette color reports, OSC 10/11/12 theme color
+reports, OSC 21 kitty color reports, OSC 22 pointer shape reports, XTGETTCAP DCS
+replies, DECRPM mode-2026 reports, DECDSR color-scheme reports
+(`CSI ? 997 ; Ps n`), kitty keyboard flag reports, kitty graphics APC replies,
+XTWINOPS text-area and cell size reports, and the DA1 device attributes report.
 
 For each recognized response the parser MUST emit a `CapabilityEvent` in the
 `scan()` return value, per Terminfo Specification §6.3 and TINV-6. The DA1
@@ -197,9 +197,9 @@ and consumed so stray replies never corrupt the event stream.
 ### 6.3 Response termination
 
 OSC, DCS, and APC responses are terminated by BEL (`0x07`) or ST (`ESC \`). Once
-the parser has recognized a response header — `ESC ] Ps ;` with `Ps` one of 10,
-11, 12, 21, or 22; `ESC P 0 + r` or `ESC P 1 + r`; or `ESC _ G` — the following
-bytes end the response early instead:
+the parser has recognized a response header — `ESC ] Ps ;` with `Ps` one of 4,
+10, 11, 12, 21, or 22; `ESC P 0 + r` or `ESC P 1 + r`; or `ESC _ G` — the
+following bytes end the response early instead:
 
 - any other C0 control: `0x00`–`0x06`, `0x08`–`0x1A`, `0x1C`–`0x1F`;
 - DEL (`0x7F`);
