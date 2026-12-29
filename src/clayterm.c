@@ -312,6 +312,9 @@ static void tint(struct Clayterm *ct, Cell *c, uint32_t paint) {
   uint32_t style = c->fg & ATTR_STYLE;
   uint32_t fg = c->fg & ~ATTR_STYLE;
   uint32_t rgb;
+  /* A later edge can expose the unblended ink or paper again. */
+  if (c->edge_side)
+    c->original = composite(ct, paint, c->original, 0, 0);
   if (c->edge_side != 0 || known_rgb(ct, fg, 1, &rgb))
     c->fg = composite(ct, paint, fg, 1, 0) | style;
   uint32_t flags = c->ul & UL_FLAGS;
@@ -1111,18 +1114,16 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
    * exposed. The old glyph's background may be the hidden fill. */
   bool gap = shared > 0 && shared < 8;
   bool covers_edge = cell->edge_side == side && n >= cell->eighths;
-  if (gap || covers_edge) {
-    paper = cell->paper_fg ? cell->fg : cell->bg;
-    if (!cell->blended_ink && !(paper & ATTR_DEFAULT))
-      paper = cell->original_rgb;
-  }
+  if (gap || covers_edge)
+    paper = cell->blended_ink ? (cell->paper_fg ? cell->fg : cell->bg)
+                              : cell->original;
 
   /* A block has room for one ink and the paper between the boxes. Keep
    * the larger portion, preferring the upper or left one on a tie. */
   if (gap && (cell->eighths > n || (cell->eighths == n && side < 0))) {
     side = cell->edge_side;
     n = cell->eighths;
-    fill = cell->blended_ink ? cell->original_rgb
+    fill = cell->blended_ink ? cell->original
                              : (cell->paper_fg ? cell->bg : cell->fg);
   }
 
@@ -1158,7 +1159,7 @@ static void edge_cell(struct Clayterm *ct, int x, int y, EdgeSide side,
   cell->eighths = n;
   cell->paper_fg = swap;
   cell->blended_ink = false;
-  cell->original_rgb = paper;
+  cell->original = paper;
 }
 
 /* A covered corner draws nothing, but text on it takes the fill. Under a
@@ -1332,7 +1333,7 @@ static bool fit_cell(struct Clayterm *ct, const PaintRun *run, int x, int y,
       /* A solid cell keeps only its background color. */
       c->paper_fg = block.fg != block.bg && paper_fg;
       c->blended_ink = block.fg == block.bg || n == 0 || amount < n / 8.f;
-      c->original_rgb = c->blended_ink ? run->fills[0].color : paper;
+      c->original = c->blended_ink ? run->fills[0].color : paper;
     }
   }
   c->kept_bg = kept_bg;
@@ -1420,26 +1421,15 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
     fit_cell(ct, run, xi1, yi1, 0, 0);
 }
 
-/* Adjust the paint command before both text_covers and render_text read it.
- * The layout and hit-test bounds stay where Clay placed them. */
+/* Lines of one text share a TextStyle. Move them as a unit before
+ * text_covers and render_text read them, leaving layout and hit tests alone. */
 static void place_label(struct Clayterm *ct, const Clay_RenderCommand *box,
-                        Clay_RenderCommand *line) {
+                        Clay_RenderCommand *first,
+                        const Clay_RenderCommand *limit) {
   Clay_BoundingBox b = box->boundingBox;
   int left = (int)__builtin_ceilf(b.x);
   int right = (int)(b.x + b.width);
-  int y = cell_edge(line->boundingBox.y);
-  if ((left == b.x && right == b.x + b.width) || y < b.y ||
-      y + 1 > b.y + b.height)
-    return;
-
-  int x = cell_edge(line->boundingBox.x);
-  Clay_StringSlice text = line->renderData.text.stringContents;
-  int width = text_width(text.chars, text.length);
-  if (width > right - left || x < cell_edge(b.x) ||
-      x + width > cell_edge(b.x + b.width))
-    return;
-  int shift = x < left ? 1 : x + width > right ? -1 : 0;
-  if (!shift)
+  if (left == b.x && right == b.x + b.width)
     return;
 
   /* Adjacent paint commands need not be parent and child. */
@@ -1448,8 +1438,32 @@ static void place_label(struct Clayterm *ct, const Clay_RenderCommand *box,
     return;
   Clay_LayoutElement *child =
       &ct->clay->layoutElements.internalArray[parent->children.elements[0]];
-  if (child->isTextElement && child->textConfig.userData == line->userData)
-    line->boundingBox.x = x + shift;
+  if (!child->isTextElement || child->textConfig.userData != first->userData)
+    return;
+
+  int start = right, end = left;
+  Clay_RenderCommand *line = first;
+  for (; line < limit && line->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT &&
+         line->userData == first->userData;
+       line++) {
+    int y = cell_edge(line->boundingBox.y);
+    if (y < b.y || y + 1 > b.y + b.height)
+      return;
+    int x = cell_edge(line->boundingBox.x);
+    Clay_StringSlice text = line->renderData.text.stringContents;
+    int last = x + text_width(text.chars, text.length);
+    if (x < start)
+      start = x;
+    if (last > end)
+      end = last;
+  }
+  if (start < cell_edge(b.x) || end > cell_edge(b.x + b.width))
+    return;
+  int shift = start < left ? 1 : end > right ? -1 : 0;
+  if (!shift || start + shift < left || end + shift > right)
+    return;
+  for (Clay_RenderCommand *p = first; p < line; p++)
+    p->boundingBox.x = cell_edge(p->boundingBox.x) + shift;
 }
 
 static bool begin_paint_run(struct Clayterm *ct, PaintRun *run,
@@ -1460,7 +1474,8 @@ static bool begin_paint_run(struct Clayterm *ct, PaintRun *run,
   int count = 1;
   for (Clay_RenderCommand *p = first + 1; p < limit; p++) {
     if (p->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
-      place_label(ct, run->end - 1, p);
+      if (p == run->end)
+        place_label(ct, p - 1, p, limit);
       continue;
     }
     if (!plain_box(ct, p))

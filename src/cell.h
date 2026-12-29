@@ -37,7 +37,7 @@ typedef struct {
   /* An ordinary edge may expose a gap later. Keep the original ink when
    * fitting blended it into the paper, otherwise keep the original paper. */
   uint32_t blended_ink : 1;
-  uint32_t original_rgb : 24;
+  uint32_t original; /* RGB or terminal-themed paper */
 } Cell;
 
 /* Attribute flags (packed into high byte of fg) */

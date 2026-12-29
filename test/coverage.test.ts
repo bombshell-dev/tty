@@ -244,6 +244,19 @@ describe("cell coverage", () => {
       }
     });
 
+    it("keeps the tint on the original ink and paper when a gap opens", async () => {
+      let tint = box("tint", "#0000ff80", 1, 2);
+      let right = box("fixed", "#00ff00", 1.75, 3, { ordinary: true });
+      let gap = text("▍", { color: "#7f0080", bg: "#09098b" });
+      // The first edge rounds up, the second down, the third uses no fit.
+      for (let amount of [5 / 16, 13 / 32, 3 / 8]) {
+        let left = box("red", "#ff0000", 0, 1 + amount, {
+          ordinary: amount === 3 / 8,
+        });
+        await expectMiddle(gap, left, tint, right);
+      }
+    });
+
     it("keeps the right half's original colors when a gap opens on its left", async () => {
       let left = box("fixed", "#ff0000", 0, 1.25, { ordinary: true });
       let gap = text("▌", { color: paper, bg: "#00ff00" });
@@ -396,6 +409,37 @@ describe("cell coverage", () => {
           label: text("XY", { bg: "#0000ff" }),
         }),
         box("red", "#ff0000", 0, 1.3125),
+      );
+    });
+
+    it("moves every line of a label together or leaves them all in place", async () => {
+      let term = await createTerm({
+        width: 15,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      function paragraph(middle: string) {
+        let frame = term.render([
+          open("root", {
+            layout: { width: grow(), height: grow() },
+            bg: paper,
+          }),
+          open("box", {
+            layout: { width: fixed(12), height: fixed(3) },
+            floating: { x: 1.25, attachTo: "parent" },
+            bg: "#ff0000",
+          }),
+          text(["save", middle, "or go back"].join("\n")),
+          close(),
+          close(),
+        ], { mode: "line" });
+        return trim(print(decode(frame.output), 15, 3));
+      }
+      expect(paragraph("your changes")).toEqual(
+        [" save        ▎", " your changes▎", " or go back  ▎"].join("\n"),
+      );
+      expect(paragraph("changes")).toEqual(
+        [" ▎save       ▎", " ▎changes    ▎", " ▎or go back ▎"].join("\n"),
       );
     });
 

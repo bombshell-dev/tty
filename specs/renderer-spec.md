@@ -681,7 +681,8 @@ inside a box leaves the fit at a distant edge unchanged. Later paint hides
 earlier paint wherever they overlap. A fully hidden fill has no effect on glyph
 choice or color. A rectangle that fills the whole cell becomes the paper for
 subsequent fills. When a single fitted edge shares a gap with an ordinary edge,
-apply the ordinary gap rule to the original colors before blending.
+apply the ordinary gap rule to the original colors before blending. A
+translucent background over the edge tints those colors too.
 
 - Show a single straight edge with the nearest block between one and seven
   eighths, even when the actual coverage rounds to zero or eight eighths. When
@@ -705,10 +706,10 @@ apply the ordinary gap rule to the original colors before blending.
 
 **Labels.** When such a rectangle contains a single text label as its only
 layout child, keep the label off the fractional left and right edges. If a line
-would replace an edge, move it one column inward only if the entire line then
-fits in whole cells of the rectangle. Otherwise keep its covered-cell position.
-This changes only where the line and its caret are drawn. Layout and pointer hit
-testing still use the original bounds.
+would replace an edge, move the entire label one column inward only if every
+line then fits in whole cells of the rectangle. Otherwise leave every line in
+its covered-cell position. This changes only where the label and its caret are
+drawn. Layout and pointer hit testing still use the original bounds.
 
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
 its covered cells. So does the background of an element that declares a border
