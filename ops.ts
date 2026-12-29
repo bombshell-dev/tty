@@ -1,8 +1,15 @@
 import type { names } from "hueful";
 import { isCurrentColor, resolveColor, type systemColors } from "./color.ts";
+import {
+  type Axis,
+  type Length,
+  parsePercentage,
+  type Size,
+  toCells,
+} from "./length.ts";
 import { type PointerShape, pointerShapeIndex } from "./pointer-shape.ts";
 
-export type { PointerShape };
+export type { Length, PointerShape, Size };
 
 export type TransitionProperty =
   | "x"
@@ -70,23 +77,38 @@ const CURRENT = 0x800;
 
 const encoder = new TextEncoder();
 
-function packAxis(view: DataView, offset: number, axis: SizingAxis): number {
+/** A CSS size as a sizing axis: a length fixes it, a percentage is of the parent. */
+function toSizing(size: SizingAxis | Size | undefined): SizingAxis {
+  if (size === undefined || size === "fit-content") return { type: "fit" };
+  if (typeof size === "object") return size;
+  let share = parsePercentage(size);
+  return share === undefined
+    ? { type: "fixed", value: size as Length }
+    : { type: "percent", value: share };
+}
+
+function packAxis(
+  view: DataView,
+  offset: number,
+  axis: SizingAxis,
+  dimension: Axis,
+): number {
   let o = offset;
   switch (axis.type) {
     case "fit":
       view.setUint32(o, 0, true);
       o += 4;
-      view.setFloat32(o, axis.min ?? 0, true);
+      view.setFloat32(o, toCells(axis.min ?? 0, dimension), true);
       o += 4;
-      view.setFloat32(o, axis.max ?? 0, true);
+      view.setFloat32(o, toCells(axis.max ?? 0, dimension), true);
       o += 4;
       break;
     case "grow":
       view.setUint32(o, 1, true);
       o += 4;
-      view.setFloat32(o, axis.min ?? 0, true);
+      view.setFloat32(o, toCells(axis.min ?? 0, dimension), true);
       o += 4;
-      view.setFloat32(o, axis.max ?? 0, true);
+      view.setFloat32(o, toCells(axis.max ?? 0, dimension), true);
       o += 4;
       break;
     case "percent":
@@ -100,7 +122,7 @@ function packAxis(view: DataView, offset: number, axis: SizingAxis): number {
     case "fixed":
       view.setUint32(o, 3, true);
       o += 4;
-      view.setFloat32(o, axis.value, true);
+      view.setFloat32(o, toCells(axis.value, dimension), true);
       o += 4;
       view.setFloat32(o, 0, true);
       o += 4;
@@ -279,24 +301,22 @@ export function pack(
 
         if (op.layout) {
           let l = op.layout;
-          o = packAxis(view, o, l.width ?? { type: "fit" });
-          o = packAxis(view, o, l.height ?? { type: "fit" });
+          o = packAxis(view, o, toSizing(l.width), "x");
+          o = packAxis(view, o, toSizing(l.height), "y");
 
           let p = l.padding ?? {};
-          view.setUint32(
-            o,
-            (p.left ?? 0) | ((p.right ?? 0) << 8) | ((p.top ?? 0) << 16) |
-              ((p.bottom ?? 0) << 24),
+          let column = l.direction === "ttb";
+          view.setFloat32(o, toCells(p.left ?? 0, "x"), true);
+          view.setFloat32(o + 4, toCells(p.right ?? 0, "x"), true);
+          view.setFloat32(o + 8, toCells(p.top ?? 0, "y"), true);
+          view.setFloat32(o + 12, toCells(p.bottom ?? 0, "y"), true);
+          view.setFloat32(
+            o + 16,
+            toCells(l.gap ?? 0, column ? "y" : "x"),
             true,
           );
-          o += 4;
-
-          view.setUint32(
-            o,
-            (l.gap ?? 0) | ((l.direction === "ttb" ? 1 : 0) << 16),
-            true,
-          );
-          o += 4;
+          view.setUint32(o + 20, column ? 1 : 0, true);
+          o += 24;
 
           let alignX = l.alignX === "right" ? 1 : l.alignX === "center" ? 2 : 0;
 
@@ -586,17 +606,17 @@ function colorWord(color: Color): number {
 }
 
 export type SizingAxis =
-  | { type: "fit"; min?: number; max?: number }
-  | { type: "grow"; min?: number; max?: number }
+  | { type: "fit"; min?: Length; max?: Length }
+  | { type: "grow"; min?: Length; max?: Length }
   | { type: "percent"; value: number }
-  | { type: "fixed"; value: number };
+  | { type: "fixed"; value: Length };
 
-export const fit = (min = 0, max = 0): SizingAxis => ({
+export const fit = (min: Length = 0, max: Length = 0): SizingAxis => ({
   type: "fit",
   min,
   max,
 });
-export const grow = (min = 0, max = 0): SizingAxis => ({
+export const grow = (min: Length = 0, max: Length = 0): SizingAxis => ({
   type: "grow",
   min,
   max,
@@ -605,7 +625,7 @@ export const percent = (value: number): SizingAxis => ({
   type: "percent",
   value,
 });
-export const fixed = (value: number): SizingAxis => ({ type: "fixed", value });
+export const fixed = (value: Length): SizingAxis => ({ type: "fixed", value });
 
 export interface CloseElement {
   directive: typeof OP_CLOSE_ELEMENT;
@@ -636,10 +656,11 @@ export interface OpenElement {
    * omitting this field. */
   color?: Color;
   layout?: {
-    width?: SizingAxis;
-    height?: SizingAxis;
-    padding?: { left?: number; right?: number; top?: number; bottom?: number };
-    gap?: number;
+    width?: SizingAxis | Size;
+    height?: SizingAxis | Size;
+    /** Lengths may be fractions of a cell, and stay fractional until paint. */
+    padding?: { left?: Length; right?: Length; top?: Length; bottom?: Length };
+    gap?: Length;
     direction?: "ltr" | "ttb";
     alignX?: "left" | "center" | "right";
     alignY?: "top" | "center" | "bottom";

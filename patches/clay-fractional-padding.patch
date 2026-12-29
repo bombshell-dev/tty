@@ -1,0 +1,30 @@
+Carry padding and child gaps as floats, so lengths stay fractional until paint
+(renderer-spec 7.11, 12.2).
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -339,10 +339,10 @@
+ // Controls "padding" in pixels, which is a gap between the bounding box of this element and where its children
+ // will be placed.
+ typedef struct Clay_Padding {
+-    uint16_t left;
+-    uint16_t right;
+-    uint16_t top;
+-    uint16_t bottom;
++    float left;
++    float right;
++    float top;
++    float bottom;
+ } Clay_Padding;
+ 
+ CLAY__WRAPPER_STRUCT(Clay_Padding);
+@@ -352,7 +352,7 @@
+ typedef struct Clay_LayoutConfig {
+     Clay_Sizing sizing; // Controls the sizing of this element inside it's parent container, including FIT, GROW, PERCENT and FIXED sizing.
+     Clay_Padding padding; // Controls "padding" in pixels, which is a gap between the bounding box of this element and where its children will be placed.
+-    uint16_t childGap; // Controls the gap in pixels between child elements along the layout axis (horizontal gap for LEFT_TO_RIGHT, vertical gap for TOP_TO_BOTTOM).
++    float childGap; // Controls the gap in pixels between child elements along the layout axis (horizontal gap for LEFT_TO_RIGHT, vertical gap for TOP_TO_BOTTOM).
+     Clay_ChildAlignment childAlignment; // Controls how child elements are aligned on each axis.
+     Clay_LayoutDirection layoutDirection; // Controls the direction in which child elements will be automatically laid out.
+ } Clay_LayoutConfig;

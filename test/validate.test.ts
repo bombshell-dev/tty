@@ -171,16 +171,16 @@ describe("validate", () => {
     expect(() => assert([{ directive: 0x02 }])).toThrow(TypeError);
   });
 
-  it("rejects padding > 255 (u8 overflow)", () => {
+  it("accepts fractional and CSS padding", () => {
     expect(validate([
-      open("x", { layout: { padding: { left: 300 } } }),
+      open("x", { layout: { padding: { left: 1.5, top: "0.5em" } } }),
       close(),
-    ])).toBe(false);
+    ])).toBe(true);
   });
 
-  it("rejects fractional padding", () => {
+  it("rejects negative padding", () => {
     expect(validate([
-      open("x", { layout: { padding: { left: 1.5 } } }),
+      open("x", { layout: { padding: { left: -1 } } }),
       close(),
     ])).toBe(false);
   });
@@ -189,9 +189,9 @@ describe("validate", () => {
     expect(validate([text("hi", { fontSize: 256 })])).toBe(false);
   });
 
-  it("rejects gap > 65535 (u16 overflow)", () => {
+  it("rejects a negative gap", () => {
     expect(validate([
-      open("x", { layout: { gap: 70000 } }),
+      open("x", { layout: { gap: "-1px" } }),
       close(),
     ])).toBe(false);
   });

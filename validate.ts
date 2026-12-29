@@ -1,6 +1,13 @@
 import { FormatRegistry, Type } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { resolveColor } from "./color.ts";
+import {
+  isLength,
+  type Length,
+  parsePercentage,
+  type Size,
+  toCells,
+} from "./length.ts";
 import type { Graphic, Op } from "./ops.ts";
 import { POINTER_SHAPES } from "./pointer-shape.ts";
 import { ownsAsset } from "./term-native.ts";
@@ -9,7 +16,6 @@ import type { RenderInfo, RenderOptions, RenderResult, Term } from "./term.ts";
 /* ── Range helpers (match bit-packing in pack()) ──────────────────── */
 
 const u8 = Type.Integer({ minimum: 0, maximum: 255 });
-const u16 = Type.Integer({ minimum: 0, maximum: 65535 });
 const i16 = Type.Integer({ minimum: -32768, maximum: 32767 });
 
 /* RGBA color packed as (a << 24 | r << 16 | g << 8 | b). When alpha >= 128,
@@ -24,18 +30,40 @@ const cssColor = Type.String({ format: "css-color" });
 /* A §8.5 color value: packed ARGB number or a CSS color string. */
 const color = Type.Union([rgba, cssColor]);
 
+/* A cell count, or a CSS length string (§8.4.1). */
+FormatRegistry.Set("css-length", isLength);
+FormatRegistry.Set(
+  "css-inset",
+  (value) => isLength(value) && toCells(value as Length, "x") >= 0,
+);
+FormatRegistry.Set(
+  "css-size",
+  (value) =>
+    value === "fit-content" || isLength(value) ||
+    parsePercentage(value) !== undefined,
+);
+const length = Type.Unsafe<Length>(Type.Union([
+  Type.Number({ minimum: 0 }),
+  Type.String({ format: "css-inset" }),
+]));
+const bound = Type.Unsafe<Length>(Type.Union([
+  Type.Number(),
+  Type.String({ format: "css-length" }),
+]));
+const size = Type.Unsafe<Size>(Type.String({ format: "css-size" }));
+
 /* ── Sizing axis (discriminated union) ────────────────────────────── */
 
 const Fit = Type.Object({
   type: Type.Literal("fit"),
-  min: Type.Optional(Type.Number()),
-  max: Type.Optional(Type.Number()),
+  min: Type.Optional(bound),
+  max: Type.Optional(bound),
 });
 
 const Grow = Type.Object({
   type: Type.Literal("grow"),
-  min: Type.Optional(Type.Number()),
-  max: Type.Optional(Type.Number()),
+  min: Type.Optional(bound),
+  max: Type.Optional(bound),
 });
 
 const Percent = Type.Object({
@@ -45,25 +73,31 @@ const Percent = Type.Object({
 
 const Fixed = Type.Object({
   type: Type.Literal("fixed"),
-  value: Type.Number(),
+  value: bound,
 });
 
-const SizingAxis = Type.Union([Fit, Grow, Percent, Fixed]);
+const SizingAxis = Type.Union([
+  Fit,
+  Grow,
+  Percent,
+  Fixed,
+  size,
+]);
 
 /* ── Sub-objects ──────────────────────────────────────────────────── */
 
 const Padding = Type.Object({
-  left: Type.Optional(u8),
-  right: Type.Optional(u8),
-  top: Type.Optional(u8),
-  bottom: Type.Optional(u8),
+  left: Type.Optional(length),
+  right: Type.Optional(length),
+  top: Type.Optional(length),
+  bottom: Type.Optional(length),
 });
 
 const Layout = Type.Object({
   width: Type.Optional(SizingAxis),
   height: Type.Optional(SizingAxis),
   padding: Type.Optional(Padding),
-  gap: Type.Optional(u16),
+  gap: Type.Optional(length),
   direction: Type.Optional(
     Type.Union([Type.Literal("ltr"), Type.Literal("ttb")]),
   ),
@@ -251,7 +285,7 @@ const Replay = Type.Object({
 const offset = Type.Integer({ minimum: -0x1000000, maximum: 0x1000000 });
 const spread = Type.Integer({ minimum: 0, maximum: 0x1000000 });
 const extent = Type.Integer({ minimum: 0, maximum: 0x7FFFFFFF });
-const size = Type.Integer({ minimum: 1, maximum: 0x7FFFFFFF });
+const pixels = Type.Integer({ minimum: 1, maximum: 0x7FFFFFFF });
 
 const insets = (side: typeof extent) =>
   Type.Union([
@@ -263,11 +297,11 @@ const GraphicOp = Type.Object({
   directive: Type.Literal(0x07),
   asset: Type.Object({
     id: Type.Integer({ minimum: 1, maximum: 0xFFFFFFFF }),
-    width: size,
-    height: size,
+    width: pixels,
+    height: pixels,
   }),
   source: Type.Optional(
-    Type.Object({ x: extent, y: extent, width: size, height: size }),
+    Type.Object({ x: extent, y: extent, width: pixels, height: pixels }),
   ),
   slice: Type.Optional(insets(extent)),
   fill: Type.Optional(Type.Boolean()),

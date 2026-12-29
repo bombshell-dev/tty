@@ -1857,7 +1857,7 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
       if (mask & ~CLAYTERM_PROP_MASK)
         return CLAYTERM_REDUCE_INVALID;
       uint32_t props = ((mask & CLAYTERM_PROP_COLOR) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
+                       ((mask & CLAYTERM_PROP_LAYOUT) ? 13 : 0) +
                        ((mask & CLAYTERM_PROP_BG_COLOR) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_CORNER_RADIUS) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_BORDER) ? 9 : 0);
@@ -2110,15 +2110,12 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         decl.layout.sizing.width = decode_axis(buf, len, &i);
         decl.layout.sizing.height = decode_axis(buf, len, &i);
 
-        uint32_t pad = rd(buf, len, &i);
-        decl.layout.padding.left = pad & 0xff;
-        decl.layout.padding.right = (pad >> 8) & 0xff;
-        decl.layout.padding.top = (pad >> 16) & 0xff;
-        decl.layout.padding.bottom = (pad >> 24) & 0xff;
-
-        uint32_t gd = rd(buf, len, &i);
-        decl.layout.childGap = gd & 0xffff;
-        decl.layout.layoutDirection = (gd >> 16) & 0xff;
+        decl.layout.padding.left = rdf(buf, len, &i);
+        decl.layout.padding.right = rdf(buf, len, &i);
+        decl.layout.padding.top = rdf(buf, len, &i);
+        decl.layout.padding.bottom = rdf(buf, len, &i);
+        decl.layout.childGap = rdf(buf, len, &i);
+        decl.layout.layoutDirection = rd(buf, len, &i) & 0xff;
 
         uint32_t al = rd(buf, len, &i);
         decl.layout.childAlignment.x = al & 0xff;

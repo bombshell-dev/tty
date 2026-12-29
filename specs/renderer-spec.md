@@ -1159,17 +1159,39 @@ grow(): SizingAxis
 The element expands to fill available space in the parent along this axis.
 
 ```
-fixed(value: number): SizingAxis
+fixed(value: Length): SizingAxis
 ```
 
-The element has a fixed size of `value` cells along this axis.
+The element has a fixed size of `value` along this axis.
 
 ```
-fit(min?: number, max?: number): SizingAxis
+fit(min?: Length, max?: Length): SizingAxis
 ```
 
 The element sizes to fit its content, optionally constrained by minimum and
 maximum bounds.
+
+#### 8.4.1 Lengths
+
+A `Length` is a number of cells or a CSS length string. A cell is 8 CSS px wide
+and 16 CSS px tall in every terminal, so an 80 × 24 terminal is 640 × 384 px.
+The cell's size in device pixels never affects layout.
+
+| Unit                    | Size | Across   | Down     |
+| ----------------------- | ---- | -------- | -------- |
+| `px`                    | 1px  | 1/8 cell | 1/16 row |
+| `ch`, `ex`              | 8px  | 1 cell   | 1/2 row  |
+| `em`, `lh`, `cap`, `ic` | 16px | 2 cells  | 1 row    |
+
+The root units (`rch`, `rex`, `rem`, `rlh`, `rcap`, `ric`) have the same sizes,
+and the absolute units (`in`, `cm`, `mm`, `Q`, `pt`, `pc`) their CSS sizes.
+`"0"` needs no unit. Any other string is an error.
+
+`width` and `height` also accept a length string as `fixed()`, a percentage
+string such as `"50%"` as `percent()`, and `"fit-content"` as `fit()`.
+
+Lengths are converted to cells without rounding, and layout runs on the
+fractions. Paint resolves them (§7.11).
 
 ### 8.5 Color values
 
@@ -1654,7 +1676,8 @@ The `open()` constructor currently accepts the following property groups in its
 - **`layout`** — sizing (width and height, specified via sizing helpers),
   padding (per-side), alignment (`alignX`: `"left"` | `"center"` | `"right"`;
   `alignY`: `"top"` | `"center"` | `"bottom"`, defaulting to left/top when
-  omitted), direction (top-to-bottom or left-to-right), and gap
+  omitted), direction (top-to-bottom or left-to-right), and gap. Sizes, padding
+  and gap are lengths (§8.4.1); padding and gap are not negative
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
   `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
