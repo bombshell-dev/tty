@@ -13,7 +13,8 @@ h2 {
   height: min(68dvh, 720px);
   gap: 12px;
 }
-aside, section {
+aside,
+section {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -24,7 +25,8 @@ aside, section {
   overflow: hidden;
   font: 13px system-ui, sans-serif;
 }
-header, footer {
+header,
+footer {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -34,7 +36,8 @@ header, footer {
 header span {
   margin-right: auto;
 }
-header span, output {
+header span,
+output {
   color: #adb4c2;
   font: 12px ui-monospace, monospace;
 }
@@ -56,7 +59,8 @@ canvas {
   display: block;
   box-shadow: 0 0 0 1px #34363d;
 }
-button, select {
+button,
+select {
   background: #252930;
   border: 1px solid #3a3e49;
   color: inherit;
@@ -74,7 +78,8 @@ input[type="checkbox"] {
   margin: 0 5px 2px 0;
   accent-color: #a7d76e;
 }
-button:hover:enabled, select:hover {
+button:hover:enabled,
+select:hover {
   background: #383d46;
 }
 button:disabled {
@@ -101,7 +106,8 @@ nav {
   overflow: auto;
   scrollbar-width: thin;
 }
-.columns, nav button {
+.columns,
+nav button {
   display: grid;
   grid-template-columns: 3em 5em minmax(0, 1fr);
   align-items: center;

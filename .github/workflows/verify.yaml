@@ -7,9 +7,6 @@ on:
   pull_request:
     branches:
       - main
-      - feat/subcell-smoothing
-      - test/ghostwright-subcell-147
-      - feat/subcell-coverage-147
 
 permissions:
   contents: read
