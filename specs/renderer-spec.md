@@ -815,14 +815,15 @@ change under §7.3. Resolution and output are identical in line mode (§8.2.2).
 ### 7.15 Thin border sides
 
 A border side (§12.2) MAY declare the width `"thin"`: a line thinner than a
-cell, like CSS `border-width: thin`. A thin side is enabled. It takes the side's
-resolved foreground color (§12.2), and its `bg` has no effect.
+cell, like CSS `border-width: thin`. A length (§8.4.1) above 0 and at most 1px
+is also thin. A thin side is enabled. It takes the side's resolved foreground
+color (§12.2), and its `bg` has no effect.
 
 - A thin `left` or `right` side takes one cell, as a side of width 1 does. It
   draws at the outer edge of that cell: `▏` (U+258F) on the left and `▕`
-  (U+2595) on the right. When the element also has a `top` or `bottom` side of
-  nonzero numeric width, it draws `│` instead, so that it meets the corner
-  glyphs (§12.2) at the center of the cell.
+  (U+2595) on the right. When the element also has a `top` or `bottom` side that
+  takes a row, it draws `│` instead, so that it meets the corner glyphs (§12.2)
+  at the center of the cell.
 - A thin `bottom` side reserves no layout space. It draws as an underline across
   every cell of the element's bottom row, in the side's resolved color, as the
   output of §7.14. A structured bottom side MAY declare a `style`, one of the
@@ -842,8 +843,8 @@ A thin line's color composites over each cell's background (§7.16).
 
 A thin side whose resolved color has alpha 0, such as `transparent`, draws
 nothing, and a thin left or right side in such a color takes no cell. Thin sides
-affect neither layout nor pointer events, and no corner glyph joins them (a
-corner needs both adjacent sides to take a cell).
+do not affect pointer events, and no corner glyph joins a thin top or bottom
+side (a corner needs both adjacent sides to take a cell).
 
 A thin top or bottom line covers its row from the element's left edge to its
 right edge, including padding and border cells, after clipping (§7.5). It is
@@ -1657,13 +1658,18 @@ The `open()` constructor currently accepts the following property groups in its
   omitted), direction (top-to-bottom or left-to-right), and gap
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
-  `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
-  (§7.15). The shared `color` field is optional, defaulting to `currentcolor`
-  (§8.5), and is the fallback foreground for every side; the optional shared
-  `bg` field is the fallback border-cell background for every side. Color fields
-  accept the color values of §8.5 (packed ARGB number or CSS color string)
-- **`cornerRadius`** — per-corner radius values, producing rounded box-drawing
-  characters
+  `{ width, color?, bg?, style? }`, where a width is a cell count, `"thin"`
+  (§7.15) or a length (§8.4.1). A length above 1px draws as the
+  [Border and Corner Rendering Specification](corners-spec.md) describes. The
+  shared `color` field is optional, defaulting to `currentcolor` (§8.5), and is
+  the fallback foreground for every side; the optional shared `bg` field is the
+  fallback border-cell background for every side. Color fields accept the color
+  values of §8.5 (packed ARGB number or CSS color string)
+- **`cornerRadius`** — per-corner radii. A nonzero number produces rounded
+  box-drawing characters, and a length (§8.4.1) a corner of that radius
+  (corners-spec §4)
+- **`cornerShape`** — per-corner shape of a corner whose radius is a length
+  (corners-spec §4.1)
 - **`clip`** — Declares the element as a clip region (see §7.5). Currently
   accepts `horizontal: boolean` and `vertical: boolean` axis selectors, and an
   `offset: { x?: number, y?: number }` that scrolls its content (§7.5.1).
@@ -1779,7 +1785,8 @@ corner cells; corner glyph shape selection (including rounded corners via
 **Border width and layout interaction.** The renderer automatically reserves
 space for each enabled border side. For each side, the effective padding passed
 to the layout engine is `userPadding + borderWidth`; the WASM renderer applies
-this adjustment when decoding the element declaration. Border glyphs are drawn
+this adjustment when decoding the element declaration. A width given as a length
+counts as the whole cells it takes (corners-spec §4.3). Border glyphs are drawn
 at the same positions as before; the change is purely in how much layout space
 Clay allocates for the element.
 
