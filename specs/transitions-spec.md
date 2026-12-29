@@ -322,6 +322,15 @@ Group names expand as follows:
 - `size` → `width`, `height`
 - `all` → every individual property above
 
+`borderColor` is the resolved foreground color of each border side
+(renderer-spec §12.2). The four sides interpolate independently, each from its
+own initial color to its own target color, and a thin side's line (renderer-spec
+§7.15) takes its side's color. An element without a border counts as having a
+`currentcolor` one, as in CSS, so a border that appears starts from that color.
+Border backgrounds have no property and do not interpolate. A thin side whose
+target color has alpha 0 is not drawn (renderer-spec §7.15), so it disappears at
+once.
+
 ### 7.4 Terminal-themed colors
 
 A terminal-themed color (renderer-spec §8.5) is a reference to one of the

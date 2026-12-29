@@ -2192,6 +2192,15 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
             interactive
                 ? CLAY_TRANSITION_ALLOW_INTERACTIONS_WHILE_TRANSITIONING_POSITION
                 : CLAY_TRANSITION_DISABLE_INTERACTIONS_WHILE_TRANSITIONING_POSITION;
+
+        /* An element without a border has currentcolor ones (transitions-spec
+         * 7.3). */
+        const ElementPaint *paint = decl.userData;
+        BorderColors sides;
+        for (int k = 0; k < 4; k++)
+          sides.fg[k] =
+              paint ? paint->border[2 * k] : resolve_field(ct, own, 0);
+        decl.border.color = sides.color;
       }
 
       uint32_t cursor = POINTER_SHAPE_COUNT;
@@ -2455,6 +2464,28 @@ static void render_graphics(struct Clayterm *ct, uint32_t last) {
   } while (i != last);
 }
 
+/* Give bordered elements the side colors their transitions reached. A thin
+ * side's line takes its side's color. */
+static void apply_border_transitions(struct Clayterm *ct) {
+  Clay__TransitionDataInternalArray *transitions = &ct->clay->transitionDatas;
+  for (int32_t i = 0; i < transitions->length; i++) {
+    const Clay_ElementDeclaration *config =
+        &transitions->internalArray[i].elementThisFrame->config;
+    ElementPaint *paint = config->userData;
+    if (paint == NULL || !(config->transition.properties &
+                           CLAY_TRANSITION_PROPERTY_BORDER_COLOR))
+      continue;
+    BorderColors sides = {.color = config->border.color};
+    for (int k = 0; k < 4; k++)
+      paint->border[2 * k] = sides.fg[k];
+    if (paint->overline_fg)
+      paint->overline_fg = sides.fg[0];
+    paint->underline.paint = sides.fg[2];
+    if (sides.fg[2] == 0)
+      paint->underline.style = 0;
+  }
+}
+
 static void draw_current_frame(struct Clayterm *ct,
                                Clay_RenderCommandArray cmds) {
   Frame *frame = ct->frames.current;
@@ -2465,6 +2496,8 @@ static void draw_current_frame(struct Clayterm *ct,
    * carries no userData. The error channel already reports the overflow. */
   if (!frame->layout_valid)
     return;
+
+  apply_border_transitions(ct);
 
   /* walk Clay render commands into back buffer */
   for (int32_t j = 0; j < cmds.length; j++) {

@@ -8,6 +8,7 @@ import {
   type InputEvent,
   type Op,
   open,
+  type OpenElement,
   percent,
   rgba,
   text,
@@ -1065,6 +1066,287 @@ describe("transitions", () => {
       expect(picture(1, 1 / 3)).toEqual("\nbox\n\n");
       expect(picture(1, 1 / 3)).toEqual("\n\nbox\n");
       expect(picture(1, 1 / 3)).toEqual("\n\n\nbox");
+    });
+  });
+
+  describe("border colors", () => {
+    let red = rgba(200, 0, 0);
+    let blue = rgba(0, 0, 200);
+    let toBlue = [
+      "38;2;200;0;0",
+      "38;2;150;0;50",
+      "38;2;100;0;100",
+      "38;2;50;0;150",
+      "38;2;0;0;200",
+    ];
+    let one = { left: 1, right: 1, top: 1, bottom: 1 };
+
+    // each cell's character and foreground code, in reading order
+    function inks(output: string): [string, string][] {
+      let fg = "default";
+      let cells: [string, string][] = [];
+      for (
+        let [, sgr, ch] of output.matchAll(
+          /\x1b\[([\d;]*)m|([^\x1b\n])/g,
+        )
+      ) {
+        if (ch !== undefined) cells.push([ch, fg]);
+        else if (sgr === "0") fg = "default";
+        else if (/^(38;.*|3[0-7]|9[0-7])$/.test(sgr)) fg = sgr;
+      }
+      return cells;
+    }
+
+    function sides(output: string) {
+      let cells = inks(output);
+      let of = (glyph: string) =>
+        cells.filter(([ch]) => ch === glyph).map(([, fg]) => fg);
+      let [left, right] = of("│");
+      return { top: of("┌")[0], right, bottom: of("└")[0], left };
+    }
+
+    async function boxes(events: InputEvent[] = []) {
+      let term = await createTerm({
+        width: 3,
+        height: 3,
+        terminfo: TRUECOLOR_INFO,
+      });
+      term.update(events);
+      let frame = (
+        props: Partial<Omit<OpenElement, "directive" | "id">>,
+        deltaTime: number,
+      ) => {
+        let { output, animating } = term.render([
+          open("box", {
+            layout: { width: fixed(3), height: fixed(3) },
+            transition: {
+              duration: 0.4,
+              easing: "linear",
+              properties: ["borderColor"],
+            },
+            ...props,
+          }),
+          close(),
+        ], { deltaTime, mode: "line" });
+        return { output: decode(output), animating };
+      };
+      // the first step starts the clock; a delta shows on the next render
+      let fade = (
+        from: Partial<OpenElement>,
+        to: Partial<OpenElement>,
+      ) => {
+        frame(from, 0);
+        frame(to, 0.1);
+        return [0.1, 0.1, 0.1, 0.1].map((dt) => frame(to, dt));
+      };
+      return { frame, fade };
+    }
+
+    it("fades the shared border color", async () => {
+      let { frame, fade } = await boxes();
+      let start = sides(frame({ border: { ...one, color: red } }, 0).output);
+      expect(start.top).toBe(toBlue[0]);
+      let steps = fade(
+        { border: { ...one, color: red } },
+        { border: { ...one, color: blue } },
+      );
+      for (let side of ["top", "right", "bottom", "left"] as const) {
+        expect(steps.map(({ output }) => sides(output)[side])).toEqual(
+          toBlue.slice(1),
+        );
+      }
+      expect(steps.map(({ animating }) => animating)).toEqual([
+        true,
+        true,
+        true,
+        false,
+      ]);
+    });
+
+    it("fades each side between its own colors", async () => {
+      let { fade } = await boxes();
+      let green = rgba(0, 200, 0);
+      let steps = fade(
+        {
+          border: {
+            top: { width: 1, color: red },
+            right: { width: 1, color: blue },
+            bottom: { width: 1, color: green },
+            left: { width: 1, color: red },
+          },
+        },
+        {
+          border: {
+            top: { width: 1, color: blue },
+            right: { width: 1, color: red },
+            bottom: { width: 1, color: green },
+            left: { width: 1, color: green },
+          },
+        },
+      );
+      expect(sides(steps[0].output)).toEqual({
+        top: "38;2;150;0;50",
+        right: "38;2;50;0;150",
+        bottom: "38;2;0;200;0",
+        left: "38;2;150;50;0",
+      });
+      expect(sides(steps[3].output)).toEqual({
+        top: "38;2;0;0;200",
+        right: "38;2;200;0;0",
+        bottom: "38;2;0;200;0",
+        left: "38;2;0;200;0",
+      });
+    });
+
+    it("restarts from the visible color when the target changes", async () => {
+      let { frame } = await boxes();
+      let border = (color: number) => ({ border: { ...one, color } });
+      frame(border(red), 0);
+      frame(border(blue), 0.2);
+      frame(border(blue), 0);
+      expect(sides(frame(border(red), 0.2).output).top).toBe("38;2;100;0;100");
+      expect(sides(frame(border(red), 0.2).output).top).toBe("38;2;150;0;50");
+      expect(sides(frame(border(red), 0).output).top).toBe("38;2;200;0;0");
+    });
+
+    it("fades the lines of thin sides", async () => {
+      let { fade } = await boxes();
+      let border = (top: number, bottom: number) => ({
+        border: {
+          top: { width: "thin" as const, color: top },
+          bottom: { width: "thin" as const, color: bottom },
+        },
+      });
+      let steps = fade(border(red, blue), border(blue, red));
+      let rows = steps.map(({ output }) => inks(output).map(([, fg]) => fg));
+      expect(rows.map((fgs) => fgs[0])).toEqual(toBlue.slice(1));
+      expect(rows.map((fgs) => fgs.at(-1))).toEqual(
+        toBlue.slice(0, 4).toReversed(),
+      );
+    });
+
+    it("fades a currentcolor border when the element's color changes", async () => {
+      let { fade } = await boxes();
+      let steps = fade({ color: red, border: one }, {
+        color: blue,
+        border: one,
+      });
+      expect(steps.map(({ output }) => sides(output).left)).toEqual(
+        toBlue.slice(1),
+      );
+    });
+
+    it("fades a border that appears from currentcolor", async () => {
+      let { fade } = await boxes();
+      let steps = fade({ color: red }, {
+        color: red,
+        border: { ...one, color: blue },
+      });
+      expect(steps.map(({ output }) => sides(output).top)).toEqual(
+        toBlue.slice(1),
+      );
+    });
+
+    it("fades between reported palette and default foreground colors", async () => {
+      let { frame, fade } = await boxes([
+        {
+          type: "capability",
+          key: "palette-color",
+          value: { index: 1, color: { r: 200, g: 0, b: 0 } },
+        },
+        {
+          type: "capability",
+          key: "foreground-color",
+          value: { r: 0, g: 0, b: 200 },
+        },
+        {
+          type: "capability",
+          key: "background-color",
+          value: { r: 9, g: 9, b: 9 },
+        },
+      ]);
+      let ansi = { border: { ...one, color: "-ansi-red" } };
+      expect(sides(frame(ansi, 0).output).top).toBe("31");
+      let steps = fade(ansi, { border: one });
+      expect(steps.map(({ output }) => sides(output).top)).toEqual([
+        ...toBlue.slice(1, 4),
+        "default",
+      ]);
+    });
+
+    it("fades a border's alpha", async () => {
+      let { fade } = await boxes();
+      let border = (color: number | string) => ({
+        bg: rgba(0, 0, 0),
+        border: { ...one, color },
+      });
+      let steps = fade(border(red), border("transparent"));
+      expect(steps.slice(0, 3).map(({ output }) => sides(output).top)).toEqual([
+        "38;2;150;0;0",
+        "38;2;100;0;0",
+        "38;2;50;0;0",
+      ]);
+      expect(inks(steps[3].output).map(([ch]) => ch).join("")).toBe(
+        "         ",
+      );
+    });
+
+    it("fades thin lines in from transparent", async () => {
+      let { frame } = await boxes();
+      let props = (color: number | string) => ({
+        bg: rgba(0, 0, 0),
+        border: {
+          top: { width: "thin" as const, color },
+          bottom: { width: "thin" as const, color },
+        },
+      });
+      frame(props("transparent"), 0);
+      let start = frame(props(red), 0.1).output;
+      expect(start).not.toContain("\x1b[4m"); // underline
+      expect(start).not.toContain("\x1b[53m"); // overline
+      let steps = [0.1, 0.1, 0.1, 0.1].map((dt) =>
+        inks(frame(props(red), dt).output).map(([, fg]) => fg)
+      );
+      let toRed = [
+        "38;2;50;0;0",
+        "38;2;100;0;0",
+        "38;2;150;0;0",
+        "38;2;200;0;0",
+      ];
+      expect(steps.map((fgs) => fgs[0])).toEqual(toRed);
+      expect(steps.map((fgs) => fgs.at(-1))).toEqual(toRed);
+    });
+
+    it("fades thin left and right sides", async () => {
+      let { fade } = await boxes();
+      let border = (left: number, right: number) => ({
+        border: {
+          left: { width: "thin" as const, color: left },
+          right: { width: "thin" as const, color: right },
+        },
+      });
+      let rows = fade(border(red, blue), border(blue, red)).map(({ output }) =>
+        inks(output)
+      );
+      expect(rows.map((cells) => cells[0])).toEqual(
+        toBlue.slice(1).map((fg) => ["▏", fg]),
+      );
+      expect(rows.map((cells) => cells[2])).toEqual(
+        toBlue.slice(0, 4).toReversed().map((fg) => ["▕", fg]),
+      );
+    });
+
+    it("leaves border colors alone when borderColor is not listed", async () => {
+      let { frame } = await boxes();
+      let transition = { duration: 0.4, properties: ["bg"] as const };
+      let border = (color: number) => ({
+        border: { ...one, color },
+        transition: { ...transition, properties: [...transition.properties] },
+      });
+      frame(border(red), 0);
+      let next = frame(border(blue), 0.1);
+      expect(sides(next.output).top).toBe("38;2;0;0;200");
+      expect(next.animating).toBe(false);
     });
   });
 
