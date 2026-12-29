@@ -65,23 +65,26 @@ diff --git a/clay.h b/clay.h
              float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
              box.y = CLAY__MAX(box.y, outer.y);
              box.height = CLAY__MAX(bottom - box.y, 0);
-@@ -2709,6 +2719,15 @@
+@@ -2709,6 +2719,18 @@
      }
  }
 
-+// Position and size can interpolate independently. Preserve the separation
-+// unless the two sides differ only by roundoff in the interpolation.
++// Allow float roundoff in accumulated offsets and transitions, but never
++// bridge half a pixel of separation.
++static bool Clay__SamePaintEdge(float a, float b, float scale) {
++    float delta = __builtin_fabsf(a - b);
++    float error = __FLT_EPSILON__ * (__builtin_fabsf(a) + __builtin_fabsf(b));
++    return delta <= error && delta * scale < 0.5f;
++}
++
 +static float Clay__PaintJoin(float end, float start, bool displaced, float scale) {
-+    if (!displaced) return start;
-+    float delta = __builtin_fabsf(end - start);
-+    float error = __FLT_EPSILON__ * (__builtin_fabsf(end) + __builtin_fabsf(start));
-+    return delta <= error && delta * scale < 0.5f ? start : end;
++    return !displaced || Clay__SamePaintEdge(end, start, scale) ? start : end;
 +}
 +
  void Clay__CalculateFinalLayout(float deltaTime, bool useStoredBoundingBoxes, bool generateRenderCommands) {
      Clay_Context* context = Clay_GetCurrentContext();
 
-@@ -2918,8 +2937,8 @@
+@@ -2918,8 +2940,8 @@
                  }
                  if (generateRenderCommands) {
                      Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
@@ -92,7 +95,7 @@ diff --git a/clay.h b/clay.h
                          .userData = 0,
                          .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 10).id, // TODO need a better strategy for managing derived ids
                          .zIndex = root->zIndex,
-@@ -3095,6 +3114,13 @@
+@@ -3095,6 +3117,13 @@
                  }
              }
 
@@ -106,7 +109,7 @@ diff --git a/clay.h b/clay.h
              // A clip element is never culled: its children are still walked, and can overflow back on screen
              bool isClipElement = !currentElement->isTextElement && (currentElement->config.clip.horizontal || currentElement->config.clip.vertical);
              bool offscreen = !isClipElement && Clay__ElementIsOffscreen(&currentElementBoundingBox);
-@@ -3195,6 +3221,7 @@
+@@ -3195,6 +3224,7 @@
                                  .clip = {
                                      .horizontal = currentElement->config.clip.horizontal,
                                      .vertical = currentElement->config.clip.vertical,
@@ -114,7 +117,7 @@ diff --git a/clay.h b/clay.h
                                  }
                              },
                              .userData = currentElement->config.userData,
-@@ -3269,6 +3296,8 @@
+@@ -3269,6 +3299,8 @@
              }
 
              // Add children to the DFS buffer
@@ -123,7 +126,7 @@ diff --git a/clay.h b/clay.h
              dfsBuffer.length += currentElement->children.length;
              for (int32_t i = 0; i < currentElement->children.length; ++i) {
                  Clay_LayoutElement *childElement = Clay_LayoutElementArray_Get(&context->layoutElements, currentElement->children.elements[i]);
-@@ -3297,6 +3326,33 @@
+@@ -3297,6 +3329,33 @@
                      currentElementBoundingBox.y + currentElementTreeNode->nextChildOffset.y + scrollOffset.y,
                  };
 
@@ -146,8 +149,8 @@ diff --git a/clay.h b/clay.h
 +                        else previous->paintEnd.y = Clay__PaintJoin(previous->paintEnd.y, box.y, previousDisplaced || displaced, context->paintScale.y);
 +                    }
 +                    Clay_Vector2 offset = currentElementTreeNode->nextChildOffset;
-+                    bool fillsX = box.x == childPosition.x && offset.x + scrollOffset.x + box.width == currentElementBoundingBox.width;
-+                    bool fillsY = box.y == childPosition.y && offset.y + scrollOffset.y + box.height == currentElementBoundingBox.height;
++                    bool fillsX = box.x == childPosition.x && Clay__SamePaintEdge(offset.x + scrollOffset.x + box.width, currentElementBoundingBox.width, context->paintScale.x);
++                    bool fillsY = box.y == childPosition.y && Clay__SamePaintEdge(offset.y + scrollOffset.y + box.height, currentElementBoundingBox.height, context->paintScale.y);
 +                    childElement->paintEnd.x = fillsX ? currentElement->paintEnd.x : box.x + box.width;
 +                    childElement->paintEnd.y = fillsY ? currentElement->paintEnd.y : box.y + box.height;
 +                    previous = childElement;
@@ -157,7 +160,7 @@ diff --git a/clay.h b/clay.h
                  // DFS buffer elements need to be added in reverse because stack traversal happens backwards
                  uint32_t newNodeIndex = dfsBuffer.length - 1 - i;
                  dfsBuffer.internalArray[newNodeIndex] = CLAY__INIT(Clay__LayoutElementTreeNode) {
-@@ -4258,7 +4314,7 @@
+@@ -4258,7 +4317,7 @@
                  Clay_BoundingBox elementBox = mapItem->boundingBox;
                  elementBox.x -= root->pointerOffset.x;
                  elementBox.y -= root->pointerOffset.y;
@@ -166,7 +169,7 @@ diff --git a/clay.h b/clay.h
                      if (!skipTree) {
                          if (mapItem->onHoverFunction) {
                              mapItem->onHoverFunction(mapItem->elementId, context->pointerInfo, mapItem->hoverFunctionUserData);
-@@ -4537,6 +4593,9 @@
+@@ -4537,6 +4596,9 @@
  };
 
  void Clay_ApplyTransitionedPropertiesToElement(Clay_LayoutElement* currentElement, Clay_TransitionProperty properties, Clay_TransitionData currentTransitionData, Clay_BoundingBox* boundingBox, bool reparented) {
@@ -176,7 +179,7 @@ diff --git a/clay.h b/clay.h
      if (properties & CLAY_TRANSITION_PROPERTY_WIDTH) {
          if (!reparented) {
              currentElement->dimensions.width = currentTransitionData.boundingBox.width;
-@@ -4801,6 +4860,7 @@
+@@ -4801,6 +4863,7 @@
                          transitionData->elapsedTime += deltaTime;
 
                          if (transitionComplete) {

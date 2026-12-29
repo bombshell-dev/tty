@@ -13,6 +13,34 @@ import { cellSize, fixture, KITTY } from "./terminal.ts";
 
 describe("shared image edges", () => {
   for (let axis of ["row", "column"] as const) {
+    it(`joins two groups when six images fill the first half of a ${axis}`, async (test) => {
+      let row = axis === "row";
+      await using t = await images(test, row ? 25 : 2, row ? 2 : 25, 9, 9);
+      let layout = {
+        width: grow(),
+        height: grow(),
+        direction: row ? "ltr" : "ttb",
+      } as const;
+      await t.capture(async ({ draw }) => {
+        await draw([
+          open("strip", { layout }),
+          open("first", { layout }),
+          ...t.tiles.flatMap((asset, i) => [
+            open("tile" + i, { layout }),
+            graphic({ asset }),
+            close(),
+          ]),
+          close(),
+          open("second", { layout }),
+          graphic({ asset: t.tiles[0] }),
+          close(),
+          close(),
+        ]);
+        // Both groups meet at 12.5 cells, or 112.5 pixels.
+        expect(t.spans(axis).slice(-2)).toEqual([[94, 113], [113, 225]]);
+      });
+    });
+
     for (let kind of ["direct", "wrapped", "split"]) {
       let name = kind === "split"
         ? `joins a nested image to the next tile in an inset ${axis}`
