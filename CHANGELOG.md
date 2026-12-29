@@ -1,5 +1,19 @@
 # @bomb.sh/tty
 
+## 0.16.0
+
+### Minor Changes
+
+- [#235](https://github.com/bombshell-dev/tty/pull/235) [`636c9dd`](https://github.com/bombshell-dev/tty/commit/636c9dd4f8c8c1a5568849c9c0fca9dc4317d7dc) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds `clip.offset` to `open()`, which scrolls a clip's content by whole cells. The renderer clamps it to the content's overflow and moves it the least distance that keeps the frame's caret inside, and `info.get(id).offset` reports the offset it applied, so a text field can keep its caret in view by passing that back on the next frame
+
+- [#230](https://github.com/bombshell-dev/tty/pull/230) [`b468265`](https://github.com/bombshell-dev/tty/commit/b4682654e0e15021d417e87030f40e709171e934) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Adds the terminal's 16 ANSI palette colors to the terminal probe. Replies surface as `palette-color` capability events, and `term.capabilities.theme.palette` holds each reported color. Once the terminal has reported them, `bg` transitions to or from an `-ansi-*` color or the terminal's default background fade smoothly instead of switching halfway through, and translucent colors blend over `-ansi-*` colors instead of either covering them or having no effect.
+
+### Patch Changes
+
+- [#231](https://github.com/bombshell-dev/tty/pull/231) [`ad0dad0`](https://github.com/bombshell-dev/tty/commit/ad0dad0e8d6a13e9464ddc6d07e5a8d4a2800d66) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes `borderColor` transitions, which jumped straight to the new color; each border side now fades between its own colors
+
+- [#229](https://github.com/bombshell-dev/tty/pull/229) [`2ed2353`](https://github.com/bombshell-dev/tty/commit/2ed2353bf4180f0de00088aa552d2228900f3cc2) Thanks [@natemoo-re](https://github.com/natemoo-re)! - Fixes elements without children losing their `border` and `padding` space across their layout `direction`. An empty bordered box now draws all of its sides, and the next sibling no longer lands on its border.
+
 ## 0.15.0
 
 ### Minor Changes
