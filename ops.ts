@@ -48,6 +48,8 @@ const PROP_BG_COLOR = 0x02;
 const PROP_CORNER_RADIUS = 0x04;
 const PROP_BORDER = 0x08;
 const PROP_CLIP = 0x10;
+// Clip word flag: the offset's x and y follow as two float words.
+const CLIP_OFFSET = 0x10000;
 const PROP_FLOATING = 0x20;
 const PROP_TRANSITION = 0x40;
 const PROP_CURSOR = 0x80;
@@ -352,12 +354,19 @@ export function pack(
         }
 
         if (op.clip) {
+          let offset = op.clip.offset;
           view.setUint32(
             o,
-            (op.clip.horizontal ? 1 : 0) | ((op.clip.vertical ? 1 : 0) << 8),
+            (op.clip.horizontal ? 1 : 0) | ((op.clip.vertical ? 1 : 0) << 8) |
+              (offset ? CLIP_OFFSET : 0),
             true,
           );
           o += 4;
+          if (offset) {
+            view.setFloat32(o, offset.x ?? 0, true);
+            view.setFloat32(o + 4, offset.y ?? 0, true);
+            o += 8;
+          }
         }
 
         if (op.floating) {
@@ -646,7 +655,12 @@ export interface OpenElement {
     top?: BorderSide;
     bottom?: BorderSide;
   };
-  clip?: { horizontal?: boolean; vertical?: boolean };
+  clip?: {
+    horizontal?: boolean;
+    vertical?: boolean;
+    /** Cells to scroll the content by on each selected axis (§7.5.1). */
+    offset?: { x?: number; y?: number };
+  };
   floating?: {
     x?: number;
     y?: number;

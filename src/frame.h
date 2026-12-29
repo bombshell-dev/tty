@@ -22,6 +22,12 @@
 /* Clip nesting beyond this clamps to the deepest tracked rectangle. */
 #define FRAME_CLIP_STACK_MAX 16
 
+/* Scrolled clips (renderer-spec 7.5.1) tracked per frame. Further ones, and
+ * ones nested deeper than FRAME_SCROLL_DEPTH_MAX inside each other, report
+ * ELEMENTS_CAPACITY_EXCEEDED and scroll no content. */
+#define FRAME_SCROLL_CAPACITY 256
+#define FRAME_SCROLL_DEPTH_MAX 64
+
 typedef struct {
   int x, y, w, h;
   /* The same region in device pixels, for graphics. */
@@ -79,7 +85,47 @@ typedef struct {
 
   /* Next element in this hash bucket: index + 1, or 0 to end the chain. */
   uint32_t next;
+
+  /* This element's entry in Frame.scrolls + 1, or 0 when it is not a
+   * scrolled clip. */
+  uint32_t scroll;
 } ElementInfo;
+
+/* A layout element waiting in a walk of a scrolled clip's descendants, and
+ * the far cell edges its clipping ancestors inside the clip let it show. */
+typedef struct {
+  int32_t element;
+  int32_t x1;
+  int32_t y1;
+} ScrollWalk;
+
+/* A clip that declares an offset (renderer-spec 7.5.1). */
+typedef struct {
+  /* Clay's id for the element, and its index in Clay's layout elements. */
+  uint32_t id;
+  int32_t element;
+
+  /* Axes the clip selects. */
+  bool horizontal;
+  bool vertical;
+
+  /* Declared offset, rounded down to whole cells. */
+  int32_t declared_x;
+  int32_t declared_y;
+
+  /* Offset applied this frame: 0 on an axis the clip doesn't select. */
+  int32_t x;
+  int32_t y;
+
+  /* Padding, border included, between the layout box and the content box. */
+  Clay_Padding inset;
+
+  /* Index of the nearest enclosing scrolled clip in directive order, or -1. */
+  int32_t parent;
+
+  /* Clay's open element depth while this clip is open. */
+  int32_t depth;
+} ScrolledClip;
 
 /**
  * What we know about the caret in this frame
@@ -121,6 +167,10 @@ typedef struct {
   /* Row of the last walked caret text slice; -1 until recorded. */
   int tail_y;
 
+  /* Innermost scrolled clip around the caret text: its Frame.scrolls
+   * index + 1, or 0 for none. */
+  uint32_t scroll;
+
   /* Resolved zero-based column; -1 until placed. */
   int x;
 
@@ -159,6 +209,10 @@ typedef struct {
 
   /* Number of populated entries in elements. */
   uint32_t element_count;
+
+  /* Scrolled clips in opening order; capacity FRAME_SCROLL_CAPACITY. */
+  ScrolledClip *scrolls;
+  uint32_t scroll_count;
 
   /* Number of populated entries in context->open_elements. */
   uint32_t open_depth;
@@ -291,6 +345,9 @@ struct FrameContext {
    * during one render. Clay's element limit is no higher, so every text Clay
    * accepts has a slot. */
   TextStyle text_styles[FRAME_ELEMENT_CAPACITY];
+  /* Depth-first walk of a scrolled clip's descendants while resolving its
+   * offset (renderer-spec 7.5.1). Reused by each render. */
+  ScrollWalk scroll_walk[FRAME_ELEMENT_CAPACITY];
 
   /* Shared terminal bytes from the latest render; replaced by the next render.
    * Every render starts in the fixed storage below and leaves it only when

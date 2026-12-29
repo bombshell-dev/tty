@@ -35,6 +35,8 @@ struct Clayterm;
 #define CLAYTERM_PROP_CORNER_RADIUS 0x04
 #define CLAYTERM_PROP_BORDER 0x08
 #define CLAYTERM_PROP_CLIP 0x10
+/* Clip word flag: two float words, the offset's x and y, follow. */
+#define CLAYTERM_CLIP_OFFSET 0x10000
 #define CLAYTERM_PROP_FLOATING 0x20
 #define CLAYTERM_PROP_TRANSITION 0x40
 #define CLAYTERM_PROP_CURSOR 0x80

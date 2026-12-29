@@ -7,7 +7,8 @@ uint32_t frame_storage_size(uint32_t runlist_capacity) {
   return align8(runlist_capacity) +
          align8(FRAME_ELEMENT_CAPACITY * sizeof(ElementInfo)) +
          align8(FRAME_ELEMENT_CAPACITY * sizeof(uint32_t)) +
-         align8(FRAME_ELEMENT_CAPACITY * sizeof(Clay_String));
+         align8(FRAME_ELEMENT_CAPACITY * sizeof(Clay_String)) +
+         align8(FRAME_SCROLL_CAPACITY * sizeof(ScrolledClip));
 }
 
 void frame_init(Frame *frame, char *base, uint32_t runlist_capacity,
@@ -20,6 +21,8 @@ void frame_init(Frame *frame, char *base, uint32_t runlist_capacity,
   frame->element_buckets = (uint32_t *)base;
   base += align8(FRAME_ELEMENT_CAPACITY * sizeof(*frame->element_buckets));
   frame->pointer_ids = (Clay_String *)base;
+  base += align8(FRAME_ELEMENT_CAPACITY * sizeof(*frame->pointer_ids));
+  frame->scrolls = (ScrolledClip *)base;
   memset(frame->element_buckets, 0,
          FRAME_ELEMENT_CAPACITY * sizeof(*frame->element_buckets));
 }
@@ -51,6 +54,7 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   }
   frame->runlist_length = 0;
   frame->element_count = 0;
+  frame->scroll_count = 0;
   frame->open_depth = 0;
   frame->open_overflow = 0;
   frame->layout_valid = false;
