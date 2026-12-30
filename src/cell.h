@@ -37,6 +37,9 @@ typedef struct {
   /* An ordinary edge may expose a gap later. Keep the original ink when
    * fitting blended it into the paper, otherwise keep the original paper. */
   uint32_t blended_ink : 1;
+  /* One-based rectangle command for an isolated edge, even if it rounded
+   * to zero or eight eighths. The command retains the exact split. */
+  uint16_t edge_cmd;
   uint32_t original; /* RGB or terminal-themed paper */
 } Cell;
 

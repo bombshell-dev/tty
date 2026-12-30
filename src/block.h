@@ -20,6 +20,9 @@ typedef struct {
   uint32_t ch, fg, bg;
 } Block;
 
+/* A single vertical or horizontal cut. The first color is left or top. */
+Block seam_block(bool column, float split, uint32_t first, uint32_t last);
+
 /* Two solid colors meeting along a straight boundary, with no paper. */
 bool fit_seam(const Fill *fills, int count, Block *block);
 

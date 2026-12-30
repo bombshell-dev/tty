@@ -189,14 +189,17 @@ bool fit_seam(const Fill *fills, int count, Block *block) {
   if (first.x0 != 0 || last.x1 != 1 || first.x1 < last.x0)
     return false;
 
-  /* The glyph paints the left part of a column or the lower part of a row. */
-  float split = front_first ? a.x1 : a.x0;
-  int n = nearest_eighth(column ? split : 1 - split);
-  bool ink = column ? front_first : !front_first;
-  *block =
-      (Block){shapes[2 * (n - 1) + (column ? 0 : 1)].ch,
-              ink ? front.color : back.color, ink ? back.color : front.color};
+  *block = seam_block(column, front_first ? a.x1 : a.x0,
+                      front_first ? front.color : back.color,
+                      front_first ? back.color : front.color);
   return true;
+}
+
+/* The glyph paints the left part of a column or the lower part of a row. */
+Block seam_block(bool column, float split, uint32_t first, uint32_t last) {
+  int n = nearest_eighth(column ? split : 1 - split);
+  return (Block){shapes[2 * (n - 1) + (column ? 0 : 1)].ch,
+                 column ? first : last, column ? last : first};
 }
 
 /* A single edge needs only its nearest eighth. The same color calculation

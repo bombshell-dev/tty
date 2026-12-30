@@ -275,6 +275,7 @@ static bool paint_bg(struct Clayterm *ct, Cell *c, int x, int y,
   uint32_t rgb;
   if (paint == 0)
     return false;
+  c->edge_cmd = 0;
   c->kept_bg = composite(ct, paint, c->kept_bg, 0, 0);
   if (alpha > 0 && alpha < 128 && !known_rgb(ct, c->bg, 0, &rgb))
     return false;
@@ -398,6 +399,7 @@ draw_glyph(struct Clayterm *ct, Cell *c, int x, int y, uint32_t ch, int width,
     ul |= c->ul & UL_OVERLINE;
   }
   c->edge_side = 0;
+  c->edge_cmd = 0;
   c->has_text = text != NULL;
   c->ch = ch;
   c->fg = composite(ct, fg, c->bg, 0, 1) | style;
@@ -994,6 +996,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     if (paint->underline.style != 0 &&
         (c = writable_cell(ct, x, y1 - 1)) != NULL) {
       c->edge_side = 0;
+      c->edge_cmd = 0;
       c->fg |= ATTR_UNDERLINE;
       uint32_t ul = underline_cell(ct, paint->underline, c->bg);
       c->ul = ul | UL_THIN | (c->ul & UL_OVERLINE);
@@ -1007,6 +1010,7 @@ static void render_thin_lines(struct Clayterm *ct, int x0, int x1, int y0,
     }
     if (paint->overline_fg != 0 && (c = writable_cell(ct, x, y0)) != NULL) {
       c->edge_side = 0;
+      c->edge_cmd = 0;
       c->ul |= UL_OVERLINE;
       graphics_painted(&ct->graphics, x, y0, false);
       if (c->ch == ' ')
@@ -1168,6 +1172,7 @@ static void corner_cell(struct Clayterm *ct, int x, int y, uint32_t src) {
   Cell *cell = writable_cell(ct, x, y);
   if (cell == NULL)
     return;
+  cell->edge_cmd = 0;
   if (paint_opaque(src) || cell_empty(cell, x))
     cell->kept_bg = composite(ct, src, cell->kept_bg, 0, 0);
   else
@@ -1193,17 +1198,23 @@ typedef struct {
   Fill *fills;
 } PaintRun;
 
-static bool plain_box(const struct Clayterm *ct,
-                      const Clay_RenderCommand *cmd) {
+static bool plain_rgb_box(const struct Clayterm *ct,
+                          const Clay_RenderCommand *cmd) {
   if (cmd->commandType != CLAY_RENDER_COMMAND_TYPE_RECTANGLE ||
       cmd->userData != &ct->plain_paint || ct->frames.current->clip.enabled ||
       !(ct->caps & RENDER_CAP_TRUE_COLOR))
     return false;
   Clay_BoundingBox b = cmd->boundingBox;
   Clay_Color bg = cmd->renderData.rectangle.backgroundColor;
-  return bg.a == 255 && !ct_color_is_terminal(bg) && b.x >= 0 && b.y >= 0 &&
+  return !ct_color_is_terminal(bg) && b.x >= 0 && b.y >= 0 &&
          b.x + b.width <= ct->w && b.y + b.height <= ct->h &&
          covers_whole_cell(b);
+}
+
+static bool plain_box(const struct Clayterm *ct,
+                      const Clay_RenderCommand *cmd) {
+  return plain_rgb_box(ct, cmd) &&
+         cmd->renderData.rectangle.backgroundColor.a == 255;
 }
 
 static bool on_grid(Clay_BoundingBox b) {
@@ -1325,6 +1336,11 @@ static bool fit_cell(struct Clayterm *ct, const PaintRun *run, int x, int y,
     else
       fill_cell(ct, c, x, y, block.ch, block.fg, block.bg);
 
+    if (plain && count == 1 && side) {
+      c->edge_cmd = 1 + (run->at - ct->clay->renderCommands.internalArray);
+      c->original = paper;
+    }
+
     /* Even a sliver rounded to zero can put blended ink in the background.
      * An opposite edge still needs the paper from before this fit. */
     if (count == 1 && side && n < 8) {
@@ -1340,16 +1356,81 @@ static bool fit_cell(struct Clayterm *ct, const PaintRun *run, int x, int y,
   return true;
 }
 
-static void paint_edge(struct Clayterm *ct, const PaintRun *run, int x, int y,
+static uint32_t rect_paint(Clay_Color color) {
+  /* Transitions interpolate alpha as a float. */
+  uint32_t alpha = color.a >= 255.f ? 255 : (uint32_t)(color.a + .5f);
+  return clay_paint(color, alpha, 1);
+}
+
+/* Clay caps the command array at its element capacity. Zero means there
+ * is no earlier edge in this cell. */
+_Static_assert(FRAME_ELEMENT_CAPACITY <= UINT16_MAX, "edge command index");
+
+/* Two disjoint fills share the paper under the first edge. Compare the
+ * actual bounds before rounding, including when a sliver rounded away. */
+static bool touching_edge(struct Clayterm *ct, Cell *c, int x, int y,
+                          const Clay_RenderCommand *cmd, EdgeSide side,
+                          uint32_t ink) {
+  const Clay_RenderCommand *prev =
+      &ct->clay->renderCommands.internalArray[c->edge_cmd - 1];
+  uint32_t prior = rect_paint(prev->renderData.rectangle.backgroundColor);
+  if (paint_opaque(prior) && paint_opaque(ink))
+    return false;
+  Clay_BoundingBox a = prev->boundingBox, b = cmd->boundingBox;
+  bool column = side == EDGE_LEFT || side == EDGE_RIGHT;
+  if (!column) {
+    a = (Clay_BoundingBox){a.y, a.x, a.height, a.width};
+    b = (Clay_BoundingBox){b.y, b.x, b.height, b.width};
+  }
+  int cross = column ? y : x;
+  if (a.y > cross || a.y + a.height < cross + 1)
+    return false;
+  bool first = side == EDGE_RIGHT || side == EDGE_BOTTOM;
+  float split = first ? b.x + b.width : b.x;
+  if (split != (first ? a.x : a.x + a.width))
+    return false;
+
+  /* A fitted edge saves whichever color the block approximation changed.
+   * An ordinary or fully rounded edge saves the paper directly. */
+  uint32_t paper = c->edge_side && c->blended_ink
+                       ? (c->paper_fg ? c->fg : c->bg)
+                       : c->original;
+  uint32_t old = composite(ct, prior, paper, 0, 0);
+  uint32_t now = composite(ct, ink, paper, 0, 0);
+  split -= column ? x : y;
+  uint32_t start = first ? now : old, end = first ? old : now;
+  Block block = seam_block(column, split, start, end);
+  fill_cell(ct, c, x, y, block.ch, block.fg, block.bg);
+  c->kept_bg = split > .5f ? start : end;
+  return true;
+}
+
+static void paint_edge(struct Clayterm *ct, const PaintRun *run,
+                       const Clay_RenderCommand *cmd, int x, int y,
                        EdgeSide side, float amount, uint32_t ink) {
+  Cell *c = writable_cell(ct, x, y);
+  if (!c)
+    return;
+  bool remember_alpha = cmd && !run && !c->edge_side && !c->edge_cmd &&
+                        !(c->bg & ATTR_DEFAULT) && c->fg == ATTR_DEFAULT &&
+                        !c->link && !c->combining[0] && cell_empty(c, x);
+  if (cmd && c->edge_cmd && touching_edge(ct, c, x, y, cmd, side, ink))
+    return;
+  c->edge_cmd = 0;
+  uint32_t paper = c->bg;
   if (!run || !fit_cell(ct, run, x, y, side, amount))
     edge_cell(ct, x, y, side, amount, ink);
   else if (covers_center(side, amount))
-    writable_cell(ct, x, y)->kept_bg = ink & COLOR_MASK;
+    c->kept_bg = ink & COLOR_MASK;
+  if (remember_alpha) {
+    c->edge_cmd = 1 + (cmd - ct->clay->renderCommands.internalArray);
+    c->original = paper;
+  }
 }
 
 static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
-                            uint32_t src, const PaintRun *run) {
+                            uint32_t src, const PaintRun *run,
+                            const Clay_RenderCommand *cmd) {
   float l = b.x, r = b.x + b.width;
   float t = b.y, btm = b.y + b.height;
 
@@ -1383,15 +1464,15 @@ static void render_rect_cov(struct Clayterm *ct, Clay_BoundingBox b,
 
   for (int x = xi0; x < xi1; x++) {
     if (tf > 0.0f)
-      paint_edge(ct, run, x, yi0 - 1, EDGE_TOP, tf, src);
+      paint_edge(ct, run, cmd, x, yi0 - 1, EDGE_TOP, tf, src);
     if (bf > 0.0f)
-      paint_edge(ct, run, x, yi1, EDGE_BOTTOM, bf, src);
+      paint_edge(ct, run, cmd, x, yi1, EDGE_BOTTOM, bf, src);
   }
   for (int y = yi0; y < yi1; y++) {
     if (lf > 0.0f)
-      paint_edge(ct, run, xi0 - 1, y, EDGE_LEFT, lf, src);
+      paint_edge(ct, run, cmd, xi0 - 1, y, EDGE_LEFT, lf, src);
     if (rf > 0.0f)
-      paint_edge(ct, run, xi1, y, EDGE_RIGHT, rf, src);
+      paint_edge(ct, run, cmd, xi1, y, EDGE_RIGHT, rf, src);
   }
 
   bool left = covers_center(EDGE_LEFT, lf);
@@ -1505,16 +1586,14 @@ static void render_rect(struct Clayterm *ct, Clay_BoundingBox box, int x0,
   Clay_RectangleRenderData *r = &cmd->renderData.rectangle;
   const ElementPaint *paint =
       cmd->userData == &ct->plain_paint ? NULL : cmd->userData;
-  /* Clay emits rectangles only for backgrounds with alpha > 0; transitions
-   * interpolate alpha as a float. */
-  float a = r->backgroundColor.a;
-  uint32_t alpha = a >= 255.0f ? 255 : (uint32_t)(a + 0.5f);
-  uint32_t src = clay_paint(r->backgroundColor, alpha, 1);
+  uint32_t src = rect_paint(r->backgroundColor);
   bool smooth = covers_whole_cell(box) && !(paint && paint->bordered);
-  if (src != 0 && smooth)
-    render_rect_cov(ct, box, src, run);
-  else
+  if (src != 0 && smooth) {
+    bool alpha_edge = !paint_opaque(src) && plain_rgb_box(ct, cmd);
+    render_rect_cov(ct, box, src, run, run || alpha_edge ? cmd : NULL);
+  } else {
     paint_cells(ct, x0, y0, x1, y1, src);
+  }
   render_thin_lines(ct, x0, x1, y0, y1, paint);
 }
 
