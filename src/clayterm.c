@@ -1386,8 +1386,13 @@ static bool touching_edge(struct Clayterm *ct, Cell *c, int x, int y,
   if (a.y > cross || a.y + a.height < cross + 1)
     return false;
   bool first = side == EDGE_RIGHT || side == EDGE_BOTTOM;
-  float split = first ? b.x + b.width : b.x;
-  if (split != (first ? a.x : a.x + a.width))
+  /* Nested offsets can put a shared end a few float steps from the next
+   * start. Use the right or lower box's start in either paint order, and
+   * never bridge half an eighth of a cell. */
+  float split = first ? a.x : b.x;
+  float far_edge = first ? b.x + b.width : a.x + a.width;
+  float delta = __builtin_fabsf(far_edge - split);
+  if (delta > __FLT_EPSILON__ * (far_edge + split) || delta >= 1.f / 16)
     return false;
 
   /* A fitted edge saves whichever color the block approximation changed.

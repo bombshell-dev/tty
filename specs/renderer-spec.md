@@ -728,9 +728,10 @@ therefore depend on what the cell holds before the rectangle draws:
 - When opposite edges meet inside a cell, composite each box over the paper
   beneath both. For two rectangles that meet the fractional fill conditions
   above except for opacity, use their unrounded bounds to determine whether they
-  touch. Where they meet along a straight seam, round the left or lower portion
-  once, as for solid fills. Keep at least one eighth of each color in either
-  paint order.
+  touch. Ignore floating-point roundoff between a box's end and its neighbor's
+  start. Use the start of the right or lower box as the shared boundary. Round
+  the left or lower portion once, as for solid fills. Keep at least one eighth
+  of each color in either paint order.
 - Any other cell, corners included, is tinted when the box covers it and left as
   it was otherwise. Over another rectangle's edge cell the tint applies to both
   of the glyph's colors.

@@ -182,3 +182,92 @@ it("composites two translucent edges over the same paper", async (test) => {
     expect(redFirst.cells()).toEqual(blueFirst.cells());
   });
 });
+
+it("keeps the red fill where five nested boxes meet translucent blue in a row", async (test) => {
+  await using t = await fixture(test, { viewport: { columns: 37, rows: 2 } });
+  let layout = { direction: "ltr", width: grow(), height: grow() } as const;
+  let ops = [
+    open("row", { layout, bg: "#000000" }),
+    open("group", { layout }),
+    ...[1, 2, 3, 4, 5].flatMap((i) => [
+      open("red" + i, { layout, bg: "#ff0000" }),
+      close(),
+    ]),
+    close(),
+    open("blue", { layout, bg: "#0000ff80" }),
+    close(),
+    open("spacer", { layout }),
+    close(),
+    close(),
+  ];
+
+  await t.capture(async ({ draw }) => {
+    await draw(ops);
+    expect(t.bounds("blue").x).toBeCloseTo(37 / 3, 5);
+    expect(t.screen.cell(12, 0)).toHaveTextStyle("▍", {
+      foreground: "#ff0000",
+      background: "#000080",
+    });
+  });
+});
+
+it("keeps the red fill where five nested boxes meet translucent blue in a column", async (test) => {
+  await using t = await fixture(test, { viewport: { columns: 2, rows: 37 } });
+  let layout = { direction: "ttb", width: grow(), height: grow() } as const;
+  let ops = [
+    open("column", { layout, bg: "#000000" }),
+    open("group", { layout }),
+    ...[1, 2, 3, 4, 5].flatMap((i) => [
+      open("red" + i, { layout, bg: "#ff0000" }),
+      close(),
+    ]),
+    close(),
+    open("blue", { layout, bg: "#0000ff80" }),
+    close(),
+    open("spacer", { layout }),
+    close(),
+    close(),
+  ];
+
+  await t.capture(async ({ draw }) => {
+    await draw(ops);
+    expect(t.bounds("blue").y).toBeCloseTo(37 / 3, 5);
+    expect(t.screen.cell(0, 12)).toHaveTextStyle("▅", {
+      foreground: "#000080",
+      background: "#ff0000",
+    });
+  });
+});
+
+it("uses the right box's start at a rounding tie in either paint order", async (test) => {
+  await using t = await fixture(test, { viewport: { columns: 3, rows: 1 } });
+  let paper = open("paper", {
+    bg: "#000000",
+    layout: { width: grow(), height: grow() },
+  });
+  // The accumulated end is one float below the start at 7/16.
+  let red = open("red", {
+    bg: "#ff0000",
+    layout: { width: fixed(1 + 7 / 16 - 2 ** -23), height: fixed(1) },
+    floating: { x: 0, attachTo: "parent" },
+  });
+  let blue = open("blue", {
+    bg: "#0000ff80",
+    layout: { width: fixed(1 + 9 / 16), height: fixed(1) },
+    floating: { x: 1 + 7 / 16, attachTo: "parent" },
+  });
+
+  await t.capture(async ({ draw }) => {
+    await draw([paper, blue, close(), red, close(), close()]);
+    let blueFirst = t.screen.cell(1, 0);
+
+    await draw([paper, red, close(), blue, close(), close()]);
+    let redFirst = t.screen.cell(1, 0);
+
+    expect(blueFirst).toHaveTextStyle("▌", {
+      foreground: "#ff0000",
+      background: "#000080",
+    });
+    expect(redFirst.cells()).toEqual(blueFirst.cells());
+  });
+});
