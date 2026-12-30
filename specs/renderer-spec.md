@@ -1784,12 +1784,12 @@ corner cells; corner glyph shape selection (including rounded corners via
 **Border width and layout interaction.** The renderer automatically reserves
 space for each enabled border side. For each side, the effective padding passed
 to the layout engine is `userPadding + borderWidth`; the WASM renderer applies
-this adjustment when decoding the element declaration. A width given as a length
-counts as the whole cells it takes (corners-spec §4.3). Border glyphs are drawn
-at the same positions as before; the change is purely in how much layout space
-Clay allocates for the element.
+this adjustment when decoding the element declaration. A side whose width is a
+length shares its cells with the padding instead (corners-spec §4.3). Border
+glyphs are drawn at the same positions as before; the change is purely in how
+much layout space Clay allocates for the element.
 
-Semantics of the additive rule:
+Semantics of the additive rule, for sides whose width is a number or `"thin"`:
 
 - **No explicit padding.** The border width itself becomes the effective
   padding, so content is placed immediately inside the border.

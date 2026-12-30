@@ -44,7 +44,10 @@ and its background both end on them.
 **Thin side.** A side of width `"thin"` (renderer-spec §7.15). A length is never
 thin, however small.
 
-**Reserved depth.** The cells a border side takes from layout (§4.3).
+**Border cells.** The whole cells a border side is drawn in (§4.3).
+
+**Inset.** The distance from an element's edge to its content on one side: the
+space layout keeps for that side's border and padding (§4.3).
 
 **Corner region.** The block of cells a corner is drawn in, at the corner of the
 border box (§5.6).
@@ -117,18 +120,45 @@ without one.
 
 ### 4.3 Layout space
 
+The border cells of a side are:
+
 | Side width                  | Left or right side | Top or bottom side |
 | --------------------------- | ------------------ | ------------------ |
 | 0                           | none               | none               |
 | A length `w` greater than 0 | `⌈w / 8⌉` columns  | `⌈w / 16⌉` rows    |
 | `"thin"`                    | 1 column           | none               |
 
-A side given as a length therefore takes at least one whole cell.
+A side given as a length therefore draws in at least one whole cell. Padding
+shares that cell when there is any. With `w` and the side's padding `p` in cells
+along the side's axis, and `n` its border cells, the inset is:
 
-A thin top or bottom side draws in the element's first or last row, which its
-content shares (renderer-spec §7.15). Reserved depth is added to the element's
-padding (renderer-spec §12.2). It is the same in every terminal and at either
-tier, so nothing moves when `cellSize` is reported.
+```
+inset = max(n, w + p)
+```
+
+| Left border | Left padding | Border cells | Inset in columns |
+| ----------- | ------------ | ------------ | ---------------- |
+| `1px`       | 0            | 1            | 1                |
+| `1px`       | `4px`        | 1            | 1                |
+| `1px`       | `8px`        | 1            | 1.125            |
+| `8px`       | `8px`        | 1            | 2                |
+
+The inset is not rounded. Layout runs on the fraction, and paint resolves it
+like any other (renderer-spec §7.11), so a box at a whole column with an inset
+of 1.125 starts its text in its second column. Because the inset is never less
+than the border cells, content that fits its box never covers them.
+
+> **Open.** Sharing padding is decided for left and right sides. That top and
+> bottom sides follow the same rule awaits confirmation.
+
+A thin side does not share padding: its cell, if it takes one, adds to the
+padding, as a numeric width does (renderer-spec §12.2). A thin top or bottom
+side draws in the element's first or last row, which its content shares
+(renderer-spec §7.15).
+
+This section applies to every side given as a length, including in an element
+that §4.2 draws with glyphs only. Insets are the same in every terminal and at
+either tier, so nothing moves when `cellSize` is reported.
 
 ### 4.4 Device pixels
 
@@ -138,8 +168,8 @@ way around and a circle stays a circle.
 
 - A side of width `w`, 1 for a thin side, is `T = max(1, ⌊w · ch / 16⌋)` device
   pixels, as CSS rounds border widths. A cell may be narrower than `ch / 2`, so
-  `T` is at most the side's reserved depth in device pixels, or one cell for a
-  side that reserves none.
+  `T` is at most the depth of the side's border cells in device pixels, or one
+  cell for a side that has none.
 - A radius `r` is `R = r · ch / 16` device pixels.
 
 ### 4.5 Validation
@@ -157,8 +187,8 @@ _This section is normative._
 Lengths in this section are in device pixels at the pixel tier. The cell tier
 uses the same geometry in CSS px (§7). A corner is described as the top-left
 one, and the others mirror it. `Tv` and `Th` are the widths of the corner's
-vertical and horizontal sides, and `Cv` and `Ch` their reserved depths in
-columns and rows. Each is 0 for a side that is not enabled.
+vertical and horizontal sides, and `Cv` and `Ch` the depths of their border
+cells in columns and rows. Each is 0 for a side that is not enabled.
 
 ### 5.1 Corner kinds
 
@@ -203,7 +233,7 @@ fall on the straight edge. A semi-axis of 0 makes a square corner at the center.
   ellipse with semi-axes `(Tv, Th)`. The stroke is flush with the element's edge
   and keeps its width along any curve and at the steps of a notch. An
   implementation MAY approximate the ellipse with at least eight directions.
-- **Padding area.** For a bordered corner, inside the inner edge of the reserved
+- **Padding area.** For a bordered corner, inside the inner edge of the border
   cells: the curve with semi-axes
   `(sx, sy) = (max(0, R − Cv · cw), max(0, R − Ch · ch))` and center
   `(Cv · cw + sx, Ch · ch + sy)`.
@@ -262,7 +292,7 @@ In order, before the element's children:
 1. The fill, on the cells of the border box outside the corner regions of its
    rounded corners. It ends on whole cells, like the background of any bordered
    element (renderer-spec §7.11).
-2. The border background of each side that is not thin, on the reserved cells of
+2. The border background of each side that is not thin, on the border cells of
    that side outside those regions.
 3. A graphic holding the stroke of every side and corner, and, in the corner
    region of each rounded corner, the fill and border background of §5.5.
@@ -286,7 +316,7 @@ those of any graphic. In particular:
 
 The renderer produces an element's bitmap from its **key**, which is every input
 that affects the pixels: per corner, its kind, `k`, radius and region; per side,
-its width, reserved depth and colors; the fill; and `cellSize`. The size and
+its width, border cells and colors; the fill; and `cellSize`. The size and
 position of the element are not in the key unless they change a radius (§5.2).
 
 - Elements with equal keys share one image, so moving or resizing an element
@@ -340,7 +370,7 @@ side wider than one cell is `cell`.
 A thin side draws the line of renderer-spec §7.15, at the edge of its cell and
 with square ends. A corner next to it has radius 0 and no corner glyph. The
 exception is a thin left or right side that meets a top or bottom side with
-reserved depth: it is `light`, so that it joins the corner.
+border cells: it is `light`, so that it joins the corner.
 
 ### 7.2 Glyph sets
 
@@ -402,7 +432,7 @@ pixel tier does not fit radii: corner regions that overlap meet partway (§5.6).
 ### 7.4 Line method
 
 Sides draw `─` and `│` when `light`, and `━` and `┃` when `bold`, in the
-outermost reserved cell. Reserved cells a side does not draw take its border
+outermost border cell. Border cells a side does not draw take its border
 background.
 
 A corner that is not rounded draws one glyph from the classes of its adjacent
@@ -547,8 +577,9 @@ Tests live in `test/corners.test.ts`. They MUST cover:
 1. Validation of radii, border widths and shapes, including
    `superellipse(±Infinity)` and the clamp of finite `k`.
 2. Layout space for `"thin"`, for lengths below 1px, and for lengths at and
-   around one cell, on both axes, and that it does not change with `cellSize` or
-   between tiers.
+   around one cell, on both axes; insets with padding smaller than, equal to and
+   larger than the rest of the border's cell; and that it does not change with
+   `cellSize` or between tiers.
 3. Elements with numeric widths or radii drawing as renderer-spec §12.2.
 4. Each condition of §6.1 failing alone, which puts the whole element at the
    cell tier.
@@ -583,6 +614,7 @@ Tests live in `test/corners.test.ts`. They MUST cover:
 - Renderer spec §7.15: a thin left or right side joins any top or bottom side
   that takes a row.
 - Renderer spec §12.2: border widths and corner radii accept lengths, and a
-  border's effect on layout refers to §4.3.
+  border's effect on layout refers to §4.3. This needs layout to carry
+  fractional padding.
 - Terminfo spec §6.1 and Input spec: the `mosaicGlyphs` capability and the
   XTVERSION reply it comes from.
