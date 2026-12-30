@@ -41,7 +41,8 @@ Out of scope:
 **Border box.** The cells an element covers (renderer-spec §7.11). Its border
 and its background both end on them.
 
-**Thin side.** A side of width `"thin"`, or of a length above 0 and at most 1px.
+**Thin side.** A side of width `"thin"` (renderer-spec §7.15). A length is never
+thin, however small.
 
 **Reserved depth.** The cells a border side takes from layout (§4.3).
 
@@ -119,8 +120,10 @@ without one.
 | Side width                  | Left or right side | Top or bottom side |
 | --------------------------- | ------------------ | ------------------ |
 | 0                           | none               | none               |
-| Thin                        | 1 column           | none               |
-| A length `w` greater than 1 | `⌈w / 8⌉` columns  | `⌈w / 16⌉` rows    |
+| A length `w` greater than 0 | `⌈w / 8⌉` columns  | `⌈w / 16⌉` rows    |
+| `"thin"`                    | 1 column           | none               |
+
+A side given as a length therefore takes at least one whole cell.
 
 A thin top or bottom side draws in the element's first or last row, which its
 content shares (renderer-spec §7.15). Reserved depth is added to the element's
@@ -133,10 +136,10 @@ At the pixel tier, with `cw × ch` the terminal's `cellSize`, one CSS px is
 `ch / 16` device pixels on both axes, so a side has the same thickness all the
 way around and a circle stays a circle.
 
-- A side of width `w` is `T = max(1, ⌊w · ch / 16⌋)` device pixels, as CSS
-  rounds border widths. A cell may be narrower than `ch / 2`, so `T` is at most
-  the side's reserved depth in device pixels, or one cell for a side that
-  reserves none.
+- A side of width `w`, 1 for a thin side, is `T = max(1, ⌊w · ch / 16⌋)` device
+  pixels, as CSS rounds border widths. A cell may be narrower than `ch / 2`, so
+  `T` is at most the side's reserved depth in device pixels, or one cell for a
+  side that reserves none.
 - A radius `r` is `R = r · ch / 16` device pixels.
 
 ### 4.5 Validation
@@ -238,7 +241,7 @@ _This section is normative._
 An element draws at the pixel tier when all of these hold, and at the cell tier
 otherwise:
 
-1. It has a rounded corner, or an enabled side that is not thin.
+1. It has a rounded corner, or a side heavier than `light` (§7.1).
 2. Graphics are available (graphics-spec §3) and the render is not in line mode.
 3. The renderer knows the RGB value of every color it draws. A terminal default
    or palette color is known once the theme reports it (renderer-spec §7.16).
@@ -249,8 +252,8 @@ otherwise:
    `GRAPHICS_CAPACITY`.
 
 An element draws at one tier as a whole, so pixel edges never meet glyph edges.
-An element whose sides are all thin and whose corners are all square draws the
-lines of renderer-spec §7.15.
+A square border of thin and `light` sides, such as `"1px"` on every side, is
+always glyphs, so it joins its neighbors' borders (§7.6).
 
 ### 6.2 What it draws
 
@@ -543,8 +546,9 @@ Tests live in `test/corners.test.ts`. They MUST cover:
 
 1. Validation of radii, border widths and shapes, including
    `superellipse(±Infinity)` and the clamp of finite `k`.
-2. Layout space for widths at and around 1px and one cell, on both axes, and
-   that it does not change with `cellSize` or between tiers.
+2. Layout space for `"thin"`, for lengths below 1px, and for lengths at and
+   around one cell, on both axes, and that it does not change with `cellSize` or
+   between tiers.
 3. Elements with numeric widths or radii drawing as renderer-spec §12.2.
 4. Each condition of §6.1 failing alone, which puts the whole element at the
    cell tier.
@@ -576,7 +580,8 @@ Tests live in `test/corners.test.ts`. They MUST cover:
 
 ## 9. Changes to other specifications
 
-- Renderer spec §7.15: a length of at most 1px is a thin side.
+- Renderer spec §7.15: a thin left or right side joins any top or bottom side
+  that takes a row.
 - Renderer spec §12.2: border widths and corner radii accept lengths, and a
   border's effect on layout refers to §4.3.
 - Terminfo spec §6.1 and Input spec: the `mosaicGlyphs` capability and the

@@ -815,9 +815,8 @@ change under §7.3. Resolution and output are identical in line mode (§8.2.2).
 ### 7.15 Thin border sides
 
 A border side (§12.2) MAY declare the width `"thin"`: a line thinner than a
-cell, like CSS `border-width: thin`. A length (§8.4.1) above 0 and at most 1px
-is also thin. A thin side is enabled. It takes the side's resolved foreground
-color (§12.2), and its `bg` has no effect.
+cell, like CSS `border-width: thin`. A thin side is enabled. It takes the side's
+resolved foreground color (§12.2), and its `bg` has no effect.
 
 - A thin `left` or `right` side takes one cell, as a side of width 1 does. It
   draws at the outer edge of that cell: `▏` (U+258F) on the left and `▕`
@@ -1659,7 +1658,7 @@ The `open()` constructor currently accepts the following property groups in its
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
   `{ width, color?, bg?, style? }`, where a width is a cell count, `"thin"`
-  (§7.15) or a length (§8.4.1). A length above 1px draws as the
+  (§7.15) or a length (§8.4.1). A length draws as the
   [Border and Corner Rendering Specification](corners-spec.md) describes. The
   shared `color` field is optional, defaulting to `currentcolor` (§8.5), and is
   the fallback foreground for every side; the optional shared `bg` field is the
