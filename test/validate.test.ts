@@ -178,11 +178,29 @@ describe("validate", () => {
     ])).toBe(false);
   });
 
-  it("rejects fractional padding", () => {
+  it("accepts fractional padding and gap", () => {
     expect(validate([
-      open("x", { layout: { padding: { left: 1.5 } } }),
+      open("x", { layout: { padding: { left: 1.5, top: 0.25 }, gap: 0.5 } }),
+      close(),
+    ])).toBe(true);
+  });
+
+  it("rejects negative padding", () => {
+    expect(validate([
+      open("x", { layout: { padding: { left: -0.5 } } }),
       close(),
     ])).toBe(false);
+  });
+
+  it("rejects non-finite padding and gap", () => {
+    for (let value of [NaN, Infinity]) {
+      expect(validate([
+        open("x", { layout: { padding: { left: value } } }),
+        close(),
+      ])).toBe(false);
+      expect(validate([open("x", { layout: { gap: value } }), close()]))
+        .toBe(false);
+    }
   });
 
   it("rejects fontSize > 255", () => {

@@ -1,0 +1,53 @@
+Carry padding and child gaps as floats, so they can be fractional cells like
+sizes and positions already are (renderer-spec 12.2).
+
+--- a/clay.h
++++ b/clay.h
+@@ -339,10 +339,10 @@
+ // Controls "padding" in pixels, which is a gap between the bounding box of this element and where its children
+ // will be placed.
+ typedef struct Clay_Padding {
+-    uint16_t left;
+-    uint16_t right;
+-    uint16_t top;
+-    uint16_t bottom;
++    float left;
++    float right;
++    float top;
++    float bottom;
+ } Clay_Padding;
+ 
+ CLAY__WRAPPER_STRUCT(Clay_Padding);
+@@ -352,7 +352,7 @@
+ typedef struct Clay_LayoutConfig {
+     Clay_Sizing sizing; // Controls the sizing of this element inside it's parent container, including FIT, GROW, PERCENT and FIXED sizing.
+     Clay_Padding padding; // Controls "padding" in pixels, which is a gap between the bounding box of this element and where its children will be placed.
+-    uint16_t childGap; // Controls the gap in pixels between child elements along the layout axis (horizontal gap for LEFT_TO_RIGHT, vertical gap for TOP_TO_BOTTOM).
++    float childGap; // Controls the gap in pixels between child elements along the layout axis (horizontal gap for LEFT_TO_RIGHT, vertical gap for TOP_TO_BOTTOM).
+     Clay_ChildAlignment childAlignment; // Controls how child elements are aligned on each axis.
+     Clay_LayoutDirection layoutDirection; // Controls the direction in which child elements will be automatically laid out.
+ } Clay_LayoutConfig;
+@@ -3775,18 +3775,18 @@
+                         CLAY_TEXT(CLAY_STRING("Padding"), infoTitleConfig);
+                         CLAY(CLAY_ID("Clay__DebugViewElementInfoPadding"), { }) {
+                             CLAY_TEXT(CLAY_STRING("{ left: "), infoTextConfig);
+-                            CLAY_TEXT(Clay__IntToString(layoutConfig->padding.left), infoTextConfig);
++                            CLAY_TEXT(Clay__IntToString((int32_t)layoutConfig->padding.left), infoTextConfig);
+                             CLAY_TEXT(CLAY_STRING(", right: "), infoTextConfig);
+-                            CLAY_TEXT(Clay__IntToString(layoutConfig->padding.right), infoTextConfig);
++                            CLAY_TEXT(Clay__IntToString((int32_t)layoutConfig->padding.right), infoTextConfig);
+                             CLAY_TEXT(CLAY_STRING(", top: "), infoTextConfig);
+-                            CLAY_TEXT(Clay__IntToString(layoutConfig->padding.top), infoTextConfig);
++                            CLAY_TEXT(Clay__IntToString((int32_t)layoutConfig->padding.top), infoTextConfig);
+                             CLAY_TEXT(CLAY_STRING(", bottom: "), infoTextConfig);
+-                            CLAY_TEXT(Clay__IntToString(layoutConfig->padding.bottom), infoTextConfig);
++                            CLAY_TEXT(Clay__IntToString((int32_t)layoutConfig->padding.bottom), infoTextConfig);
+                             CLAY_TEXT(CLAY_STRING(" }"), infoTextConfig);
+                         }
+                         // .childGap
+                         CLAY_TEXT(CLAY_STRING("Child Gap"), infoTitleConfig);
+-                        CLAY_TEXT(Clay__IntToString(layoutConfig->childGap), infoTextConfig);
++                        CLAY_TEXT(Clay__IntToString((int32_t)layoutConfig->childGap), infoTextConfig);
+                         // .childAlignment
+                         CLAY_TEXT(CLAY_STRING("Child Alignment"), infoTitleConfig);
+                         CLAY_AUTO_ID({ .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT } }) {

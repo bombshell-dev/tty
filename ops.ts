@@ -283,20 +283,10 @@ export function pack(
           o = packAxis(view, o, l.height ?? { type: "fit" });
 
           let p = l.padding ?? {};
-          view.setUint32(
-            o,
-            (p.left ?? 0) | ((p.right ?? 0) << 8) | ((p.top ?? 0) << 16) |
-              ((p.bottom ?? 0) << 24),
-            true,
-          );
-          o += 4;
-
-          view.setUint32(
-            o,
-            (l.gap ?? 0) | ((l.direction === "ttb" ? 1 : 0) << 16),
-            true,
-          );
-          o += 4;
+          for (let side of [p.left, p.right, p.top, p.bottom, l.gap]) {
+            view.setFloat32(o, side ?? 0, true);
+            o += 4;
+          }
 
           let alignX = l.alignX === "right" ? 1 : l.alignX === "center" ? 2 : 0;
 
@@ -306,7 +296,9 @@ export function pack(
             ? 2
             : 0;
 
-          view.setUint32(o, alignX | (alignY << 8), true);
+          let direction = l.direction === "ttb" ? 1 : 0;
+
+          view.setUint32(o, alignX | (alignY << 8) | (direction << 16), true);
           o += 4;
         }
 
