@@ -629,11 +629,11 @@ applies its clip rect, on exactly the cells it covers, and the pointer is over
 an element when its cell is covered.
 
 **Rectangle edges.** A rectangle background (`bg`) that fully covers at least
-one cell is the one exception to drawing on covered cells. The renderer fills
-every cell the box fully covers, and draws each cell the box covers only part of
-along one edge, beside a fully covered cell, as an edge cell. An edge cell shows
-the fraction the box covers, rounded to the nearest eighth of the cell, as a
-block element glyph whose two colors are the background color and the cell's
+one cell also draws on partially covered cells. The renderer fills every cell
+the box fully covers, and draws each cell the box covers only part of along one
+edge, beside a fully covered cell, as an edge cell. An edge cell shows the
+fraction the box covers, rounded to the nearest eighth of the cell, as a block
+element glyph whose two colors are the background color and the cell's
 background before the rectangle drew (the paper). A cell rounded to no coverage
 is left as it was, and one rounded to full coverage is filled.
 
@@ -661,9 +661,55 @@ is left as it was, and one rounded to full coverage is filled.
   round that portion to a full cell, use a half block to keep the gap visible.
   Overlapping edges paint in order.
 - A cell the box covers only part of along both axes (a corner) is left as it
-  was. One block glyph cannot show an L-shaped corner.
+  was, except for the fractional fill rules below.
 - An edge cell clears the cell's character, combining marks, underline and link
   like any other background fill. Clip rects still apply by covered cells.
+
+**Fractional fills.** Identical geometry and paint produce the same result
+whether or not the element declares a transition. A rectangle whose four edges
+fall on cell boundaries uses whole cells without fitting blocks.
+
+On a truecolor terminal, fit the fractional edges and corners of a named opaque
+RGB rectangle over plain RGB paper. The rectangle must fit within the viewport,
+cover at least one whole cell and have no clipping, border or rounded corners.
+Over text, links, marks, rules or existing edge cells, use the ordinary edge
+rules above and leave corners alone.
+
+For consecutive rectangles that meet these conditions, fit each shared cell
+once. Intervening text interrupts the fit only in the cells it paints. A label
+inside a box leaves the fit at a distant edge unchanged. Later paint hides
+earlier paint wherever they overlap. A fully hidden fill has no effect on glyph
+choice or color. A rectangle that fills the whole cell becomes the paper for
+subsequent fills. When a single fitted edge shares a gap with an ordinary edge,
+apply the ordinary gap rule to the original colors before blending. A
+translucent background over the edge tints those colors too.
+
+- Show a single straight edge with the nearest block between one and seven
+  eighths, even when the actual coverage rounds to zero or eight eighths. When
+  the fill covers the right half after rounding, use ▐ (U+2590) with the fill on
+  the foreground side. This keeps the edge aligned with the right quadrants on
+  terminals that round half blocks outward. Use the rounded coverage for the
+  ordinary gap rule.
+- When two solid fills cover a cell and meet along one straight seam, use their
+  original colors. Round the left or lower portion to the nearest eighth,
+  rounding ties up and keeping at least one eighth on each side. A letter with
+  an inherited background that the later edge erases leaves the same seam as an
+  empty label.
+- For a corner or other combination of visible fills, fit the closest eighth
+  block or quadrant. Each side takes the average visible color on that side,
+  weighted by area.
+- Keep a band of paper visible between separated fills. Use a block parallel to
+  the gap and leave the side containing the gap's midpoint on paper. If the
+  midpoint falls exactly on a block boundary, either side may show the paper.
+  Choose the closer fit, preferring ink above or to the left on a tie. Prefer a
+  horizontal gap when both orientations occur.
+
+**Labels.** When such a rectangle contains a single text label as its only
+layout child, keep the label off the fractional left and right edges. If a line
+would replace an edge, move the entire label one column inward only if every
+line then fits in whole cells of the rectangle. Otherwise leave every line in
+its covered-cell position. This changes only where the label and its caret are
+drawn. Layout and pointer hit testing still use the original bounds.
 
 A rectangle that fully covers no cell, such as one smaller than a cell, draws on
 its covered cells. So does the background of an element that declares a border
@@ -679,18 +725,23 @@ therefore depend on what the cell holds before the rectangle draws:
   of text is never broken up by edge glyphs. The glyph's two colors are the
   paper and the source composited over the paper. Where the paper is unknown and
   `α < 128`, the cell is left as it was.
-- A cell that shows the opposite edge of another box that ends where this one
-  begins shows both boxes' colors, as above. The source composites over that
-  cell's paper, not over the other box's color.
+- When opposite edges meet inside a cell, composite each box over the paper
+  beneath both. For two rectangles that meet the fractional fill conditions
+  above except for opacity, use their unrounded bounds to determine whether they
+  touch. Ignore floating-point roundoff between a box's end and its neighbor's
+  start. Use the start of the right or lower box as the shared boundary. Round
+  the left or lower portion once, as for solid fills. Keep at least one eighth
+  of each color in either paint order.
 - Any other cell, corners included, is tinted when the box covers it and left as
   it was otherwise. Over another rectangle's edge cell the tint applies to both
   of the glyph's colors.
 
-Borders, text, and pointer hit testing are unchanged: they follow covered cells.
-Text or a border side without a `bg` that draws on an edge or corner cell
-replaces its glyph and takes the background of the topmost rectangle that covers
-the cell, as if every rectangle had drawn on its covered cells. A label at the
-fractional edge of its box is therefore always on the box's background.
+Except for the label adjustment above, borders, text, and pointer hit testing
+follow covered cells. Text or a border side without a `bg` that draws on an edge
+or corner cell replaces its glyph and takes the background of the topmost
+rectangle that covers the cell, as if every rectangle had drawn on its covered
+cells. A label at the fractional edge of its box is therefore always on the
+box's background.
 
 ### 7.12 Window title
 
