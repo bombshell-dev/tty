@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
-import { terminalPanel } from "./browser/plugin.ts";
+import { terminalPanel } from "ghostwright/vitest/reporter";
 
 export default defineConfig(({ mode }) => {
   let browser = mode === "record";
