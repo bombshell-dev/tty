@@ -118,9 +118,21 @@ state. Clay drives the hit testing; no manual coordinate math required.
 
 ## Transitions
 
-Paths: `examples/transitions/sidebar.ts` and `examples/transitions/notecards.ts`
+Try the six-box grid with `s` to shuffle, `v` to swap rows, `d` to slide in
+three diagonal pairs, `r` to bring all six boxes through the center, and `w` to
+change width. Press `q` to quit.
 
-Run them with:
+```sh
+deno run --allow-env --allow-read examples/transitions/subcell.ts
+```
+
+The demo probes the terminal on startup. With truecolor, Kitty graphics and a
+reported cell size, it creates one solid image per color. `graphic()` crops the
+images as the boxes grow and moves them in pixels. The demo uses ordinary
+backgrounds until the probe succeeds or if the six images would exceed its
+1,048,576-pixel budget.
+
+Run the sidebar and notecards demos with these commands.
 
 ```sh
 deno run examples/transitions/sidebar.ts

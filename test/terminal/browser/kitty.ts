@@ -40,7 +40,7 @@ async function layerFor(display: Emulator) {
     let { column, row } = p.viewport;
     if (
       column === undefined || row === undefined || !p.renderedPixels ||
-      p.image?.format !== "rgb"
+      (p.image?.format !== "rgb" && p.image?.format !== "rgba")
     ) continue;
     let rgb = await display.graphics.copyImageData(p.imageId);
     if (!rgb) continue;
@@ -48,11 +48,12 @@ async function layerFor(display: Emulator) {
     let brush = bitmap.getContext("2d");
     let { width, height } = p.image;
     let pixels = brush.createImageData(width, height);
-    for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
+    let stride = p.image.format === "rgba" ? 4 : 3;
+    for (let i = 0, j = 0; i < rgb.length; i += stride, j += 4) {
       pixels.data[j] = rgb[i];
       pixels.data[j + 1] = rgb[i + 1];
       pixels.data[j + 2] = rgb[i + 2];
-      pixels.data[j + 3] = 255;
+      pixels.data[j + 3] = stride === 4 ? rgb[i + 3] : 255;
     }
     brush.putImageData(pixels, 0, 0);
     layer.drawImage(

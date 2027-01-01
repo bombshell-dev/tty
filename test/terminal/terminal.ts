@@ -77,6 +77,17 @@ export async function fixture(
     render,
     update: term.update,
     term,
+    async resize(
+      next: Required<
+        Pick<Viewport, "columns" | "rows" | "cellWidth" | "cellHeight">
+      >,
+    ) {
+      await emulator.resize(next);
+      term.update([
+        { type: "resize", width: next.columns, height: next.rows },
+        cellSize(next.cellWidth, next.cellHeight),
+      ]);
+    },
     graphics: emulator.graphics,
     async capture(body: (scope: DrawScope) => Promise<void>) {
       await report.attach(emulator.capture(({ frame }) =>
