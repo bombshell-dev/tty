@@ -351,10 +351,10 @@ nests clip regions more deeply than the renderer can track:
 
 #### 7.5.1 Clip offset
 
-A `clip` group MAY declare an `offset: { x?: number, y?: number }`, a distance
-in cells by which the element's content is scrolled. An element that declares
-one is a **scrolled clip**. Its descendants are laid out as they would be
-without the offset, then drawn, hit-tested (§12.4) and reported in `info`
+A `clip` group MAY declare an `offset: { x?: Length, y?: Length }`, a distance
+in cells (§7.17.1) by which the element's content is scrolled. An element that
+declares one is a **scrolled clip**. Its descendants are laid out as they would
+be without the offset, then drawn, hit-tested (§12.4) and reported in `info`
 (§12.3) shifted left by `x` and up by `y`. An axis that the `clip` group does
 not select ignores its offset; an omitted axis is `0`.
 
@@ -975,6 +975,47 @@ The terminal's cell size in pixels (`cellSize`, terminfo-spec §6.4) scales pixe
 graphics only (Graphics Specification) and never changes layout, so a cell size
 report moves nothing.
 
+#### 7.17.1 Length values
+
+Every length field of `open()` (§12.2) and every sizing helper argument (§8.4)
+takes a `Length`:
+
+```ts
+type Length = number | string;
+```
+
+A number is a count of cells along the field's axis, as in every earlier
+section. A string is a CSS `<length>`: a CSS number (a sign, digits with an
+optional fraction, and an optional exponent) followed by one of the units below
+with no space between them, or a bare `0`. Units are ASCII case-insensitive.
+
+| Unit                                    | CSS px   |
+| --------------------------------------- | -------- |
+| `px`                                    | 1        |
+| `ch`, `ex`, `rch`, `rex`                | 8        |
+| `em`, `rem`, `lh`, `rlh`, `cap`, `rcap` | 16       |
+| `ic`, `ric`                             | 16       |
+| `in`                                    | 96       |
+| `cm`                                    | 96/2.54  |
+| `mm`                                    | 9.6/2.54 |
+| `Q`                                     | 2.4/2.54 |
+| `pt`                                    | 96/72    |
+| `pc`                                    | 16       |
+
+The renderer converts a string to cells by §7.17: px divided by 8 on the
+horizontal axis and by 16 on the vertical one, unrounded. Each field's axis is
+given in §12.2. `"1lh"` is one row down and two columns across; `"2ch"` is two
+columns across and one row down.
+
+A string that is not a `<length>` of this table is invalid: `validate()` rejects
+it (§12.5), and packing throws a `TypeError` naming the field and the value,
+without rendering the frame. Viewport and container units, percentages outside
+`width` and `height`, and math functions (`calc()`, `min()`, `max()`, `clamp()`)
+are invalid.
+
+After conversion a length obeys the same range as the number it stands for: a
+padding side of `"3000px"` (375 columns) is out of range like `375` is.
+
 ---
 
 ## 8. Public Rendering API
@@ -1166,23 +1207,30 @@ These functions produce sizing-axis values for use in element layout
 configuration:
 
 ```
-grow(): SizingAxis
+grow(min?: Length, max?: Length): SizingAxis
 ```
 
-The element expands to fill available space in the parent along this axis.
+The element expands to fill available space in the parent along this axis,
+optionally constrained by minimum and maximum bounds.
 
 ```
-fixed(value: number): SizingAxis
+fixed(value: Length): SizingAxis
 ```
 
-The element has a fixed size of `value` cells along this axis.
+The element has a fixed size of `value` along this axis.
 
 ```
-fit(min?: number, max?: number): SizingAxis
+fit(min?: Length, max?: Length): SizingAxis
 ```
 
 The element sizes to fit its content, optionally constrained by minimum and
 maximum bounds.
+
+A `Length` (§7.17.1) given to a sizing helper converts along the axis the helper
+is used for, so `fixed("2ch")` is two columns as a `width` and one row as a
+`height`. The `width` and `height` fields of `layout` also take a string
+directly: a `<length>` is `fixed()` of it, and a percentage such as `"50%"` is
+`percent(0.5)`.
 
 ### 8.5 Color values
 
@@ -1670,21 +1718,29 @@ The `open()` constructor currently accepts the following property groups in its
   omitted), direction (top-to-bottom or left-to-right), and gap. Padding and gap
   are cells, like sizes, and may be fractional (§7.17): layout keeps the exact
   values, and what it places snaps to cells only when drawn (§7.11). Each
-  padding side is from 0 to 255 and the gap from 0 to 65535.
+  padding side is from 0 to 255 and the gap from 0 to 65535. Sizes, padding and
+  gap take a `Length` (§7.17.1): `width`, `padding.left`, `padding.right` and a
+  `"ltr"` gap convert across, and `height`, `padding.top`, `padding.bottom` and
+  a `"ttb"` gap convert down.
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
-  `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
-  (§7.15). The shared `color` field is optional, defaulting to `currentcolor`
-  (§8.5), and is the fallback foreground for every side; the optional shared
-  `bg` field is the fallback border-cell background for every side. Color fields
-  accept the color values of §8.5 (packed ARGB number or CSS color string)
+  `{ width, color?, bg?, style? }`, where a width is a cell count, a `Length`
+  (§7.17.1), or `"thin"` (§7.15). A border side draws in whole cells, so a
+  `Length` width (across for `left` and `right`, down for `top` and `bottom`)
+  rounds to the nearest cell, and any positive length is at least one: `"1px"`
+  is one cell. The shared `color` field is optional, defaulting to
+  `currentcolor` (§8.5), and is the fallback foreground for every side; the
+  optional shared `bg` field is the fallback border-cell background for every
+  side. Color fields accept the color values of §8.5 (packed ARGB number or CSS
+  color string)
 - **`cornerRadius`** — per-corner radius values, producing rounded box-drawing
-  characters
+  characters. A radius takes a `Length` (§7.17.1), converted across and rounded
+  like a border width, so any positive length rounds its corner.
 - **`clip`** — Declares the element as a clip region (see §7.5). Currently
   accepts `horizontal: boolean` and `vertical: boolean` axis selectors, and an
-  `offset: { x?: number, y?: number }` that scrolls its content (§7.5.1).
-  Originally added for scroll containers; nesting and standalone use are
-  supported.
+  `offset: { x?: Length, y?: Length }` that scrolls its content (§7.5.1), `x`
+  converted across and `y` down (§7.17.1). Originally added for scroll
+  containers; nesting and standalone use are supported.
 - **`floating`** — floating-element configuration (offset, expansion, parent
   reference, attach target, structured attach points, pointer capture mode, clip
   target, z-index)
@@ -1694,9 +1750,9 @@ The `floating` object shape is:
 
 ```ts
 floating?: {
-  x?: number;
-  y?: number;
-  expand?: { width?: number; height?: number };
+  x?: Length;
+  y?: Length;
+  expand?: { width?: Length; height?: Length };
   parent?: number;
   attachTo?: "none" | "parent" | "element" | "root";
   attachPoints?: {
@@ -1729,14 +1785,16 @@ floating?: {
 ```
 
 The `floating` object configures Clay floating layout behavior. `x` and `y`
-provide the floating offset. `expand` expands the floating bounds. `parent`
-identifies the target element when `attachTo` is `"element"`. `attachTo` selects
-whether the element is attached to no target, its parent, an element, or the
-layout root. `attachPoints.element` describes the anchor on the floating
-element, and `attachPoints.parent` describes the anchor on the attached target.
-`pointerCaptureMode` controls whether the floating element captures pointer
-input or lets it pass through, `clipTo` controls inherited clipping, and
-`zIndex` controls floating order and is transferred as a signed 16-bit integer.
+provide the floating offset. `expand` expands the floating bounds. `x` and
+`expand.width` convert across and `y` and `expand.height` down (§7.17.1), and
+may be fractional. `parent` identifies the target element when `attachTo` is
+`"element"`. `attachTo` selects whether the element is attached to no target,
+its parent, an element, or the layout root. `attachPoints.element` describes the
+anchor on the floating element, and `attachPoints.parent` describes the anchor
+on the attached target. `pointerCaptureMode` controls whether the floating
+element captures pointer input or lets it pass through, `clipTo` controls
+inherited clipping, and `zIndex` controls floating order and is transferred as a
+signed 16-bit integer.
 
 The `text()` constructor accepts: `color`, `bg`, `fontSize`, `letterSpacing`,
 `lineHeight`, and attribute flags (`bold`, `italic`, `underline`,
@@ -1948,7 +2006,8 @@ acknowledged gaps, and the approach may evolve.
 
 **`validate(ops)`** — A public API function that checks a directive array for
 structural errors (unbalanced open/close pairs, invalid field types — including
-color fields, which must be a packed ARGB number or a §8.5 CSS color string, and
+color fields, which must be a packed ARGB number or a §8.5 CSS color string,
+length fields, which must be a number or a §7.17.1 length string in range, and
 `href`, which must be a string). Exported and used in tests.
 
 **`validated(term)`** — An optional wrapper that validates directives before
