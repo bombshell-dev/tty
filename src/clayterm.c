@@ -1966,6 +1966,8 @@ static uint32_t persistent_size(uint32_t runlist_capacity) {
  * Must run before Clay_MinMemorySize in both clayterm_size and
  * clayterm_resize so the queried size matches the arena setup. */
 static void set_clay_capacity(int w, int h) {
+  _Static_assert(FRAME_ELEMENT_CAPACITY <= UINT16_MAX,
+                 "Clay root command counts must fit in uint16_t");
   int64_t elems = (int64_t)w * h * 2;
   if (elems < 2048)
     elems = 2048;
@@ -2434,6 +2436,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t scroll_depth = 0;
 
   Clay_BeginLayout();
+  ct->clay->paintScale = (Clay_Vector2){0};
 
   while (i < len) {
     uint32_t offset = i * 4;
@@ -2789,8 +2792,11 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     }
 
     case CLAYTERM_OP_GRAPHIC:
-      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS)
+      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS) {
+        ct->clay->paintScale =
+            (Clay_Vector2){ct->graphics.cell_w, ct->graphics.cell_h};
         record_graphic(buf, i);
+      }
       i += CLAYTERM_GRAPHIC_WORDS;
       break;
 
@@ -2998,6 +3004,10 @@ static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
       continue;
     cmd->boundingBox.x -= dx;
     cmd->boundingBox.y -= dy;
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
+      cmd->renderData.clip.paintEnd.x -= dx;
+      cmd->renderData.clip.paintEnd.y -= dy;
+    }
   }
 
   Clay_Context *clay = ct->clay;
@@ -3020,6 +3030,8 @@ static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
       if (item->layoutElement == child) {
         item->boundingBox.x -= dx;
         item->boundingBox.y -= dy;
+        child->paintEnd.x -= dx;
+        child->paintEnd.y -= dy;
       }
       Clay__int32_tArray_Add(&stack, index);
     }
@@ -3124,13 +3136,14 @@ static int pixel_edge(float cells, int cell_size) {
   return (int)(px < -limit ? -limit : px > limit ? limit : px);
 }
 
-static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box) {
+static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box,
+                           Clay_Vector2 end) {
   int cw = ct->graphics.cell_w;
   int ch = ct->graphics.cell_h;
   int x = pixel_edge(box.x, cw);
   int y = pixel_edge(box.y, ch);
-  return (PixelRect){x, y, pixel_edge(box.x + box.width, cw) - x,
-                     pixel_edge(box.y + box.height, ch) - y};
+  return (PixelRect){x, y, pixel_edge(end.x, cw) - x,
+                     pixel_edge(end.y, ch) - y};
 }
 
 static int graphic_offset(int32_t v, int32_t min) {
@@ -3144,8 +3157,12 @@ static void render_graphics(struct Clayterm *ct, uint32_t last) {
   do {
     i = frame->runlist[i + CLAYTERM_GRAPHIC_NEXT];
     const uint32_t *w = &frame->runlist[i];
-    PixelRect box = pixel_box(
-        ct, Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT])->boundingBox);
+    Clay_LayoutElementHashMapItem *owner =
+        Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT]);
+    if (!owner->layoutElement)
+      continue;
+    PixelRect box =
+        pixel_box(ct, owner->boundingBox, owner->layoutElement->paintEnd);
     const int32_t *v = (const int32_t *)w;
     int x = graphic_offset(v[10], -(1 << 24));
     int y = graphic_offset(v[11], -(1 << 24));
@@ -3207,6 +3224,11 @@ static void draw_current_frame(struct Clayterm *ct,
   for (int32_t j = 0; j < cmds.length; j++) {
     Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&cmds, j);
     Clay_BoundingBox box = cmd->boundingBox;
+    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START &&
+        cmd->renderData.clip.clipElementId) {
+      Clay_ClipRenderData *clip = &cmd->renderData.clip;
+      box = Clay__GetEffectiveClipBox(clip->clipElementId, &clip->paintEnd);
+    }
     int x0 = cell_edge(box.x);
     int y0 = cell_edge(box.y);
     int x1 = cell_edge(box.x + box.width);
@@ -3244,7 +3266,7 @@ static void draw_current_frame(struct Clayterm *ct,
       Clay_ClipRenderData axes = cmd->renderData.clip;
       int nx0 = axes.horizontal ? x0 : 0, nx1 = axes.horizontal ? x1 : ct->w;
       int ny0 = axes.vertical ? y0 : 0, ny1 = axes.vertical ? y1 : ct->h;
-      PixelRect px = pixel_box(ct, box);
+      PixelRect px = pixel_box(ct, box, axes.paintEnd);
       if (!axes.horizontal) {
         px.x = -(1 << 28);
         px.w = 1 << 29;
