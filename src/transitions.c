@@ -82,25 +82,34 @@ static Clay_Color lerp_border_colors(struct Clayterm *ct, Clay_Color a,
   return out.color;
 }
 
+/* Move both edges of a box along the layout grid (renderer-spec 7.11).
+ * Boxes that share an edge at both ends of a transition then share it
+ * throughout. Rounding the size on its own would pull them apart. */
+static void lerp_span(float *start, float *size, float from, float from_size,
+                      float to, float to_size, float t, bool resize,
+                      bool x_axis) {
+  *start = Clay__Snap(lerpf(from, to, t), x_axis);
+  if (resize)
+    *size =
+        Clay__Snap(lerpf(from + from_size, to + to_size, t), x_axis) - *start;
+}
+
 static bool apply(Clay_TransitionCallbackArguments args, float eased,
                   bool done) {
   struct Clayterm *ct = Clay_GetCurrentContext()->errorHandler.userData;
-  if (args.properties & CLAY_TRANSITION_PROPERTY_X) {
-    args.current->boundingBox.x =
-        lerpf(args.initial.boundingBox.x, args.target.boundingBox.x, eased);
-  }
-  if (args.properties & CLAY_TRANSITION_PROPERTY_Y) {
-    args.current->boundingBox.y =
-        lerpf(args.initial.boundingBox.y, args.target.boundingBox.y, eased);
-  }
-  if (args.properties & CLAY_TRANSITION_PROPERTY_WIDTH) {
-    args.current->boundingBox.width = lerpf(
-        args.initial.boundingBox.width, args.target.boundingBox.width, eased);
-  }
-  if (args.properties & CLAY_TRANSITION_PROPERTY_HEIGHT) {
-    args.current->boundingBox.height = lerpf(
-        args.initial.boundingBox.height, args.target.boundingBox.height, eased);
-  }
+  /* Without a position property only the size applies, but measuring it
+   * between both edges keeps the sizes of neighbors adding up. */
+  Clay_BoundingBox from = args.initial.boundingBox,
+                   to = args.target.boundingBox;
+  Clay_BoundingBox *box = &args.current->boundingBox;
+  if (args.properties &
+      (CLAY_TRANSITION_PROPERTY_X | CLAY_TRANSITION_PROPERTY_WIDTH))
+    lerp_span(&box->x, &box->width, from.x, from.width, to.x, to.width, eased,
+              args.properties & CLAY_TRANSITION_PROPERTY_WIDTH, true);
+  if (args.properties &
+      (CLAY_TRANSITION_PROPERTY_Y | CLAY_TRANSITION_PROPERTY_HEIGHT))
+    lerp_span(&box->y, &box->height, from.y, from.height, to.y, to.height,
+              eased, args.properties & CLAY_TRANSITION_PROPERTY_HEIGHT, false);
   if (args.properties & CLAY_TRANSITION_PROPERTY_BACKGROUND_COLOR) {
     args.current->backgroundColor =
         lerp_color(ct, args.initial.backgroundColor,

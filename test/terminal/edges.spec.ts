@@ -211,8 +211,8 @@ describe("shared image edges", () => {
       ];
       await t.capture(async ({ draw }) => {
         await draw(scene);
-        // Clay places the second tile just below 11.5 px after scrolling.
-        expect(t.spans("row")).toEqual([[0, 11], [11, 31]]);
+        // 1.15 cells rounds up on the layout grid, to just past 11.5 px.
+        expect(t.spans("row")).toEqual([[0, 12], [12, 32]]);
       });
     });
   }
@@ -238,9 +238,9 @@ describe("shared image edges", () => {
   it("rounds an isolated edge just below a half pixel down", async (test) => {
     await using t = await images(test, 12, 4, 10, 20);
     await t.capture(async ({ draw }) => {
-      // 21.499 px is close to a tie but still rounds to 21.
+      // 21.49 px is close to a tie but still rounds to 21.
       await draw([
-        open("tile", { layout: { width: fixed(2.1499), height: fixed(2) } }),
+        open("tile", { layout: { width: fixed(2.149), height: fixed(2) } }),
         graphic({ asset: t.tiles[0] }),
         close(),
       ]);
@@ -323,7 +323,8 @@ describe("shared image edges", () => {
       await draw(column(false));
       await frame(0, () => t.render(column(true), 0.125));
       await frame(125, () => t.render(column(true)));
-      expect(t.spans("column")).toEqual([[32, 80], [80, 128], [128, 176]]);
+      // The first seam is at 79.5 px before it rounds to the layout grid.
+      expect(t.spans("column")).toEqual([[32, 79], [79, 128], [128, 176]]);
     });
   });
 

@@ -405,8 +405,9 @@ describe("graphics", () => {
       let frame = term.render(column(true));
       expect(frame.errors).toEqual([]);
       expect(placements(frame.output, cell)).toEqual([
-        "10x48 at 0,0 → 0,32",
-        "10x48 at 0,0 → 0,80",
+        // The first seam is at 79.5 px before it rounds to the layout grid.
+        "10x47 at 0,0 → 0,32",
+        "10x49 at 0,0 → 0,79",
         "10x48 at 0,0 → 0,128",
       ]);
     });

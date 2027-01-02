@@ -1386,13 +1386,9 @@ static bool touching_edge(struct Clayterm *ct, Cell *c, int x, int y,
   if (a.y > cross || a.y + a.height < cross + 1)
     return false;
   bool first = side == EDGE_RIGHT || side == EDGE_BOTTOM;
-  /* Nested offsets can put a shared end a few float steps from the next
-   * start. Use the right or lower box's start in either paint order, and
-   * never bridge half an eighth of a cell. */
   float split = first ? a.x : b.x;
   float far_edge = first ? b.x + b.width : a.x + a.width;
-  float delta = __builtin_fabsf(far_edge - split);
-  if (delta > __FLT_EPSILON__ * (far_edge + split) || delta >= 1.f / 16)
+  if (far_edge != split)
     return false;
 
   /* A fitted edge saves whichever color the block approximation changed.
@@ -1921,7 +1917,15 @@ static Underline resolve_underline(struct Clayterm *ct, uint32_t word,
   return (Underline){.style = style, .paint = paint};
 }
 
-static Clay_SizingAxis decode_axis(uint32_t *buf, uint32_t len, uint32_t *i) {
+/* A size bound on the layout grid (renderer-spec 7.11). Clay reads a zero
+ * maximum as unbounded, so a positive one keeps at least one grid unit. */
+static float snap_bound(float v, bool x_axis) {
+  float unit = 1 / Clay__GridUnits(x_axis);
+  return v > 0 && v < unit ? unit : Clay__Snap(v, x_axis);
+}
+
+static Clay_SizingAxis decode_axis(uint32_t *buf, uint32_t len, uint32_t *i,
+                                   bool x_axis) {
   uint32_t type = rd(buf, len, i);
   float a = rdf(buf, len, i);
   float b = rdf(buf, len, i);
@@ -1929,13 +1933,13 @@ static Clay_SizingAxis decode_axis(uint32_t *buf, uint32_t len, uint32_t *i) {
   switch (type) {
   case 0: /* FIT */
     axis.type = CLAY__SIZING_TYPE_FIT;
-    axis.size.minMax.min = a;
-    axis.size.minMax.max = b;
+    axis.size.minMax.min = Clay__Snap(a, x_axis);
+    axis.size.minMax.max = snap_bound(b, x_axis);
     break;
   case 1: /* GROW */
     axis.type = CLAY__SIZING_TYPE_GROW;
-    axis.size.minMax.min = a;
-    axis.size.minMax.max = b;
+    axis.size.minMax.min = Clay__Snap(a, x_axis);
+    axis.size.minMax.max = snap_bound(b, x_axis);
     break;
   case 2: /* PERCENT */
     axis.type = CLAY__SIZING_TYPE_PERCENT;
@@ -2436,7 +2440,6 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
   uint32_t scroll_depth = 0;
 
   Clay_BeginLayout();
-  ct->clay->paintScale = (Clay_Vector2){0};
 
   while (i < len) {
     uint32_t offset = i * 4;
@@ -2477,8 +2480,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         color_overflow++;
 
       if (mask & CLAYTERM_PROP_LAYOUT) {
-        decl.layout.sizing.width = decode_axis(buf, len, &i);
-        decl.layout.sizing.height = decode_axis(buf, len, &i);
+        decl.layout.sizing.width = decode_axis(buf, len, &i, true);
+        decl.layout.sizing.height = decode_axis(buf, len, &i, false);
 
         uint32_t pad = rd(buf, len, &i);
         decl.layout.padding.left = pad & 0xff;
@@ -2558,10 +2561,10 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       }
 
       if (mask & CLAYTERM_PROP_FLOATING) {
-        decl.floating.offset.x = rdf(buf, len, &i);
-        decl.floating.offset.y = rdf(buf, len, &i);
-        decl.floating.expand.width = rdf(buf, len, &i);
-        decl.floating.expand.height = rdf(buf, len, &i);
+        decl.floating.offset.x = Clay__Snap(rdf(buf, len, &i), true);
+        decl.floating.offset.y = Clay__Snap(rdf(buf, len, &i), false);
+        decl.floating.expand.width = Clay__Snap(rdf(buf, len, &i), true);
+        decl.floating.expand.height = Clay__Snap(rdf(buf, len, &i), false);
         decl.floating.parentId = rd(buf, len, &i);
 
         uint32_t fc = rd(buf, len, &i);
@@ -2792,11 +2795,8 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
     }
 
     case CLAYTERM_OP_GRAPHIC:
-      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS) {
-        ct->clay->paintScale =
-            (Clay_Vector2){ct->graphics.cell_w, ct->graphics.cell_h};
+      if (ct->graphics.active && len - i >= CLAYTERM_GRAPHIC_WORDS)
         record_graphic(buf, i);
-      }
       i += CLAYTERM_GRAPHIC_WORDS;
       break;
 
@@ -3004,10 +3004,6 @@ static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
       continue;
     cmd->boundingBox.x -= dx;
     cmd->boundingBox.y -= dy;
-    if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
-      cmd->renderData.clip.paintEnd.x -= dx;
-      cmd->renderData.clip.paintEnd.y -= dy;
-    }
   }
 
   Clay_Context *clay = ct->clay;
@@ -3030,8 +3026,6 @@ static void scroll_content(struct Clayterm *ct, Clay_RenderCommandArray cmds,
       if (item->layoutElement == child) {
         item->boundingBox.x -= dx;
         item->boundingBox.y -= dy;
-        child->paintEnd.x -= dx;
-        child->paintEnd.y -= dy;
       }
       Clay__int32_tArray_Add(&stack, index);
     }
@@ -3136,14 +3130,13 @@ static int pixel_edge(float cells, int cell_size) {
   return (int)(px < -limit ? -limit : px > limit ? limit : px);
 }
 
-static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box,
-                           Clay_Vector2 end) {
+static PixelRect pixel_box(const struct Clayterm *ct, Clay_BoundingBox box) {
   int cw = ct->graphics.cell_w;
   int ch = ct->graphics.cell_h;
   int x = pixel_edge(box.x, cw);
   int y = pixel_edge(box.y, ch);
-  return (PixelRect){x, y, pixel_edge(end.x, cw) - x,
-                     pixel_edge(end.y, ch) - y};
+  return (PixelRect){x, y, pixel_edge(box.x + box.width, cw) - x,
+                     pixel_edge(box.y + box.height, ch) - y};
 }
 
 static int graphic_offset(int32_t v, int32_t min) {
@@ -3161,8 +3154,7 @@ static void render_graphics(struct Clayterm *ct, uint32_t last) {
         Clay__GetHashMapItem(w[CLAYTERM_GRAPHIC_PARENT]);
     if (!owner->layoutElement)
       continue;
-    PixelRect box =
-        pixel_box(ct, owner->boundingBox, owner->layoutElement->paintEnd);
+    PixelRect box = pixel_box(ct, owner->boundingBox);
     const int32_t *v = (const int32_t *)w;
     int x = graphic_offset(v[10], -(1 << 24));
     int y = graphic_offset(v[11], -(1 << 24));
@@ -3226,8 +3218,7 @@ static void draw_current_frame(struct Clayterm *ct,
     Clay_BoundingBox box = cmd->boundingBox;
     if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START &&
         cmd->renderData.clip.clipElementId) {
-      Clay_ClipRenderData *clip = &cmd->renderData.clip;
-      box = Clay__GetEffectiveClipBox(clip->clipElementId, &clip->paintEnd);
+      box = Clay__GetEffectiveClipBox(cmd->renderData.clip.clipElementId);
     }
     int x0 = cell_edge(box.x);
     int y0 = cell_edge(box.y);
@@ -3266,7 +3257,7 @@ static void draw_current_frame(struct Clayterm *ct,
       Clay_ClipRenderData axes = cmd->renderData.clip;
       int nx0 = axes.horizontal ? x0 : 0, nx1 = axes.horizontal ? x1 : ct->w;
       int ny0 = axes.vertical ? y0 : 0, ny1 = axes.vertical ? y1 : ct->h;
-      PixelRect px = pixel_box(ct, box, axes.paintEnd);
+      PixelRect px = pixel_box(ct, box);
       if (!axes.horizontal) {
         px.x = -(1 << 28);
         px.w = 1 << 29;
