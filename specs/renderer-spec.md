@@ -524,9 +524,10 @@ The renderer consumes the read-only capability snapshot maintained by
 capability, output, and invalidation rules in its own section of this
 specification or a companion specification: synchronized output (§7.9), pointer
 shape (§7.10), window title (§7.12), hyperlinks (§7.13), underline style and
-color (§7.14), thin border sides (§7.15), color compositing (§7.16), color
-encoding ([Color Encoding Specification](color-encoding-spec.md)), and Kitty
-graphics ([Graphics Specification](graphics-spec.md)).
+color (§7.14), thin border sides (§7.15), color compositing (§7.16), group
+opacity (§7.17), color encoding
+([Color Encoding Specification](color-encoding-spec.md)), and Kitty graphics
+([Graphics Specification](graphics-spec.md)).
 
 ### 7.9 Synchronized output (DEC mode 2026)
 
@@ -1020,6 +1021,87 @@ takes effect on the next `render()`, and cells whose composited color changes
 are re-emitted by normal diffing (§4.4).
 
 **Line mode.** Compositing is identical in line mode (§8.2.2).
+
+### 7.17 Group opacity
+
+An element with `opacity` (§12.2) below 1 draws as a group: the element and
+every directive nested inside it are drawn first, and the result is then
+composited over what the cells held before, at the element's opacity. Content
+inside the group composites with other content of the group (§7.16) as it would
+at full opacity, so a box in the group that covers another box in the group
+hides it, and neither shows the content beneath the group through the other.
+
+`opacity` is a number from 0 to 1. Values outside that range are clamped to it.
+The renderer works at 8 bits: the group's alpha is `α = round(opacity × 255)`.
+At `α = 255` the element draws as if it declared no `opacity`. At `α = 0` the
+group changes no cell, though the element still lays out, takes its space, and
+is hit tested (§12.4) and reported in render info (§12.3).
+
+**Flattening.** The renderer draws the group's directives in painter's order, as
+it draws any others. When the group's last directive has been drawn, each cell
+the group changed is flattened: with `B` the cell as it was before the group's
+first directive and `A` the cell after its last, the cell becomes a mix of the
+two. A cell the group did not change stays as it is. Mixing two colors `b` (from
+`B`) and `a` (from `A`) is
+
+```
+out = round((a × α + b × (255 − α)) / 255)
+```
+
+per R, G and B channel, when the RGB of both is known (§7.16). The result is an
+opaque sRGB color. Otherwise the nearer color wins, as over an unknown
+destination in §7.16: `a` at `α ≥ 128` and `b` below. The exceptions are noted
+below. A color that is the same in `B` and `A` stays as it is.
+
+A cell holds one glyph (§7.16), so flattening chooses whose glyph the cell
+shows:
+
+- **The group drew a glyph.** `A` shows a glyph other than `B`'s, and not a
+  blank space where `B` showed a glyph. The cell shows `A`'s glyph, with its
+  text attributes, underline style and hyperlink. Its foreground is a mix of
+  `B`'s background and `A`'s foreground, as a glyph drawn at `α` over what was
+  beneath, and its underline color is mixed the same way. Over a background
+  whose RGB is unknown, the glyph takes `A`'s foreground at any `α > 0`, as a
+  glyph does over an unknown background in §7.16.
+- **The group covered a glyph.** `B` showed a glyph and `A` shows a blank space
+  in its place, because an opaque background in the group replaced it. Where the
+  RGB of `B`'s foreground and of `A`'s background are both known, the cell keeps
+  `B`'s glyph, text attributes, underline style and hyperlink, with its
+  foreground a mix of `B`'s foreground and `A`'s background: the glyph shows
+  through the group at `1 − α`. The underline color is mixed the same way. Where
+  either is unknown, the cell is `A` at `α ≥ 128` and keeps `B`'s glyph and
+  foreground below.
+- **Otherwise** `A` and `B` show the same glyph, one the group tinted (§7.16) or
+  left alone. The cell keeps it, with its foreground a mix of `B`'s and `A`'s,
+  and its underline color mixed the same way. An unknown color stays as it is at
+  any `α`, as a tint leaves it (§7.16).
+
+In every case the cell's background is a mix of `B`'s and `A`'s. A wide glyph
+the cell shows keeps the cell after it blank, whichever glyph that cell would
+otherwise show. Flattening reads the theme at render time, as compositing does
+(§7.16).
+
+**Nesting.** A group inside a group flattens when its own last directive has
+been drawn, into the enclosing group, which flattens in turn. Opacities
+therefore multiply: a group at 0.5 inside a group at 0.5 draws its content at
+0.25 over what is beneath both.
+
+**Floating elements.** A floating element (§12.2) inside a group draws with the
+other floating elements of its `zIndex`, after the tree it is declared in, so it
+cannot join the group's flattening. It forms a group of its own instead, whose
+opacity is the product of its own and that of every enclosing group. Where it
+overlaps the rest of the group, the rest of the group shows through it.
+
+**Graphics.** A graphic ([Graphics Specification](graphics-spec.md)) inside a
+group draws at full opacity. The cells around it flatten as above.
+
+**Capacity.** The renderer holds the cells of unflattened groups in a fixed
+amount of storage, at least two full grids of cells across all groups open at
+once, and tracks at least 16 nested groups. A group that does not fit draws at
+full opacity, as part of the enclosing group if any, and the render reports an
+`"OPACITY_CAPACITY_EXCEEDED"` error (§12.3).
+
+**Line mode.** Group opacity is identical in line mode (§8.2.2).
 
 ---
 
@@ -1732,6 +1814,9 @@ The `open()` constructor currently accepts the following property groups in its
   reference, attach target, structured attach points, pointer capture mode, clip
   target, z-index)
 - **`cursor`** — mouse pointer shape while hovered (§7.10)
+- **`opacity`** — a number from 0 to 1 that draws the element and everything
+  inside it as one group at that opacity (§7.17). Omitted, it is 1. It travels
+  as one word holding the 8-bit `α` of §7.17.
 
 The `floating` object shape is:
 
@@ -1930,7 +2015,8 @@ the most recent `render()` call. Each error is a `ClayError` object with:
 - `type`: a string identifying the error category. The following types are
   defined. Most mirror Clay's error taxonomy; `"CLIP_DEPTH_EXCEEDED"`,
   `"COMBINING_MARKS_EXCEEDED"`, `"TITLE_TOO_LONG"`, `"INVALID_HREF"`,
-  `"GRAPHICS_CAPACITY"`, and `"GRAPHICS_ASSET"` are Clayterm-specific.
+  `"GRAPHICS_CAPACITY"`, `"GRAPHICS_ASSET"`, and `"OPACITY_CAPACITY_EXCEEDED"`
+  are Clayterm-specific.
   - `"TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED"`
   - `"ARENA_CAPACITY_EXCEEDED"`
   - `"ELEMENTS_CAPACITY_EXCEEDED"`
@@ -1957,6 +2043,9 @@ the most recent `render()` call. Each error is a `ClayError` object with:
     ([Graphics Specification](graphics-spec.md) §9).
   - `"GRAPHICS_ASSET"` — A graphic uses an asset that was removed
     ([Graphics Specification](graphics-spec.md) §9).
+  - `"OPACITY_CAPACITY_EXCEEDED"` — A group with `opacity` drew at full opacity
+    because the renderer could not hold its cells or track its nesting (§7.17).
+    Reported at most once per frame. The `message` SHOULD identify the limit.
 - `message`: a human-readable string describing the error in detail.
 
 Errors are collected per-render; each call to `render()` returns only the errors
