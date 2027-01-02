@@ -1,5 +1,19 @@
 # @bomb.sh/tty
 
+## 0.16.1
+
+### Patch Changes
+
+- [#212](https://github.com/bombshell-dev/tty/pull/212) [`52d079e`](https://github.com/bombshell-dev/tty/commit/52d079e2826458e482afca1e72897192e26dae1e) Thanks [@rauhryan](https://github.com/rauhryan)! - Draw fractional edges and corners of opaque RGB rectangles, at rest and in motion, on truecolor terminals. When boxes share a cell, ordinary block glyphs show the visible colors in paint order and preserve gaps between boxes.
+  
+  Keep the same colors and boundary in either paint order when translucent boxes touch along a fractional edge.
+  
+  Keep a label from covering a box's left or right edge when it fits one column inward.
+
+- [#211](https://github.com/bombshell-dev/tty/pull/211) [`95c1e70`](https://github.com/bombshell-dev/tty/commit/95c1e70213d00c6bf53cb956e6b193bce6b63fa1) Thanks [@rauhryan](https://github.com/rauhryan)! - Keep a visible gap between rectangles whose edges share a terminal cell, in either paint order. When one edge covers another, keep the original background outside both rectangles.
+
+- [#225](https://github.com/bombshell-dev/tty/pull/225) [`66549d3`](https://github.com/bombshell-dev/tty/commit/66549d349336fba689ef0158c2981df333504dce) Thanks [@rauhryan](https://github.com/rauhryan)! - Fixes one-pixel gaps and overlaps between adjacent Kitty graphics at fractional cell boundaries. Floating elements drawn behind their parents now follow the current frame’s position and clip.
+
 ## 0.16.0
 
 ### Minor Changes
