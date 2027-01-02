@@ -10,11 +10,11 @@
     "@napi-rs/canvas": "1.2.1",
     "@vitest/ui": "5.0.5",
     "ghostty-web": "0.4.0-next.42.gd38d376",
-    "ghostwright": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-b46e0aea16ae62739509341461dae1566a2fc0bc/ghostwright.tgz",
+    "ghostwright": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-256a4e4ea8ae6a57067a521c18eb3d87bb770a9a/ghostwright.tgz",
     "vite": "8.4.5",
     "vitest": "5.0.5"
   },
   "optionalDependencies": {
-    "@ghostwright/ghostty": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-b46e0aea16ae62739509341461dae1566a2fc0bc/ghostwright-ghostty.tgz"
+    "@ghostwright/ghostty": "https://github.com/bombshell-dev/playground/releases/download/ghostwright-256a4e4ea8ae6a57067a521c18eb3d87bb770a9a/ghostwright-ghostty.tgz"
   }
 }

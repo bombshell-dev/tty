@@ -234,20 +234,22 @@ Run `deno task test:terminal:ui` to watch the suite. Select a test and open
 means the draw produced no new events. Use **Play** for recorded timing, the
 arrow keys for single draws, and **Esc** to return to the report.
 
-The report and HTML replay use native Ghostty on Apple Silicon and Intel Macs
-with Metal and on Linux x64 with Mesa EGL. On Ubuntu, install `libegl1`,
-`libegl-mesa0`, `libgl1-mesa-dri` and `fonts-noto-cjk`. Ghostty uses system font
-fallback for wide characters such as `中`. Other platforms get a cell replay.
+With the optional `@ghostwright/ghostty` package installed, the report and HTML
+replay use native Ghostty on Apple Silicon and Intel Macs with Metal and on
+Linux x64 with Mesa EGL. On Ubuntu, install `libegl1`, `libegl-mesa0`,
+`libgl1-mesa-dri` and `fonts-noto-cjk`. Ghostty uses system font fallback for
+wide characters such as `中`. Without the native renderer, the HTML replay shows
+cells.
 
 Ghostty uses its own font metrics and padding. For the grid the test used, open
 the trace. It replays the bytes in ghostty-web at the recorded cell size. Toggle
 **Kitty layer** to inspect the bitmap over the underlying text. Assertions read
 cells, image data and placement coordinates from the emulator.
 
-The viewer depends on Vitest UI's annotation markup. If it cannot load, download
-the HTML replay under **Test Annotations**. For an offline report with the last
-frame and replay attached, run `deno task test:terminal:report` and open
-`build/terminal/report/index.html`.
+Ghostwright's `terminalPanel` plugin depends on Vitest UI's annotation markup.
+If it cannot load, download the HTML replay under **Test Annotations**. For an
+offline report with the last frame and replay attached, run
+`deno task test:terminal:report` and open `build/terminal/report/index.html`.
 
 Name terminal tests `*.spec.ts` anywhere under `test/terminal/`. Vitest
 discovers them automatically and Deno skips them in its ordinary test run.
