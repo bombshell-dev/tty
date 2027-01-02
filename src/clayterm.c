@@ -2234,7 +2234,7 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
       if (mask & ~CLAYTERM_PROP_MASK)
         return CLAYTERM_REDUCE_INVALID;
       uint32_t props = ((mask & CLAYTERM_PROP_COLOR) ? 1 : 0) +
-                       ((mask & CLAYTERM_PROP_LAYOUT) ? 9 : 0) +
+                       ((mask & CLAYTERM_PROP_LAYOUT) ? 12 : 0) +
                        ((mask & CLAYTERM_PROP_BG_COLOR) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_CORNER_RADIUS) ? 1 : 0) +
                        ((mask & CLAYTERM_PROP_BORDER) ? 9 : 0);
@@ -2483,19 +2483,18 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         decl.layout.sizing.width = decode_axis(buf, len, &i, true);
         decl.layout.sizing.height = decode_axis(buf, len, &i, false);
 
-        uint32_t pad = rd(buf, len, &i);
-        decl.layout.padding.left = pad & 0xff;
-        decl.layout.padding.right = (pad >> 8) & 0xff;
-        decl.layout.padding.top = (pad >> 16) & 0xff;
-        decl.layout.padding.bottom = (pad >> 24) & 0xff;
-
-        uint32_t gd = rd(buf, len, &i);
-        decl.layout.childGap = gd & 0xffff;
-        decl.layout.layoutDirection = (gd >> 16) & 0xff;
+        /* Padding and gap are cells and may be fractional (renderer-spec
+         * 12.2), so each travels as its own float word. */
+        decl.layout.padding.left = rdf(buf, len, &i);
+        decl.layout.padding.right = rdf(buf, len, &i);
+        decl.layout.padding.top = rdf(buf, len, &i);
+        decl.layout.padding.bottom = rdf(buf, len, &i);
+        decl.layout.childGap = rdf(buf, len, &i);
 
         uint32_t al = rd(buf, len, &i);
         decl.layout.childAlignment.x = al & 0xff;
         decl.layout.childAlignment.y = (al >> 8) & 0xff;
+        decl.layout.layoutDirection = (al >> 16) & 0xff;
       }
 
       if (mask & CLAYTERM_PROP_BG_COLOR) {
@@ -3046,11 +3045,14 @@ static void resolve_scrolled_clips(struct Clayterm *ct,
   int extents[FRAME_SCROLL_CAPACITY][2];
   for (uint32_t k = 0; k < frame->scroll_count; k++) {
     ScrolledClip *clip = &frame->scrolls[k];
-    CellBox b = cell_box(Clay__GetHashMapItem(clip->id)->boundingBox);
-    b.x0 += clip->inset.left;
-    b.x1 -= clip->inset.right;
-    b.y0 += clip->inset.top;
-    b.y1 -= clip->inset.bottom;
+    /* The content box's cells: the cells it covers once padding and border,
+     * which may be fractional, come off the layout box (renderer-spec 7.11). */
+    Clay_BoundingBox content = Clay__GetHashMapItem(clip->id)->boundingBox;
+    content.x += clip->inset.left;
+    content.y += clip->inset.top;
+    content.width -= clip->inset.left + clip->inset.right;
+    content.height -= clip->inset.top + clip->inset.bottom;
+    CellBox b = cell_box(content);
     boxes[k] = b;
     extents[k][0] = b.x1;
     extents[k][1] = b.y1;

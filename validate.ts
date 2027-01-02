@@ -9,7 +9,6 @@ import type { RenderInfo, RenderOptions, RenderResult, Term } from "./term.ts";
 /* ── Range helpers (match bit-packing in pack()) ──────────────────── */
 
 const u8 = Type.Integer({ minimum: 0, maximum: 255 });
-const u16 = Type.Integer({ minimum: 0, maximum: 65535 });
 const i16 = Type.Integer({ minimum: -32768, maximum: 32767 });
 
 /* RGBA color packed as (a << 24 | r << 16 | g << 8 | b). When alpha >= 128,
@@ -52,18 +51,22 @@ const SizingAxis = Type.Union([Fit, Grow, Percent, Fixed]);
 
 /* ── Sub-objects ──────────────────────────────────────────────────── */
 
+/* Padding and gap are cells and may be fractional (renderer-spec 12.2). */
+const padding = Type.Number({ minimum: 0, maximum: 255 });
+const gap = Type.Number({ minimum: 0, maximum: 65535 });
+
 const Padding = Type.Object({
-  left: Type.Optional(u8),
-  right: Type.Optional(u8),
-  top: Type.Optional(u8),
-  bottom: Type.Optional(u8),
+  left: Type.Optional(padding),
+  right: Type.Optional(padding),
+  top: Type.Optional(padding),
+  bottom: Type.Optional(padding),
 });
 
 const Layout = Type.Object({
   width: Type.Optional(SizingAxis),
   height: Type.Optional(SizingAxis),
   padding: Type.Optional(Padding),
-  gap: Type.Optional(u16),
+  gap: Type.Optional(gap),
   direction: Type.Optional(
     Type.Union([Type.Literal("ltr"), Type.Literal("ttb")]),
   ),

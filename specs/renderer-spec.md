@@ -371,11 +371,11 @@ the frame, on each axis the clip selects:
 
 1. The declared offset is rounded down to a whole cell, then clamped to the
    range from `0` to the content's overflow: how far the cells its descendants
-   occupy, laid out without the offset, extend past the element's content box
-   (its layout box less padding and border). Content that fits gives a range of
-   `0` only. When the frame's caret (§7.6) is a descendant of the clip, the
-   caret's cell counts as occupied, so a caret one position past the end of the
-   text can be scrolled into view.
+   occupy, laid out without the offset, extend past the cells the element's
+   content box (its layout box less padding and border) covers (§7.11). Content
+   that fits gives a range of `0` only. When the frame's caret (§7.6) is a
+   descendant of the clip, the caret's cell counts as occupied, so a caret one
+   position past the end of the text can be scrolled into view.
 2. When the frame's caret is a descendant of the clip, the offset then changes
    by the least distance that puts the caret's cell inside the content box. A
    caret that already sits inside leaves the offset as clamped.
@@ -1030,6 +1030,19 @@ takes effect on the next `render()`, and cells whose composited color changes
 are re-emitted by normal diffing (§4.4).
 
 **Line mode.** Compositing is identical in line mode (§8.2.2).
+
+### 7.17 CSS lengths
+
+Layout lengths are in cells. A cell stands for 8 CSS `px` across and 16 down,
+whatever the terminal's font, so an 80 × 24 terminal is a 640 × 384 px viewport.
+A caller that lays out CSS lengths divides `px` by 8 across and by 16 down and
+passes the quotient unrounded: `padding: 4px` is half a column at the sides and
+a quarter of a row at the top and bottom. Layout runs on the fractional values,
+and paint resolves partial cells by cell coverage (§7.11).
+
+The terminal's cell size in pixels (`cellSize`, terminfo-spec §6.4) scales pixel
+graphics only (Graphics Specification) and never changes layout, so a cell size
+report moves nothing.
 
 ---
 
@@ -1723,7 +1736,10 @@ The `open()` constructor currently accepts the following property groups in its
 - **`layout`** — sizing (width and height, specified via sizing helpers),
   padding (per-side), alignment (`alignX`: `"left"` | `"center"` | `"right"`;
   `alignY`: `"top"` | `"center"` | `"bottom"`, defaulting to left/top when
-  omitted), direction (top-to-bottom or left-to-right), and gap
+  omitted), direction (top-to-bottom or left-to-right), and gap. Padding and gap
+  are cells, like sizes, and may be fractional (§7.17): layout keeps the exact
+  values, and what it places snaps to cells only when drawn (§7.11). Each
+  padding side is from 0 to 255 and the gap from 0 to 65535.
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
   `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
