@@ -116,6 +116,27 @@ describe("clip offset", () => {
     expect(info.get("field")?.offset).toEqual({ x: 7, y: 0 });
   });
 
+  it("measures a fractional content box by the cells it covers", async () => {
+    let term = await createTerm({ width: 12, height: 3 });
+    let { info } = term.render([
+      open("root", { layout: { width: grow(), height: grow() } }),
+      open("field", {
+        layout: {
+          width: fixed(7),
+          height: fixed(1),
+          padding: { left: 1.6, right: 0.6 },
+        },
+        clip: { horizontal: true, offset: { x: 0 } },
+      }),
+      text("hello world", { wrap: 2, caret: 11 }),
+      close(),
+      close(),
+    ]);
+    // The content box runs from 1.6 to 6.4 and covers cells 2 to 5. The text
+    // starts in cell 2, so the caret's cell is 13 and needs an offset of 8.
+    expect(info.get("field")?.offset).toEqual({ x: 8, y: 0 });
+  });
+
   it("reports descendants and hit tests at their scrolled position", async () => {
     let term = await createTerm({ width: 12, height: 3 });
     let ops: Op[] = [
