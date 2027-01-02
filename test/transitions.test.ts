@@ -1070,6 +1070,40 @@ describe("transitions", () => {
     });
   });
 
+  describe("size", () => {
+    for (
+      let properties of [["width"], ["width", "position"]] as const
+    ) {
+      it(`keeps panels filling their row while ${properties.join(" and ")} animate`, async () => {
+        let term = await createTerm({ width: 20, height: 1 });
+        let frame = (shares: number[], deltaTime: number) => {
+          let { info } = term.render([
+            open("row", { layout: { width: fixed(20), height: fixed(1) } }),
+            ...shares.flatMap((share, i) => [
+              open(`panel${i}`, {
+                layout: { width: fixed(20 * share / 7), height: fixed(1) },
+                transition: { duration: 1, properties: [...properties] },
+              }),
+              close(),
+            ]),
+            close(),
+          ], { deltaTime });
+          return shares.map((_, i) => info.get(`panel${i}`)!.bounds);
+        };
+        frame([1, 2, 4], 0);
+        for (let i = 0; i < 12; i++) {
+          let [a, b, c] = frame([4, 1, 2], 0.1);
+          expect([a.x, b.x, c.x, 20]).toEqual([
+            0,
+            a.x + a.width,
+            b.x + b.width,
+            c.x + c.width,
+          ]);
+        }
+      });
+    }
+  });
+
   describe("border colors", () => {
     let red = rgba(200, 0, 0);
     let blue = rgba(0, 0, 200);

@@ -1,0 +1,26 @@
+Carry the clip element of a floating root's scissor command, so the renderer
+can resolve inherited clips from the completed layout. Roots are laid out
+before their clip owner when they paint behind it (renderer-spec 7.5).
+
+diff --git a/clay.h b/clay.h
+--- a/clay.h
++++ b/clay.h
+@@ -697,6 +697,7 @@
+ typedef struct Clay_ClipRenderData {
+     bool horizontal;
+     bool vertical;
++    uint32_t clipElementId;
+ } Clay_ClipRenderData;
+ 
+ // Render command data when commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START || commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_END
+@@ -2970,8 +2971,8 @@
+                 }
+                 if (generateRenderCommands) {
+                     Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
+-                        .boundingBox = Clay__GetEffectiveClipBox(root->clipElementId),
+-                        .renderData = { .clip = { .horizontal = true, .vertical = true } }, // the box already accounts for unselected axes
++                        // Resolve the inherited clip from completed bounds at draw time.
++                        .renderData = { .clip = { .horizontal = true, .vertical = true, .clipElementId = root->clipElementId } },
+                         .userData = 0,
+                         .id = Clay__HashNumber(rootElement->id, rootElement->children.length + 10).id, // TODO need a better strategy for managing derived ids
+                         .zIndex = root->zIndex,

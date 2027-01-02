@@ -331,6 +331,11 @@ Border backgrounds have no property and do not interpolate. A thin side whose
 target color has alpha 0 is not drawn (renderer-spec §7.15), so it disappears at
 once.
 
+A width or height transition moves both edges of the element along the layout
+grid (renderer-spec §7.11), and the size is the distance between them. Neighbors
+that share an edge before and after a transition therefore share it on every
+frame in between, when they start together with the same duration and easing.
+
 ### 7.4 Terminal-themed colors
 
 A terminal-themed color (renderer-spec §8.5) is a reference to one of the

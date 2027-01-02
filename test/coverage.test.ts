@@ -6,6 +6,7 @@ import {
   grow,
   type Op,
   open,
+  percent,
   type Text,
   text,
   type Transition,
@@ -560,6 +561,72 @@ describe("cell coverage", () => {
       expect(pair(0.5, 0.75, true).length).toBeGreaterThan(0);
     });
   }
+
+  describe("layout grid", () => {
+    let thirds = {
+      "grow()": () => grow(),
+      "percent()": () => percent(1 / 3),
+      "fixed()": () => fixed(40 / 3),
+    };
+    for (let [name, size] of Object.entries(thirds)) {
+      for (let axis of ["row", "column"] as const) {
+        it(`splits a ${axis} into three ${name} children that fill it`, async () => {
+          let row = axis === "row";
+          let term = await createTerm({ width: 41, height: 41 });
+          let layout = row
+            ? { direction: "ltr" as const, width: size(), height: grow() }
+            : { direction: "ttb" as const, width: grow(), height: size() };
+          let { info } = term.render([
+            open("parent", {
+              layout: { ...layout, width: fixed(40), height: fixed(40) },
+            }),
+            ...[0, 1, 2].flatMap((i) => [
+              open(`third${i}`, { layout }),
+              // Each pair has to reach the edge of its own third.
+              ...[0, 1].flatMap((j) => [
+                open(`sixth${i}${j}`, {
+                  layout: { width: grow(), height: grow() },
+                }),
+                close(),
+              ]),
+              close(),
+            ]),
+            close(),
+          ]);
+          let edges = [0, 1, 2].flatMap((i) =>
+            [0, 1].map((j) => {
+              let { x, y, width, height } = info.get(`sixth${i}${j}`)!.bounds;
+              return row ? [x, x + width] : [y, y + height];
+            })
+          );
+          let units = row ? 512 : 1024;
+          expect(edges[0][0]).toBe(0);
+          expect(edges[5][1]).toBe(40);
+          for (let i = 0; i < 6; i++) {
+            expect(Number.isInteger(edges[i][1] * units)).toBe(true);
+            expect(Math.abs(edges[i][1] - (i + 1) * 20 / 3))
+              .toBeLessThanOrEqual(1 / units);
+            if (i < 5) expect(edges[i + 1][0]).toBe(edges[i][1]);
+          }
+        });
+      }
+    }
+
+    it("lays out a list too tall for exact positions", async () => {
+      let term = await createTerm({ width: 4, height: 4 });
+      let { info } = term.render([
+        open("list", {
+          layout: { width: fixed(4), height: fixed(20000.5), direction: "ttb" },
+        }),
+        ...[0, 1, 2].flatMap((i) => [
+          open(`item${i}`, { layout: { width: grow(), height: grow() } }),
+          close(),
+        ]),
+        close(),
+      ]);
+      expect(info.get("item0")!.bounds.height).toBeCloseTo(20000.5 / 3, 2);
+    });
+  });
 
   it("puts the pointer over the row drawn in each cell", async () => {
     let rows = LABELS.map((_, i) => `row${i}`);
