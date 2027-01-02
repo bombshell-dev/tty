@@ -58,6 +58,7 @@ const PROP_THIN_BOTTOM = 0x800;
 const PROP_THIN_TOP = 0x1000;
 const PROP_THIN_LEFT = 0x2000;
 const PROP_THIN_RIGHT = 0x4000;
+const PROP_OPACITY = 0x8000;
 
 /* Color words (§12.1) are read by their alpha byte: nonzero is packed ARGB,
  * 0 is transparent, and zero alpha with low bits set names a symbolic color
@@ -142,6 +143,14 @@ function thinBottomWord(border: OpenElement["border"]): number {
     ? border.bottom.style
     : undefined;
   return underlineStyleCode(style ?? "solid");
+}
+
+/* The 8-bit alpha of an element's opacity (§7.17), or undefined when it
+ * draws as if it declared none. */
+function opacityByte(opacity: number | undefined): number | undefined {
+  if (opacity === undefined || Number.isNaN(opacity)) return undefined;
+  let alpha = Math.round(Math.min(Math.max(opacity, 0), 1) * 255);
+  return alpha === 255 ? undefined : alpha;
 }
 
 /* The overline color word of a thin top side (§7.15), or undefined. */
@@ -269,6 +278,8 @@ export function pack(
         if (thinTop !== undefined) mask |= PROP_THIN_TOP;
         if (isThin(op.border?.left)) mask |= PROP_THIN_LEFT;
         if (isThin(op.border?.right)) mask |= PROP_THIN_RIGHT;
+        let opacity = opacityByte(op.opacity);
+        if (opacity !== undefined) mask |= PROP_OPACITY;
         view.setUint32(o, mask, true);
         o += 4;
 
@@ -428,6 +439,10 @@ export function pack(
         }
         if (thinTop !== undefined) {
           view.setUint32(o, thinTop, true);
+          o += 4;
+        }
+        if (opacity !== undefined) {
+          view.setUint32(o, opacity, true);
           o += 4;
         }
         break;
@@ -674,6 +689,12 @@ export interface OpenElement {
   };
   transition?: Transition;
   cursor?: PointerShape;
+  /**
+   * Draws the element and its content as a group, composited at this opacity
+   * from 0 to 1 (§7.17). Values outside the range are clamped; 1 draws as if
+   * absent.
+   */
+  opacity?: number;
 }
 
 export type AttachPoint =

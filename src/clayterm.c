@@ -35,6 +35,22 @@
 #define CLAYTERM_ERR_INVALID_HREF 12
 #define CLAYTERM_ERR_GRAPHICS_CAPACITY 13
 #define CLAYTERM_ERR_GRAPHICS_ASSET 14
+#define CLAYTERM_ERR_OPACITY_CAPACITY_EXCEEDED 15
+
+/* Nested groups tracked at once (renderer-spec 7.17). */
+#define OPACITY_DEPTH_MAX 16
+
+/* One open group: the cells it will flatten over, a row at a time. */
+typedef struct {
+  /* The element's Clay id. */
+  uint32_t id;
+  uint8_t alpha;
+  /* Storage ran out: the group draws at full opacity. */
+  bool full;
+  /* Pool row holding screen row y as it was before the group, or -1 while
+   * the group has drawn nothing on it. */
+  int32_t *rows;
+} OpacityGroup;
 
 #define CLAYTERM_STR_(x) #x
 #define CLAYTERM_STR(x) CLAYTERM_STR_(x)
@@ -62,6 +78,17 @@ struct Clayterm {
    * here up is the renderer's, for output that outgrows the fixed output
    * storage (see output_grow). */
   uint32_t spill;
+  /* Group opacity storage (renderer-spec 7.17), resized with the grid: a pool
+   * of 2h saved rows, its free list, and each tracked group's row map. */
+  struct {
+    Cell *pool;
+    int32_t *free;
+    int32_t free_count;
+    OpacityGroup stack[OPACITY_DEPTH_MAX];
+    uint32_t depth;
+    /* Groups nested past the stack, drawn at full opacity. */
+    uint32_t overflow;
+  } groups;
 };
 
 /* 128 bytes per cell: ~84 bytes worst-case for CUP + SGR sequences, plus up
@@ -335,6 +362,252 @@ static void tint_cells(struct Clayterm *ct, int x0, int y0, int x1, int y1,
       tint(ct, c, paint);
     }
   }
+}
+
+/* ── Group opacity (renderer-spec 7.17) ───────────────────────────── */
+
+static uint32_t opacity_pool_rows(int h) { return 2u * (uint32_t)h; }
+
+static uint32_t opacity_size(int w, int h) {
+  uint32_t rows = opacity_pool_rows(h);
+  return align8(rows * (uint32_t)w * sizeof(Cell)) +
+         align8(rows * sizeof(int32_t)) +
+         align8(OPACITY_DEPTH_MAX * (uint32_t)h * sizeof(int32_t));
+}
+
+static void opacity_resize(struct Clayterm *ct, char *base) {
+  uint32_t rows = opacity_pool_rows(ct->h);
+  ct->groups.pool = (Cell *)base;
+  base += align8(rows * (uint32_t)ct->w * sizeof(Cell));
+  ct->groups.free = (int32_t *)base;
+  base += align8(rows * sizeof(int32_t));
+  for (int k = 0; k < OPACITY_DEPTH_MAX; k++)
+    ct->groups.stack[k].rows = (int32_t *)base + k * ct->h;
+  ct->groups.depth = 0;
+  ct->groups.overflow = 0;
+}
+
+static void report_opacity_exceeded(struct Clayterm *ct) {
+  Frame *frame = ct->frames.current;
+  if (frame->opacity_exceeded)
+    return;
+  frame->opacity_exceeded = true;
+  if (frame->error_count >= FRAME_MAX_RENDER_ERRORS)
+    return;
+  static const char msg[] = "opacity groups exceed the renderer's storage; "
+                            "the group is drawn at full opacity";
+  frame->errors[frame->error_count++] = (Clay_ErrorData){
+      .errorType = (Clay_ErrorType)CLAYTERM_ERR_OPACITY_CAPACITY_EXCEEDED,
+      .errorText = {.isStaticallyAllocated = true,
+                    .length = (int32_t)(sizeof(msg) - 1),
+                    .chars = msg},
+      .userData = ct,
+  };
+}
+
+static void group_begin(struct Clayterm *ct, uint32_t id, uint8_t alpha) {
+  if (ct->groups.depth == 0) {
+    uint32_t rows = opacity_pool_rows(ct->h);
+    for (uint32_t k = 0; k < rows; k++)
+      ct->groups.free[k] = (int32_t)(rows - 1 - k);
+    ct->groups.free_count = (int32_t)rows;
+  }
+  if (ct->groups.depth == OPACITY_DEPTH_MAX) {
+    ct->groups.overflow++;
+    report_opacity_exceeded(ct);
+    return;
+  }
+  OpacityGroup *g = &ct->groups.stack[ct->groups.depth++];
+  g->id = id;
+  g->alpha = alpha;
+  g->full = false;
+  for (int y = 0; y < ct->h; y++)
+    g->rows[y] = -1;
+}
+
+/* Save rows y0..y1 of the grid, as they are before the next drawing command,
+ * for every open group that has not drawn on them yet. */
+static void group_touch(struct Clayterm *ct, float top, float bottom) {
+  if (ct->groups.depth == 0)
+    return;
+  /* Fractional edges can reach one cell past the box. */
+  int y0 = (int)__builtin_floorf(top) - 1;
+  int y1 = (int)__builtin_ceilf(bottom) + 1;
+  if (y0 < 0)
+    y0 = 0;
+  if (y1 > ct->h)
+    y1 = ct->h;
+  Cell *cells = ct->frames.current->cells;
+  for (uint32_t k = 0; k < ct->groups.depth; k++) {
+    OpacityGroup *g = &ct->groups.stack[k];
+    if (g->full)
+      continue;
+    for (int y = y0; y < y1; y++) {
+      if (g->rows[y] >= 0)
+        continue;
+      if (ct->groups.free_count == 0) {
+        g->full = true;
+        report_opacity_exceeded(ct);
+        break;
+      }
+      int32_t row = ct->groups.free[--ct->groups.free_count];
+      g->rows[y] = row;
+      __builtin_memcpy(&ct->groups.pool[row * ct->w], &cells[y * ct->w],
+                       (size_t)ct->w * sizeof(Cell));
+    }
+  }
+}
+
+static bool cell_blank(const Cell *c) {
+  return c->ch == ' ' && c->combining[0] == 0;
+}
+
+static bool same_glyph(const Cell *a, const Cell *b) {
+  if (a->ch != b->ch)
+    return false;
+  for (int k = 0; k < CELL_MAX_COMBINING; k++) {
+    if (a->combining[k] != b->combining[k])
+      return false;
+    if (a->combining[k] == 0)
+      break;
+  }
+  return true;
+}
+
+static bool cell_changed(const Cell *a, const Cell *b) {
+  return !same_glyph(a, b) || a->fg != b->fg || a->bg != b->bg ||
+         a->ul != b->ul || a->link != b->link || a->kept_bg != b->kept_bg;
+}
+
+/* Mix background `a`, drawn by the group, over `b`. Unknown RGB takes the
+ * nearer color. */
+static uint32_t mix_background(const struct Clayterm *ct, uint32_t a,
+                               uint32_t b, uint32_t alpha) {
+  uint32_t ra, rb;
+  if (a == b)
+    return a;
+  if (known_rgb(ct, a, 0, &ra) && known_rgb(ct, b, 0, &rb))
+    return mix(ra, rb, alpha);
+  return alpha >= 128 ? a : b;
+}
+
+/* Mix RGB `a` over `b` at alpha, when both colors are known. Otherwise
+ * leaves *out alone and returns false. */
+static bool mix_known(const struct Clayterm *ct, uint32_t a, int a_fg,
+                      uint32_t b, int b_fg, uint32_t alpha, uint32_t *out) {
+  uint32_t ra, rb;
+  if (!known_rgb(ct, a, a_fg, &ra) || !known_rgb(ct, b, b_fg, &rb))
+    return false;
+  *out = mix(ra, rb, alpha);
+  return true;
+}
+
+/* An underline word whose color mixes with `other` like its glyph's
+ * foreground: over it when `on_top`, under it otherwise. The default color
+ * follows the glyph, and an unknown color stays. */
+static uint32_t mix_underline(const struct Clayterm *ct, uint32_t ul,
+                              uint32_t other, int other_fg, bool on_top,
+                              uint32_t alpha) {
+  uint32_t flags = ul & UL_FLAGS;
+  uint32_t color = ul & ~UL_FLAGS;
+  if (!(flags & UL_STYLE_MASK) || color == ATTR_DEFAULT)
+    return ul;
+  if (on_top)
+    mix_known(ct, color, 1, other, other_fg, alpha, &color);
+  else
+    mix_known(ct, other, other_fg, color, 1, alpha, &color);
+  return color | flags;
+}
+
+/* Flatten one cell: `b` before the group, `c` after it (renderer-spec
+ * 7.17). */
+static void flatten_cell(const struct Clayterm *ct, Cell *c, const Cell *b,
+                         uint32_t alpha) {
+  Cell a = *c;
+  uint32_t a_fg = a.fg & ~ATTR_STYLE, b_fg = b->fg & ~ATTR_STYLE;
+  uint32_t fg;
+  Cell out;
+  if (!same_glyph(&a, b) && !(cell_blank(&a) && !cell_blank(b))) {
+    /* The group drew a glyph: over an unknown background it keeps its own
+     * foreground. */
+    out = a;
+    if (mix_known(ct, a_fg, 1, b->bg, 0, alpha, &fg))
+      out.fg = fg | (a.fg & ATTR_STYLE);
+    out.ul = mix_underline(ct, a.ul, b->bg, 0, true, alpha);
+  } else if (!same_glyph(&a, b)) {
+    /* The group covered a glyph, which shows through it at 1 - alpha. */
+    if (mix_known(ct, a.bg, 0, b_fg, 1, alpha, &fg)) {
+      out = *b;
+      out.fg = fg | (b->fg & ATTR_STYLE);
+      out.ul = mix_underline(ct, b->ul, a.bg, 0, false, alpha);
+    } else {
+      out = alpha >= 128 ? a : *b;
+    }
+  } else {
+    /* The same glyph, tinted or left alone. An unknown color stays. */
+    out = a;
+    if (mix_known(ct, a_fg, 1, b_fg, 1, alpha, &fg))
+      out.fg = fg | (a.fg & ATTR_STYLE);
+    uint32_t flags = a.ul & UL_FLAGS;
+    uint32_t ul;
+    if ((flags & UL_STYLE_MASK) && (b->ul & UL_STYLE_MASK) &&
+        (a.ul & ~UL_FLAGS) != ATTR_DEFAULT &&
+        (b->ul & ~UL_FLAGS) != ATTR_DEFAULT &&
+        mix_known(ct, a.ul & ~UL_FLAGS, 1, b->ul & ~UL_FLAGS, 1, alpha, &ul))
+      out.ul = ul | flags;
+  }
+  out.bg = mix_background(ct, a.bg, b->bg, alpha);
+  out.kept_bg = mix_background(ct, a.kept_bg, b->kept_bg, alpha);
+  out.edge_side = 0;
+  out.eighths = 0;
+  out.paper_fg = 0;
+  out.blended_ink = 0;
+  out.edge_cmd = 0;
+  out.original = out.bg;
+  *c = out;
+}
+
+/* Flatten the innermost open group into what is beneath it. */
+static void group_end(struct Clayterm *ct) {
+  if (ct->groups.overflow) {
+    ct->groups.overflow--;
+    return;
+  }
+  if (ct->groups.depth == 0)
+    return;
+  OpacityGroup *g = &ct->groups.stack[--ct->groups.depth];
+  Cell *cells = ct->frames.current->cells;
+  for (int y = 0; y < ct->h; y++) {
+    int32_t row = g->rows[y];
+    if (row < 0)
+      continue;
+    Cell *saved = &ct->groups.pool[row * ct->w];
+    ct->groups.free[ct->groups.free_count++] = row;
+    if (g->full)
+      continue;
+    Cell *c = &cells[y * ct->w];
+    bool after_wide = false;
+    for (int x = 0; x < ct->w; x++, c++) {
+      if (g->alpha == 0)
+        *c = saved[x];
+      else if (cell_changed(c, &saved[x]))
+        flatten_cell(ct, c, &saved[x], g->alpha);
+      if (after_wide && !cell_blank(c)) {
+        c->ch = ' ';
+        c->combining[0] = 0;
+      }
+      after_wide = wcwidth(c->ch) > 1;
+    }
+  }
+}
+
+/* Flatten the group of element `id`. Groups nest like their elements, so it
+ * is the innermost open one; a close with no open group is one Clay emitted
+ * for an element it culled. */
+static void group_end_of(struct Clayterm *ct, uint32_t id) {
+  if (ct->groups.overflow ||
+      (ct->groups.depth && ct->groups.stack[ct->groups.depth - 1].id == id))
+    group_end(ct);
 }
 
 /* Draw an element background on whole cells. */
@@ -1977,12 +2250,16 @@ static void set_clay_capacity(int w, int h) {
   Clay_SetMaxMeasureTextCacheWordCount((int)elems * 2);
 }
 
+/* The arena holds, in order: the instance and both frames' persistent storage,
+ * two cell grids, the output budget, graphics paint coverage, the opacity
+ * group pool, and Clay's arena. clayterm_resize() lays it out the same way. */
 int clayterm_size(int w, int h, int runlist_capacity) {
   if (w <= 0 || h <= 0 || runlist_capacity < 0 ||
       runlist_capacity > INT32_MAX / 4)
     return 0;
   int64_t cell_count = (int64_t)w * h;
-  if (cell_count > INT32_MAX / (2 * sizeof(Cell) + OUT_BYTES_PER_CELL))
+  /* Two cell grids, the opacity pool's two more, and the output budget. */
+  if (cell_count > INT32_MAX / (4 * sizeof(Cell) + OUT_BYTES_PER_CELL))
     return 0;
   /* Sizing must not reconfigure a live arena: the host can still fail to
    * grow memory after this query. Clay only needs the two capacity fields. */
@@ -1996,7 +2273,7 @@ int clayterm_size(int w, int h, int runlist_capacity) {
       persistent_size((uint32_t)runlist_capacity) +
       2 * ((cell_count * sizeof(Cell) + 7) & ~7LL) +
       ((cell_count * OUT_BYTES_PER_CELL + OUT_FRAME_OVERHEAD + 7) & ~7LL) +
-      graphics_paint_size(w, h) + clay_bytes;
+      graphics_paint_size(w, h) + opacity_size(w, h) + clay_bytes;
   return size <= INT32_MAX ? (int)size : 0;
 }
 
@@ -2137,7 +2414,10 @@ void clayterm_resize(struct Clayterm *ct, int w, int h) {
   char *paint = base + cell_bytes * 2 + out_bytes;
   graphics_resize(&ct->graphics, w, h, paint);
 
-  char *clay_mem = paint + graphics_paint_size(w, h);
+  char *groups = paint + graphics_paint_size(w, h);
+  opacity_resize(ct, groups);
+
+  char *clay_mem = groups + opacity_size(w, h);
   int clay_bytes = align64((int)Clay_MinMemorySize());
   Clay_Arena arena =
       Clay_CreateArenaWithCapacityAndMemory(clay_bytes, clay_mem);
@@ -2244,7 +2524,8 @@ static int prepare_current_frame(struct Clayterm *ct, const uint32_t *buf,
                ((mask & CLAYTERM_PROP_TRANSITION) ? 2 : 0) +
                ((mask & CLAYTERM_PROP_CURSOR) ? 1 : 0) +
                ((mask & CLAYTERM_PROP_THIN_BOTTOM) ? 2 : 0) +
-               ((mask & CLAYTERM_PROP_THIN_TOP) ? 1 : 0);
+               ((mask & CLAYTERM_PROP_THIN_TOP) ? 1 : 0) +
+               ((mask & CLAYTERM_PROP_OPACITY) ? 1 : 0);
       if (props > end - i)
         return CLAYTERM_REDUCE_INVALID;
       i += props;
@@ -2426,6 +2707,7 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
    * element limit is no higher and reports that overflow. */
   FrameContext *context = ct->frames.current->context;
   uint32_t *colors = context->open_colors;
+  uint8_t *opacities = context->open_opacity;
   uint32_t color_depth = 0;
   uint32_t color_overflow = 0;
   uint32_t paint_count = 0;
@@ -2468,13 +2750,18 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       Clay_ElementDeclaration decl = {0};
 
       uint32_t parent = color_depth ? colors[color_depth - 1] : ROOT_COLOR;
+      uint32_t enclosing = color_depth ? opacities[color_depth - 1] : 255;
       uint32_t own = parent;
       if (mask & CLAYTERM_PROP_COLOR)
         own = wire_color(rd(buf, len, &i), parent);
-      if (color_depth < FRAME_ELEMENT_CAPACITY)
+      uint8_t *opacity_slot = NULL;
+      if (color_depth < FRAME_ELEMENT_CAPACITY) {
+        opacity_slot = &opacities[color_depth];
+        *opacity_slot = (uint8_t)enclosing;
         colors[color_depth++] = own;
-      else
+      } else {
         color_overflow++;
+      }
 
       if (mask & CLAYTERM_PROP_LAYOUT) {
         decl.layout.sizing.width = decode_axis(buf, len, &i);
@@ -2622,6 +2909,20 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
       uint32_t overline_fg = 0;
       if (mask & CLAYTERM_PROP_THIN_TOP)
         overline_fg = resolve_field(ct, wire_color(rd(buf, len, &i), own), 0);
+
+      /* Group opacity (renderer-spec 7.17) rides Clay's overlay brackets:
+       * the red channel carries the group's alpha, and full alpha makes Clay
+       * bracket the element even at opacity 0. A floating element leaves the
+       * groups around it, so it carries their opacity into its own. */
+      uint32_t alpha = 255;
+      if (mask & CLAYTERM_PROP_OPACITY)
+        alpha = rd(buf, len, &i) & 0xff;
+      if (opacity_slot)
+        *opacity_slot = (uint8_t)((enclosing * alpha + 127) / 255);
+      if (decl.floating.attachTo != CLAY_ATTACH_TO_NONE)
+        alpha = (enclosing * alpha + 127) / 255;
+      if (alpha < 255)
+        decl.overlayColor = (Clay_Color){(float)alpha, 0, 0, 255};
       if (thin_ul.style || overline_fg) {
         ElementPaint *paint = decl.userData;
         if (paint == NULL && paint_count < FRAME_ELEMENT_CAPACITY) {
@@ -3218,6 +3519,8 @@ static void draw_current_frame(struct Clayterm *ct,
     return;
 
   apply_border_transitions(ct);
+  ct->groups.depth = 0;
+  ct->groups.overflow = 0;
 
   /* walk Clay render commands into back buffer */
   PaintRun run = {0};
@@ -3235,6 +3538,26 @@ static void draw_current_frame(struct Clayterm *ct,
     int y1 = cell_edge(box.y + box.height);
 
     switch (cmd->commandType) {
+    case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
+    case CLAY_RENDER_COMMAND_TYPE_TEXT:
+    case CLAY_RENDER_COMMAND_TYPE_BORDER:
+      group_touch(ct, box.y, box.y + box.height);
+      break;
+    case CLAY_RENDER_COMMAND_TYPE_CUSTOM:
+      if (cmd->renderData.custom.customData != NULL)
+        group_touch(ct, box.y, box.y + box.height);
+      break;
+    default:
+      break;
+    }
+
+    switch (cmd->commandType) {
+    case CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START:
+      group_begin(ct, cmd->id, (uint8_t)cmd->renderData.overlayColor.color.r);
+      break;
+    case CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_END:
+      group_end_of(ct, cmd->id);
+      break;
     case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:
       if (fractional_box(ct, cmd)) {
         if ((!run.end || cmd >= run.end) &&
@@ -3328,6 +3651,10 @@ static void draw_current_frame(struct Clayterm *ct,
       break;
     }
   }
+
+  /* Every open group flattens, even one whose close went missing. */
+  while (ct->groups.depth || ct->groups.overflow)
+    group_end(ct);
 
   /* End-of-content fallback: if a caret was declared and its target byte
    * offset is one past the last byte of the caret text node, the trailing

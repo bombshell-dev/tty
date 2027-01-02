@@ -199,6 +199,7 @@ const ERROR_TYPES = [
   "INVALID_HREF",
   "GRAPHICS_CAPACITY",
   "GRAPHICS_ASSET",
+  "OPACITY_CAPACITY_EXCEEDED",
 ] as const;
 
 export interface ClayError {

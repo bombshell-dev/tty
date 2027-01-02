@@ -63,6 +63,7 @@ void frame_render_init(Frame *frame, const Frame *previous_frame) {
   frame->metadata_exceeded = false;
   frame->clip_depth_exceeded = false;
   frame->combining_exceeded = false;
+  frame->opacity_exceeded = false;
   frame->href_invalid = false;
   frame->has_links = false;
   frame->animating_count = 0;

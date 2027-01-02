@@ -225,6 +225,7 @@ const OpenElement = Type.Object({
   floating: Type.Optional(Floating),
   transition: Type.Optional(Transition),
   cursor: Type.Optional(PointerShape),
+  opacity: Type.Optional(Type.Number()),
 });
 
 const TextOp = Type.Object({

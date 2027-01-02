@@ -45,7 +45,8 @@ struct Clayterm;
 #define CLAYTERM_PROP_THIN_TOP 0x1000
 #define CLAYTERM_PROP_THIN_LEFT 0x2000
 #define CLAYTERM_PROP_THIN_RIGHT 0x4000
-#define CLAYTERM_PROP_MASK 0x7affu
+#define CLAYTERM_PROP_OPACITY 0x8000
+#define CLAYTERM_PROP_MASK 0xfaffu
 
 /* Symbolic color words, resolved while rendering the frame (renderer-spec
  * 8.5, 12.1). A zero alpha byte with these low bits marks the word symbolic. */

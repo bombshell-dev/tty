@@ -81,6 +81,18 @@ describe("validate", () => {
     ])).toBe(false);
   });
 
+  it("accepts an opacity", () => {
+    expect(validate([open("x", { opacity: 0.5 }), close()])).toBe(true);
+  });
+
+  it("rejects an opacity that is not a number", () => {
+    expect(validate([
+      // deno-lint-ignore no-explicit-any
+      open("x", { opacity: "50%" as any }),
+      close(),
+    ])).toBe(false);
+  });
+
   it("accepts an underline style and color", () => {
     expect(validate([
       open("x"),

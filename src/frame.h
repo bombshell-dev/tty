@@ -252,6 +252,10 @@ typedef struct {
   /* Whether combining-mark overflow has been reported this render. */
   bool combining_exceeded;
 
+  /* Whether a group that drew at full opacity has been reported this render
+   * (renderer-spec 7.17). */
+  bool opacity_exceeded;
+
   /* Whether an invalid text href has been reported this render. */
   bool href_invalid;
 
@@ -337,6 +341,9 @@ struct FrameContext {
   /* Own color of each open element in directive nesting order, before field
    * resolution. Reused by current while walking its runlist. */
   uint32_t open_colors[FRAME_ELEMENT_CAPACITY];
+  /* Product of the opacities enclosing each open element, its own included, as
+   * an 8-bit alpha (renderer-spec 7.17). Parallel to open_colors. */
+  uint8_t open_opacity[FRAME_ELEMENT_CAPACITY];
   /* Resolved paint of each bordered or underlined element, referenced by its
    * Clay commands during one render. The runlist keeps the unresolved words so
    * replays resolve afresh. */
