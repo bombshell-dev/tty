@@ -2483,18 +2483,20 @@ static Clay_RenderCommandArray execute_current_runlist(struct Clayterm *ct,
         decl.layout.sizing.width = decode_axis(buf, len, &i, true);
         decl.layout.sizing.height = decode_axis(buf, len, &i, false);
 
-        /* Padding and gap are cells and may be fractional (renderer-spec
-         * 12.2), so each travels as its own float word. */
-        decl.layout.padding.left = rdf(buf, len, &i);
-        decl.layout.padding.right = rdf(buf, len, &i);
-        decl.layout.padding.top = rdf(buf, len, &i);
-        decl.layout.padding.bottom = rdf(buf, len, &i);
-        decl.layout.childGap = rdf(buf, len, &i);
+        /* Snap before Clay adds spacing to child sizes. A rounding error
+         * at a cell center moves both paint and hit testing by one cell. */
+        decl.layout.padding.left = Clay__Snap(rdf(buf, len, &i), true);
+        decl.layout.padding.right = Clay__Snap(rdf(buf, len, &i), true);
+        decl.layout.padding.top = Clay__Snap(rdf(buf, len, &i), false);
+        decl.layout.padding.bottom = Clay__Snap(rdf(buf, len, &i), false);
+        float gap = rdf(buf, len, &i);
 
         uint32_t al = rd(buf, len, &i);
         decl.layout.childAlignment.x = al & 0xff;
         decl.layout.childAlignment.y = (al >> 8) & 0xff;
         decl.layout.layoutDirection = (al >> 16) & 0xff;
+        decl.layout.childGap =
+            Clay__Snap(gap, decl.layout.layoutDirection == CLAY_LEFT_TO_RIGHT);
       }
 
       if (mask & CLAYTERM_PROP_BG_COLOR) {

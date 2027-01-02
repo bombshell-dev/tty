@@ -1737,9 +1737,10 @@ The `open()` constructor currently accepts the following property groups in its
   padding (per-side), alignment (`alignX`: `"left"` | `"center"` | `"right"`;
   `alignY`: `"top"` | `"center"` | `"bottom"`, defaulting to left/top when
   omitted), direction (top-to-bottom or left-to-right), and gap. Padding and gap
-  are cells, like sizes, and may be fractional (§7.17): layout keeps the exact
-  values, and what it places snaps to cells only when drawn (§7.11). Each
-  padding side is from 0 to 255 and the gap from 0 to 65535.
+  are measured in cells and may be fractional (§7.17). Layout rounds each
+  padding side to the grid on its axis (§7.11) and the gap to the grid along the
+  layout direction before placing children. Each padding side is from 0 to 255
+  and the gap from 0 to 65535.
 - **`border`** — per-side border configuration. Each side field (`top`, `right`,
   `bottom`, `left`) accepts either a scalar width or a structured object
   `{ width, color?, bg?, style? }`, where a width is a cell count or `"thin"`
