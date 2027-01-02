@@ -622,11 +622,23 @@ result's `output`.
 
 ### 7.11 Cell coverage
 
-Layout positions and sizes may be fractional. An element covers a cell when the
-cell's center lies inside the element's bounding box, counting its top and left
-edges and not its bottom and right edges. The renderer draws an element, and
-applies its clip rect, on exactly the cells it covers, and the pointer is over
-an element when its cell is covered.
+Layout positions and sizes may be fractional. Every edge of an element falls on
+a grid of 1/512 of a column and 1/1024 of a row. Sizes and offsets that fall
+between two grid lines round to the nearest one.
+
+- The `percent()` children of an element round together along its layout
+  direction, and so do its `fixed()` children. Each child takes up what rounding
+  the ones before it gained or lost, so shares that add up to a whole still do.
+- `grow()` children divide the remaining space in whole grid units. Units that
+  do not divide evenly go one each to the first children.
+- Touching elements share exactly one edge position, however deeply each is
+  nested. This holds for positions up to 32,768 columns and 16,384 rows. Past
+  that, positions round to the nearest single-precision value.
+
+An element covers a cell when the cell's center lies inside the element's
+bounding box, counting its top and left edges and not its bottom and right
+edges. The renderer draws an element, and applies its clip rect, on exactly the
+cells it covers, and the pointer is over an element when its cell is covered.
 
 **Rectangle edges.** A rectangle background (`bg`) that fully covers at least
 one cell also draws on partially covered cells. The renderer fills every cell
@@ -728,10 +740,8 @@ therefore depend on what the cell holds before the rectangle draws:
 - When opposite edges meet inside a cell, composite each box over the paper
   beneath both. For two rectangles that meet the fractional fill conditions
   above except for opacity, use their unrounded bounds to determine whether they
-  touch. Ignore floating-point roundoff between a box's end and its neighbor's
-  start. Use the start of the right or lower box as the shared boundary. Round
-  the left or lower portion once, as for solid fills. Keep at least one eighth
-  of each color in either paint order.
+  touch. Round the left or lower portion once, as for solid fills. Keep at least
+  one eighth of each color in either paint order.
 - Any other cell, corners included, is tinted when the box covers it and left as
   it was otherwise. Over another rectangle's edge cell the tint applies to both
   of the glyph's colors.
@@ -1893,8 +1903,9 @@ interface BoundingBox {
 
 Each `ElementInfo` provides post-layout metadata. The `bounds` field is the
 element's computed bounding box in character cells, as determined by the layout
-engine after the render transaction completes. `x` and `y` are zero-indexed from
-the top-left corner of the layout root.
+engine after the render transaction completes. Its edges fall on the layout grid
+(§7.11). `x` and `y` are zero-indexed from the top-left corner of the layout
+root.
 
 Descendants of a scrolled clip (§7.5.1) report their bounds at their scrolled
 position, which may lie partly or wholly outside the clip.

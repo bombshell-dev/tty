@@ -203,7 +203,7 @@ it("keeps the red fill where five nested boxes meet translucent blue in a row", 
 
   await t.capture(async ({ draw }) => {
     await draw(ops);
-    expect(t.bounds("blue").x).toBeCloseTo(37 / 3, 5);
+    expect(t.bounds("blue").x).toBe(12 + 171 / 512);
     expect(t.screen.cell(12, 0)).toHaveTextStyle("▍", {
       foreground: "#ff0000",
       background: "#000080",
@@ -231,13 +231,59 @@ it("keeps the red fill where five nested boxes meet translucent blue in a column
 
   await t.capture(async ({ draw }) => {
     await draw(ops);
-    expect(t.bounds("blue").y).toBeCloseTo(37 / 3, 5);
+    expect(t.bounds("blue").y).toBe(12 + 171 / 512);
     expect(t.screen.cell(0, 12)).toHaveTextStyle("▅", {
       foreground: "#000080",
       background: "#ff0000",
     });
   });
 });
+
+for (let axis of ["row", "column"] as const) {
+  it(`keeps both solid colors where nested groups meet in a ${axis}`, async (test) => {
+    let row = axis === "row";
+    await using t = await fixture(test, {
+      viewport: { columns: row ? 19 : 1, rows: row ? 1 : 19 },
+    });
+    let layout = {
+      direction: row ? "ltr" : "ttb",
+      width: grow(),
+      height: grow(),
+    } as const;
+    let box = (id: string, bg: string) => [open(id, { layout, bg }), close()];
+
+    await t.capture(async ({ draw }) => {
+      await draw([
+        open("paper", { layout, bg: "#101418" }),
+        open("a", { layout }),
+        ...box("a1", "#ff0000"),
+        close(),
+        open("b", { layout }),
+        ...box("b1", "#0000ff"),
+        ...box("b2", "#ff0000"),
+        ...box("b3", "#0000ff"),
+        close(),
+        open("c", { layout }),
+        ...box("c1", "#ff0000"),
+        close(),
+        close(),
+      ]);
+      // b3 ends and c1 starts two thirds of the way into this cell.
+      let seam = t.screen.cell(row ? 12 : 0, row ? 0 : 12);
+      if (row) {
+        expect(seam).toHaveTextStyle("▋", {
+          foreground: "#0000ff",
+          background: "#ff0000",
+        });
+      } else {
+        expect(seam).toHaveTextStyle("▃", {
+          foreground: "#ff0000",
+          background: "#0000ff",
+        });
+      }
+    });
+  });
+}
 
 it("uses the right box's start at a rounding tie in either paint order", async (test) => {
   await using t = await fixture(test, { viewport: { columns: 3, rows: 1 } });
